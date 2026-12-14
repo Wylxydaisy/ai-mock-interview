@@ -1,0 +1,47 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8">
+  <title>接口测试页（给前端练手用）</title>
+</head>
+<body>
+  <h2>后端接口测试</h2>
+  <p>点下面三个按钮，看后端真实返回。先跑通，再照着这个思路写自己的页面。</p>
+  <button onclick="loadJobs()">看岗位</button>
+  <button onclick="loadQuestions()">看题目</button>
+  <button onclick="doReport()">生成报告</button>
+  <pre id="out" style="white-space:pre-wrap;background:#f5f5f5;padding:12px"></pre>
+
+  <script>
+    // 后端地址：本地跑后端时就是这个，不用改
+    const BASE = 'http://localhost:8080';
+    const out = document.getElementById('out');
+    const show = d => out.textContent = JSON.stringify(d, null, 2);
+
+    // GET 请求：拿岗位列表
+    async function loadJobs() {
+      const r = await fetch(BASE + '/api/jobs');
+      show(await r.json());
+    }
+
+    // GET 请求：拿某岗位的题目
+    async function loadQuestions() {
+      const r = await fetch(BASE + '/api/questions?job=java');
+      show(await r.json());
+    }
+
+    // POST 请求：提交回答，拿评分报告（注意要带请求头和 JSON 格式的 body）
+    async function doReport() {
+      const r = await fetch(BASE + '/api/report', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          job: 'java',
+          answers: [{ q: 'HashMap原理', a: '数组加链表' }]
+        })
+      });
+      show(await r.json());
+    }
+  </script>
+</body>
+</html>

@@ -1,0 +1,284 @@
+# 后端接口文档（供前端 C 使用）
+
+> 服务地址：`http://localhost:8080`
+> 所有接口前缀：`/api`
+> 所有 POST 请求都要带请求头：`Content-Type: application/json`
+> 本文档依据 `InterviewController.java` 实际代码整理，路径已与跑通的服务核对。
+
+## 重要说明（先看）
+
+- **无会话 ID**：这是无状态设计，没有 `interviewId`，也没有 `start/answer/finish` 三步接口。
+  前端按顺序调用即可：`取岗位 → 取题目 → 逐题提交回答拿追问 → 结束生成报告`。
+- **字段名要对准**：题目字段是 `question`（不是 title）；提交回答时题目用 `q`、回答用 `a`。
+  名字写错后端读不到，会拿到空值。
+- **当前是演示模式**：未填 API Key 时，追问和评分由模拟逻辑生成，流程完整可演示。
+  填了 Key 后自动切换真实 AI，接口路径和字段**不变**。
+- **语音输入不需要后端接口**：用浏览器原生 `webkitSpeechRecognition` 在前端把语音识别成文字，
+  再把文字放进 `/api/chat` 的 `answer` 字段即可。**不要去找语音接口，没有也不需要。**
+  文字输入始终保留作为兜底。
+
+---
+
+## 错误响应格式
+
+请求失败时（如参数不合法、读取报告不存在），后端返回统一格式：
+
+```json
+{ "error": "错误说明", "code": 400 }
+```
+
+前端判断：响应里出现 `error` 字段即视为失败，把它显示给用户即可。
+
+---
+
+## 接口 1：获取岗位列表
+
+- 方法：`GET`
+- 路径：`/api/jobs`
+- 请求体：无
+
+响应示例：
+
+```json
+{
+  "jobs": [
+    { "id": "java", "name": "Java 后端" },
+    { "id": "web", "name": "Web 前端" }
+  ]
+}
+```
+
+---
+
+## 接口 2：获取某岗位的题目
+
+- 方法：`GET`
+- 路径：`/api/questions?job=java`
+- 查询参数：`job` —— `java` 或 `web`（不传默认 `java`）
+- 请求体：无
+
+响应示例：
+
+```json
+{
+  "job": "java",
+  "questions": [
+    {
+      "job": "java",
+      "question": "说说 HashMap 的底层实现原理？",
+      "point": "集合 / 数据结构",
+      "reference": "HashMap 基于数组加链表实现……"
+    }
+  ]
+}
+```
+
+字段说明：
+
+| 字段 | 含义 |
+|---|---|
+| `question` | 面试题目（显示在题目区） |
+| `point` | 考点（可显示为标签） |
+| `reference` | 参考要点（评分依据，前端一般不直接展示给考生） |
+
+---
+
+## 接口 3：AI 追问
+
+- 方法：`POST`
+- 路径：`/api/chat`
+- 请求体：
+
+```json
+{
+  "job": "java",
+  "question": "说说 HashMap 的底层实现原理？",
+  "answer": "基于数组和链表实现"
+}
+```
+
+| 字段 | 含义 |
+|---|---|
+| `job` | 岗位，`java` 或 `web` |
+| `question` | 当前这道题目原文 |
+| `answer` | 学生本次回答（**语音识别出的文字也放这里**） |
+
+响应示例：
+
+```json
+{
+  "followUp": "明白了。那HashMap原理，你能再深入讲讲其中的关键点吗？"
+}
+```
+
+> 前端拿到 `followUp` 后可显示在对话框，作为 AI 面试官的下一句追问。
+> 注意：本接口**不传历史问答**，每次追问是独立的。演示单题没问题；答辩讲"多轮"时，
+> 可临时把之前的问答拼进 `answer` 字段作为补救（低成本，非必须）。
+
+---
+
+## 接口 4：生成评分报告（同时落盘）
+
+- 方法：`POST`
+- 路径：`/api/report`
+- 请求体：
+
+```json
+{
+  "job": "java",
+  "answers": [
+    { "q": "说说 HashMap 的底层实现原理？", "a": "基于数组加链表，通过 hash 计算下标" },
+    { "q": "ArrayList 和 LinkedList 的区别？", "a": "一个数组一个链表" }
+  ]
+}
+```
+
+| 字段 | 含义 |
+|---|---|
+| `job` | 岗位 |
+| `answers` | 回答数组，每项 `q`=题目原文，`a`=学生回答 |
+
+响应示例：
+
+```json
+{
+  "scores": {
+    "technical": 72,
+    "depth": 67,
+    "logic": 75,
+    "match": 72
+  },
+  "highlights": ["能够围绕核心考点展开回答", "表达思路较清晰"],
+  "weaknesses": ["部分技术点可进一步深入"],
+  "suggestions": ["围绕岗位核心技术栈系统复习", "多结合实际项目讲清技术选型原因"],
+  "evidence": [
+    {
+      "question": "HashMap原理",
+      "quote": "基于数组加链表实现",
+      "reason": "涵盖了部分考点，可进一步深入",
+      "weakPoint": "集合 / 数据结构",
+      "knowledge": "HashMap 基于数组加链表实现……"
+    }
+  ],
+  "mode": "demo",
+  "reportFile": "2026-12-13T16-40-12.json"
+}
+```
+
+字段说明：
+
+| 字段 | 含义 | 用途 |
+|---|---|---|
+| `scores` | 四维分数（0-100），**英文 key** | 画雷达图 / 分数表 |
+| `highlights` | 表现亮点 | 报告页列表 |
+| `weaknesses` | 不足之处 | 报告页列表 |
+| `suggestions` | 改进建议 | 报告页列表 |
+| `evidence` | 评分依据（可追溯） | 展示"引用了哪句回答、为什么扣分、命中哪条知识" |
+| `mode` | `demo` 或 `real` | 当前是演示模式还是真实 AI |
+| `reportFile` | 落盘文件名 | 后端已把这份报告存到 `data/reports/`，前端一般不用管 |
+
+**scores 的四个 key 是英文，前端显示时映射成中文标签：**
+
+| key | 中文标签 |
+|---|---|
+| `technical` | 技术正确性 |
+| `depth` | 知识深度 |
+| `logic` | 表达逻辑 |
+| `match` | 岗位匹配度 |
+
+画雷达图时按 `technical → depth → logic → match` 这个顺序取值。
+前端映射示例：`labels = {technical:'技术正确性', depth:'知识深度', logic:'表达逻辑', match:'岗位匹配度'}`。
+
+> `evidence` 字段就是"评分可追溯"创新点的落地：报告里引用学生原话片段、给出扣分理由、
+> 显示命中的知识库条目。前端把它展示出来，答辩时是加分项。
+
+---
+
+## 接口 5：已落盘的报告列表（答辩演示持久化用）
+
+- 方法：`GET`
+- 路径：`/api/reports`
+- 请求体：无
+
+响应示例：
+
+```json
+{
+  "reports": ["2026-12-13T16-40-12.json", "2026-12-13T16-35-02.json"]
+}
+```
+
+> 每次调 `/api/report` 都会自动写一份到 `data/reports/`。答辩时可打开这个目录，
+> 说"每次评估都落盘了，可以追溯"。
+
+---
+
+## 接口 6：读取某一份已落盘的报告
+
+- 方法：`GET`
+- 路径：`/api/reports/{file}`（例：`/api/reports/2026-12-13T16-40-12.json`）
+- 请求体：无
+
+响应：即该报告的完整 JSON（结构与接口 4 的响应相同，只是从文件读出）。
+文件不存在时返回 `{"error":"报告不存在"}`。
+
+---
+
+## 接口 7：通用模型调用（预留，前端一般不用）
+
+- 方法：`POST`
+- 路径：`/api/ask`
+- 请求体：
+
+```json
+{ "prompt": "用一句话解释什么是 Java" }
+```
+
+响应示例：
+
+```json
+{ "reply": "Java 是一种面向对象的编程语言……" }
+```
+
+> ⚠️ 安全提醒：这是万能模型代理。**本地演示没问题，但绝不能暴露到公网**——
+> 别人拿到地址就能刷你的 API 额度。只用 localhost 演示即可。
+
+---
+
+## 前端调用顺序（伪代码）
+
+```javascript
+const BASE = 'http://localhost:8080';
+const post = (path, body) => fetch(BASE + path, {
+  method: 'POST',
+  headers: { 'Content-Type': 'application/json' },
+  body: JSON.stringify(body)
+}).then(r => r.json());
+
+// 1. 选岗位页：取岗位
+const jobs = await (await fetch(BASE + '/api/jobs')).json();
+
+// 2. 面试页：取题目
+const qs = await (await fetch(BASE + '/api/questions?job=java')).json();
+const firstQ = qs.questions[0];
+
+// 3. 学生回答后（打字或语音识别成的文字），取追问
+const ch = await post('/api/chat', {
+  job: 'java', question: firstQ.question, answer: '学生的回答（或语音转的文字）'
+});
+console.log(ch.followUp);
+
+// 4. 结束时，取报告（后端自动落盘）
+const report = await post('/api/report', {
+  job: 'java',
+  answers: [{ q: firstQ.question, a: '学生的回答' }]
+});
+const labels = { technical:'技术正确性', depth:'知识深度', logic:'表达逻辑', match:'岗位匹配度' };
+console.log(report.scores, report.evidence, report.reportFile);
+```
+
+## 本地联调注意
+
+- 前端若用 `file://` 直接打开 HTML，跨域请求可能被浏览器拦截。
+  建议前端文件放在 `src/main/resources/static/` 下，通过 `http://localhost:8080/` 访问，同源无跨域问题。
+- `InterviewController` 已配置 `@CrossOrigin(origins = "*")`，前后端分开端口也能调通。
