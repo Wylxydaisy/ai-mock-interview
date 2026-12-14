@@ -1,0 +1,88 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>AI 模拟面试</title>
+  <link rel="stylesheet" href="style.css">
+</head>
+<body>
+  <header class="app-header">
+    <div class="wrap">
+      <h1>AI 模拟面试</h1>
+      <p class="tagline">选择岗位 → 逐题作答（支持语音输入）→ 生成能力评估报告</p>
+    </div>
+  </header>
+
+  <main class="wrap">
+    <!-- 视图一：岗位选择 -->
+    <section id="view-jobs" class="view" aria-label="岗位选择">
+      <h2 class="view-title">选择面试岗位</h2>
+      <div id="jobs-list" class="job-list">
+        <p class="state">正在加载岗位…</p>
+      </div>
+    </section>
+
+    <!-- 视图二：面试对话 -->
+    <section id="view-interview" class="view" aria-label="面试对话" hidden>
+      <div class="bar">
+        <div class="bar-left">
+          <span id="job-badge" class="badge">岗位</span>
+          <span id="progress" class="progress"></span>
+        </div>
+        <div class="bar-right">
+          <button id="btn-finish" class="btn btn-primary" type="button">结束并生成报告</button>
+        </div>
+      </div>
+
+      <div id="question-card" class="card question-card">
+        <p class="state">正在加载题目…</p>
+      </div>
+
+      <div id="thread" class="thread" aria-live="polite" hidden></div>
+
+      <div id="answer-box" class="card answer-box" hidden>
+        <label class="label" for="answer-input">你的回答</label>
+        <textarea id="answer-input" rows="6" placeholder="输入你的回答，或点击「语音输入」说话"></textarea>
+        <div class="answer-actions">
+          <div class="voice">
+            <button id="btn-voice" class="btn btn-ghost" type="button">语音输入</button>
+            <span id="voice-status" class="voice-status" aria-live="polite"></span>
+          </div>
+          <div class="submit-group">
+            <button id="btn-next" class="btn btn-ghost" type="button">下一题</button>
+            <button id="btn-submit" class="btn btn-primary" type="button">提交回答</button>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- 视图三：评估报告 -->
+    <section id="view-report" class="view" aria-label="评估报告" hidden>
+      <div class="bar">
+        <h2 class="view-title view-title--inbar">能力评估报告</h2>
+        <div class="bar-right">
+          <button id="btn-retry" class="btn btn-ghost" type="button">重新面试</button>
+          <button id="btn-home" class="btn btn-primary" type="button">返回岗位选择</button>
+        </div>
+      </div>
+
+      <div id="report-root"></div>
+
+      <section class="history" aria-label="历史报告">
+        <div class="history-head">
+          <h3>历史报告</h3>
+          <button id="btn-history-refresh" class="btn btn-ghost btn-sm" type="button">刷新</button>
+        </div>
+        <div id="history-list" class="history-list">
+          <p class="state">正在加载历史报告…</p>
+        </div>
+      </section>
+    </section>
+  </main>
+
+  <div id="toast" class="toast" role="status" hidden></div>
+
+  <script src="app.js"></script>
+</body>
+</html>
