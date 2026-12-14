@@ -105,6 +105,82 @@ public class QuestionBank {
         questions.add(new Question("web", "什么是闭包？有什么用？",
                 "JavaScript / 核心概念",
                 "闭包是函数能记住并访问其定义时所在作用域的变量，即使函数在该作用域外执行。常用于数据私有化、函数柯里化、模块模式。"));
+
+        // —— HTML / CSS ——
+        questions.add(new Question("web", "说说 CSS 盒模型，标准盒模型和 IE 盒模型有什么区别？",
+                "CSS / 盒模型",
+                "盒模型由内容 content、内边距 padding、边框 border、外边距 margin 四部分组成。标准盒模型 content-box 的 width 只包含内容区，加上内边距和边框后实际占位更大；IE 盒模型 border-box 的 width 包含内容、内边距和边框。用 box-sizing 可以切换，页面布局通常全局设置 border-box 更方便计算，也不容易把元素撑破。"));
+        questions.add(new Question("web", "什么是 BFC？它能解决哪些问题？",
+                "CSS / 布局机制",
+                "BFC 是块级格式化上下文，可以理解为一个独立的渲染区域，内部元素的布局不影响外部。触发方式有根元素、float 浮动、position 为 absolute 或 fixed、overflow 不为 visible 如 hidden、display 为 inline-block、flex、grid、table-cell 等。常见用途是清除浮动、解决 margin 重叠和外边距塌陷、防止元素被浮动元素覆盖、实现两栏自适应布局。"));
+        questions.add(new Question("web", "CSS 选择器优先级是怎么计算的？",
+                "CSS / 选择器",
+                "优先级按权重比较：内联 style 权重最高，其次是 id 选择器，再是 class、属性选择器、伪类，最后是标签选择器和伪元素，通配符权重为 0。权重不会进位，十一个 class 也压不过一个 id。!important 优先级最高，但不建议滥用。权重相同时后写的样式覆盖前面的，继承来的样式优先级最低。"));
+        questions.add(new Question("web", "Grid 布局和 Flex 布局有什么区别？Grid 常用属性有哪些？",
+                "CSS / 布局",
+                "Flex 是一维布局，主要解决一行或一列的排列和对齐，靠 flex-direction、justify-content、align-items 控制。Grid 是二维布局，同时控制行和列，适合搭整体页面骨架。常用属性有 display: grid、grid-template-columns、grid-template-rows、gap 间距、repeat 和 fr 单位、minmax、grid-area 以及 grid-column、grid-row。实际项目常用 Grid 做大框架、Flex 排组件内部元素。"));
+        questions.add(new Question("web", "什么是 HTML 语义化？有什么好处？",
+                "HTML / 语义化",
+                "语义化是用有含义的标签表达页面结构，例如 header、nav、main、footer、article、section、aside、figure，而不是全用 div 加 class。好处是代码可读、便于团队维护、利于 SEO 收录，屏幕阅读器等无障碍工具能正确识别，移动端解析也更友好。写表单要用 label 关联输入框，图片要写 alt 属性。"));
+
+        // —— JavaScript ——
+        questions.add(new Question("web", "讲讲 JavaScript 的原型链，new 操作符做了哪些事？",
+                "JavaScript / 原型",
+                "每个函数都有 prototype 属性，每个对象都有 __proto__ 指向它的原型。实例的 __proto__ 指向构造函数的 prototype，查找属性时沿原型链一层层往上找，直到 Object.prototype，最后是 null。原型链用来实现继承，instanceof 就是沿原型链判断类型。new 做了四件事：创建空对象、把对象原型指向构造函数的 prototype、执行构造函数并把 this 绑定到新对象、返回这个对象。"));
+        questions.add(new Question("web", "JavaScript 中 this 的指向怎么确定？箭头函数有什么不同？",
+                "JavaScript / this",
+                "this 在运行时确定，不看定义位置。普通函数直接调用时非严格模式指向 window、严格模式是 undefined；作为对象方法调用指向调用它的对象；用 call、apply、bind 可以显式绑定；用 new 调用指向新创建的对象。箭头函数没有自己的 this，取定义时外层作用域的 this，也不能用 new 调用。定时器回调和事件回调里 this 丢失是常见坑，可以用箭头函数或 bind 解决。"));
+        questions.add(new Question("web", "Promise 和 async/await 怎么用？异步错误怎么处理？",
+                "JavaScript / 异步",
+                "Promise 有三种状态 pending、fulfilled、rejected，状态一旦改变不可逆，用 then 处理成功、catch 捕获失败、finally 收尾。Promise.all 等所有成功，Promise.race 取最先完成，Promise.allSettled 拿到全部结果。async 函数返回 Promise，await 等待结果，用 try catch 捕获 reject，能避免回调地狱，代码更像同步写法。多个互不依赖的请求用 Promise.all 并发执行，比串行 await 快很多。"));
+        questions.add(new Question("web", "深拷贝和浅拷贝有什么区别？深拷贝怎么实现？",
+                "JavaScript / 对象",
+                "浅拷贝只复制第一层，引用类型仍然共享同一个地址，Object.assign、展开运算符、数组 slice 都是浅拷贝。深拷贝会递归复制所有层级，修改新对象不影响原对象。常见写法是 JSON.parse 配合 JSON.stringify，但会丢失函数和 undefined，Date 变字符串，也不能处理循环引用。更完善的是递归实现加 WeakMap 解决循环引用，或者用 structuredClone、lodash 的 cloneDeep。"));
+        questions.add(new Question("web", "说说你常用的数组方法，map 和 forEach 有什么区别？",
+                "JavaScript / 数组",
+                "map 遍历并返回一个新数组，长度不变；forEach 只遍历没有返回值，不能链式调用。filter 过滤出符合条件的元素返回新数组，reduce 做累加和聚合，find 和 findIndex 查找元素，some 和 every 判断条件，slice 截取不改变原数组，splice 会修改原数组，concat 合并数组，includes 判断是否包含。实际开发常用 map、filter、reduce 组合做数据转换。"));
+
+        // —— 浏览器 / 网络 ——
+        questions.add(new Question("web", "HTTP 缓存是怎么工作的？强缓存和协商缓存有什么区别？",
+                "网络 / HTTP 缓存",
+                "强缓存由 Cache-Control 的 max-age 和 Expires 控制，命中时浏览器不发请求，直接读本地缓存，状态码 200 并显示 from disk cache。协商缓存由 Last-Modified 和 If-Modified-Since、ETag 和 If-None-Match 控制，浏览器带条件请求去问服务端，资源没变化就返回 304 复用缓存。一般 HTML 设置 no-cache 走协商缓存，JS、CSS 用带 hash 的文件名配合长缓存，发版时文件名变化自动更新。"));
+        questions.add(new Question("web", "什么是跨域？CORS 是怎么解决的？",
+                "网络 / 跨域",
+                "同源策略要求协议、域名、端口三者完全一致，否则就是跨域，浏览器会拦截前端读取响应。CORS 靠服务端返回 Access-Control-Allow-Origin 等响应头放行，非简单请求会先发 OPTIONS 预检请求。携带 cookie 时前端要设置 withCredentials，服务端要返回 Access-Control-Allow-Credentials，而且 Origin 不能写星号。其他方案还有 JSONP、开发环境代理、Nginx 反向代理。"));
+        questions.add(new Question("web", "WebSocket 和 HTTP 有什么区别？什么场景用它？",
+                "网络 / 实时通信",
+                "HTTP 是请求响应模式，客户端不发请求服务端没法主动推送，而且每次请求都要带完整的头信息。WebSocket 通过一次 HTTP 握手升级（Upgrade）后建立全双工长连接，客户端和服务端可以互相主动发消息，开销小、延迟低。适合聊天、实时通知、协同编辑、行情推送。工程上要处理心跳保活和断线重连，简单场景也可以先用轮询或 SSE。"));
+        questions.add(new Question("web", "前端性能优化你了解哪些手段？",
+                "性能 / 优化",
+                "网络层面减少请求数、合并压缩资源、开启 gzip 或 brotli、用 CDN、加缓存、图片懒加载。渲染层面减少重排重绘、避免长列表一次性渲染、用虚拟列表、加骨架屏。代码层面做代码分割按需加载、路由懒加载、防抖节流、减少不必要的渲染。衡量指标看 FCP、LCP 和首屏时间，用 Lighthouse 和 Performance 面板定位瓶颈，不要凭感觉优化。"));
+        questions.add(new Question("web", "线上页面打开白屏，你会怎么排查？",
+                "性能 / 排错",
+                "先打开控制台看报错和 Network 面板，确认是 JS 报错中断渲染、资源 404 还是接口超时。常见原因是打包 publicPath 路径配错、CDN 域名或证书异常、低版本浏览器不支持新语法、路由 history 模式服务端没配 fallback、异步组件加载失败。用 sourcemap 定位报错代码，接入 window.onerror 和监控平台收集日志，再加错误兜底和降级页面。"));
+
+        // —— 框架基础 ——
+        questions.add(new Question("web", "Vue 和 React 的响应式原理有什么区别？",
+                "框架 / 响应式",
+                "Vue2 用 Object.defineProperty 劫持属性的 getter 和 setter，配合依赖收集，数据变化后通知 watcher 更新视图，缺点是无法监听新增属性和数组下标。Vue3 改用 Proxy 代理整个对象，能监听增删和数组操作。React 强调不可变数据，用 setState 触发重新渲染，再通过虚拟 DOM diff 更新真实 DOM，是单向数据流，需要手动优化避免多余渲染。"));
+        questions.add(new Question("web", "Vue 和 React 里父子组件、兄弟组件怎么通信？",
+                "框架 / 组件",
+                "Vue 父传子用 props，子传父用 emit 自定义事件，跨层级用 provide 和 inject，全局状态用 Vuex 或 Pinia，简单场景也可以用 eventBus。React 父传子用 props，子传父靠父组件传回调函数，兄弟组件把状态提升到共同的父级，深层嵌套用 Context，大型项目用 Redux 或 Zustand 管理状态。"));
+        questions.add(new Question("web", "什么是虚拟 DOM？diff 算法是怎么做的？",
+                "框架 / 渲染",
+                "虚拟 DOM 是用 JavaScript 对象描述真实 DOM 的结构和属性，更新时先在内存里比对新旧虚拟 DOM，算出最小差异再批量更新真实 DOM，减少直接操作 DOM 的开销。diff 采用同层比较，不跨层级复用节点，通过 key 标识节点身份，相同 key 才复用。跨层移动节点会被销毁重建，所以列表尽量不用 index 当 key。"));
+        questions.add(new Question("web", "前端路由的原理是什么？history 和 hash 模式有什么区别？",
+                "框架 / 路由",
+                "前端路由让单页应用切换视图时不刷新页面，靠监听 URL 变化渲染对应组件。hash 模式用 # 后面的内容，监听 hashchange 事件，兼容性好、不需要服务端额外配置。history 模式用 pushState 和 replaceState 改地址，监听 popstate，URL 更美观，但刷新或直接访问需要服务端配置 fallback 到 index.html，否则会 404。路由还涉及路由守卫、query 和 params 传参、路由懒加载。"));
+
+        // —— 项目 / 场景 / 行为 ——
+        questions.add(new Question("web", "挑一个你做过的前端项目，说说你负责的模块和遇到的难点。",
+                "项目 / 表达",
+                "按背景、目标、技术栈、个人职责、成果讲清楚，重点说自己负责的模块和实现的页面或组件，用 Vue 还是 React，怎么和后端联调。难点可以从性能优化、首屏加载、兼容问题、复杂交互入手，用 STAR 法则讲情境、任务、行动、结果，最好有可量化的结果，比如首屏从 4 秒降到 1.5 秒。避免只罗列名词，要讲清为什么这样选型。"));
+        questions.add(new Question("web", "做一个搜索框，输入后实时请求接口搜索，你会怎么设计？",
+                "场景 / 组件设计",
+                "先做防抖 debounce，输入停止三百毫秒再发请求，减少请求量。处理竞态：用 AbortController 取消上一次请求，或者用递增标记只渲染最后一次结果。结果可以本地缓存，补充 loading 和空状态提示，键盘支持上下选择、回车确认。中文输入要注意 compositionstart 和 compositionend，输入法拼写过程不触发搜索，避免拼音也被拿去请求。"));
+        questions.add(new Question("web", "产品经理临时加需求，但明天就要上线，你会怎么处理？",
+                "行为 / 协作",
+                "先确认需求背景和目标，判断是不是必须这次上线，再评估工作量和风险。把需求拆成核心功能和可延后部分，优先保证主流程可用，及时同步风险而不是默默硬扛。如果确实做不完，要和产品、测试一起排优先级，砍掉低价值需求，记录技术债放到下个迭代。上线后复盘排期问题，推动需求提前进入评审流程。"));
     }
 
     /** 取某个岗位的全部题目 */
