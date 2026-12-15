@@ -1,8 +1,11 @@
 # ===== 保护密钥（最高优先级，绝不上传）=====
 config.properties
+config.properties.*
+!config.properties.example
 *.key
 secrets.properties
 .env
+*backup*
 
 # ===== 编译产物 =====
 target/

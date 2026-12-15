@@ -3,6 +3,8 @@ package com.interview;
 import com.interview.QuestionBank.Question;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 import org.springframework.stereotype.Component;
 
 import java.net.URI;
@@ -13,64 +15,115 @@ import java.time.Duration;
 import java.util.*;
 
 /**
- * 大模型客户端：封装对 DeepSeek 的调用。
- * 对外提供一个统一方法 askAI(prompt)，对话和评分都复用它（对应分工里 B 的 askAI 函数）。
- * 没配 API Key 时自动走【演示模式】，用模拟数据让整套流程照样能跑、能演示。
+ * 大模型客户端：封装对智谱 GLM（OpenAI 兼容接口）的调用。
+ * askAI(prompt) 给追问和 /api/ask 用，失败降级演示模式，不影响流程。
+ * report() 单独做严格处理：重试 → 校验 → 留日志 → 兜底，且兜底只标 fallback 不标 real。
  */
 @Component
 public class AiClient {
+    private static final Logger log = LoggerFactory.getLogger(AiClient.class);
     private final AppConfig config;
     private final ObjectMapper mapper = new ObjectMapper();
-    private final HttpClient http = HttpClient.newBuilder().connectTimeout(Duration.ofSeconds(10)).build();
+    // 建连超时放宽到 30 秒，避免网络慢时过早失败；单次请求总超时见 callModel 的 60 秒
+    private final HttpClient http = HttpClient.newBuilder().connectTimeout(Duration.ofSeconds(30)).build();
 
     public AiClient(AppConfig config) {
         this.config = config;
     }
 
-    /**
-     * 通用模型调用函数：发一段 Prompt，拿回模型回复文本。
-     * 这是 B 提供给 D 的核心接口，D 的对话和评分逻辑都通过它间接调用模型。
-     */
-    public String askAI(String prompt) {
-        if (config.isDemoMode()) {
-            return demoReply(prompt);
-        }
-        try {
-            Map<String, Object> body = new LinkedHashMap<>();
-            body.put("model", config.getModel());
-            body.put("messages", List.of(Map.of("role", "user", "content", prompt)));
-            body.put("temperature", 0.7);
-            String json = mapper.writeValueAsString(body);
+    /** 模型调用异常：带 HTTP 状态码和原始返回片段，便于日志定位 */
+    private static class ModelCallException extends Exception {
+        private final int status;
+        private final String rawBody;
 
-            HttpRequest req = HttpRequest.newBuilder()
+        ModelCallException(String message, int status, String rawBody) {
+            super(message);
+            this.status = status;
+            this.rawBody = rawBody == null ? "" : rawBody;
+        }
+
+        int status() { return status; }
+        String rawBody() { return rawBody; }
+    }
+
+    /**
+     * 真正发 HTTP 调模型：成功返回 content；失败抛异常（带状态码和原文）。
+     * 这里绝不静默降级——要不要降级由调用方决定。
+     */
+    private String callModel(String prompt) throws ModelCallException {
+        Map<String, Object> body = new LinkedHashMap<>();
+        body.put("model", config.getModel());
+        body.put("messages", List.of(Map.of("role", "user", "content", prompt)));
+        body.put("temperature", 0); // 评分场景要稳定，关闭随机性
+
+        String json;
+        try {
+            json = mapper.writeValueAsString(body);
+        } catch (Exception e) {
+            throw new ModelCallException("请求体序列化失败: " + e.getMessage(), -1, "");
+        }
+
+        HttpRequest req;
+        try {
+            req = HttpRequest.newBuilder()
                     .uri(URI.create(config.getApiUrl()))
                     .header("Content-Type", "application/json")
                     .header("Authorization", "Bearer " + config.getApiKey())
                     .timeout(Duration.ofSeconds(60))
                     .POST(HttpRequest.BodyPublishers.ofString(json))
                     .build();
-
-            HttpResponse<String> resp = http.send(req, HttpResponse.BodyHandlers.ofString());
-            JsonNode root = mapper.readTree(resp.body());
-            return root.path("choices").path(0).path("message").path("content").asText();
         } catch (Exception e) {
-            System.out.println("[AI] 真实模型调用失败，降级为演示模式：" + e.getMessage());
+            throw new ModelCallException("请求构造失败: " + e.getMessage(), -1, "");
+        }
+
+        HttpResponse<String> resp;
+        try {
+            resp = http.send(req, HttpResponse.BodyHandlers.ofString());
+        } catch (Exception e) {
+            throw new ModelCallException("网络请求失败: " + e.getMessage(), -1, "");
+        }
+
+        int status = resp.statusCode();
+        String raw = resp.body() == null ? "" : resp.body();
+        if (status < 200 || status >= 300) {
+            throw new ModelCallException("HTTP 状态码 " + status, status, raw);
+        }
+
+        JsonNode root;
+        try {
+            root = mapper.readTree(raw);
+        } catch (Exception e) {
+            throw new ModelCallException("响应不是合法 JSON: " + e.getMessage(), status, raw);
+        }
+        String content = root.path("choices").path(0).path("message").path("content").asText();
+        if (content == null || content.isBlank()) {
+            throw new ModelCallException("响应缺少 choices[0].message.content", status, raw);
+        }
+        return content;
+    }
+
+    /** 通用模型调用函数：追问和 /api/ask 用；失败降级演示，不影响面试流程 */
+    public String askAI(String prompt) {
+        if (config.isDemoMode()) {
+            return demoReply(prompt);
+        }
+        try {
+            return callModel(prompt);
+        } catch (ModelCallException e) {
+            System.out.println("[AI] 追问调用失败，降级演示模式：HTTP=" + e.status() + " " + e.getMessage());
             return demoReply(prompt);
         }
     }
 
-    /** 演示模式：根据 Prompt 里是否含"评分/报告"关键词，返回不同的模拟内容 */
+    /** 演示模式的回复：追问给固定句，评分给空对象（report 已不走 askAI，留作兼容） */
     private String demoReply(String prompt) {
         if (prompt.contains("评分") || prompt.contains("报告") || prompt.contains("JSON")) {
-            return "{}"; // 评分在 report 方法里单独用演示逻辑生成
+            return "{}";
         }
         return "那你在实际项目中是怎么处理的？能具体说说吗？";
     }
 
-    /**
-     * 生成追问：根据题目和学生回答，让 AI 追问一句。
-     * 真实模式交给模型；演示模式按回答内容给一句固定的追问。
-     */
+    /** 生成追问：根据题目和学生回答，让 AI 追问一句。真实模式交给模型；演示模式用模板。 */
     public String followUp(String job, String question, String answer) {
         if (config.isDemoMode()) {
             if (answer == null || answer.isBlank()) return "这道题你先说说自己的理解？";
@@ -84,30 +137,86 @@ public class AiClient {
 
     /**
      * 生成评分报告：四个维度 + 亮点不足建议 + 可追溯证据字段。
-     * 返回的是 Map，Spring 会自动转成 JSON 给前端。
+     * 真实模式：最多重试 2 次 → 解析校验 → 成功才标 real；
+     *          两次失败则走本地规则兜底并标 fallback（绝不伪装成 real）。
      */
     public Map<String, Object> report(String job, List<Map<String, String>> answers, QuestionBank bank) {
-        // ---- 真实模式：让模型按固定 JSON 结构输出（这里给演示骨架，D 同学可继续完善 Prompt）----
         if (!config.isDemoMode()) {
             String prompt = buildReportPrompt(job, answers, bank);
-            try {
-                String text = askAI(prompt);
-                String cleaned = text.replaceAll("(?s)^```json\\s*", "").replaceAll("(?s)```\\s*$", "").trim();
-                JsonNode node = mapper.readTree(cleaned);
-                @SuppressWarnings("unchecked")
-                Map<String, Object> result = mapper.convertValue(node, Map.class);
-                result.put("mode", "real"); // 明确标记真实 AI 模式，前端按此字段判断（演示模式为 demo）
-                return result;
-            } catch (Exception e) {
-                System.out.println("[AI] 报告解析失败，改用演示评分：" + e.getMessage());
+            for (int attempt = 1; attempt <= 2; attempt++) {
+                String rawForLog = "";
+                try {
+                    String content = callModel(prompt);
+                    String cleaned = content.replaceAll("(?s)^```json\\s*", "")
+                            .replaceAll("(?s)```\\s*$", "").trim();
+                    rawForLog = cleaned;
+                    JsonNode node = mapper.readTree(cleaned);
+                    @SuppressWarnings("unchecked")
+                    Map<String, Object> result = mapper.convertValue(node, Map.class);
+                    validateReport(result); // 空结果算失败，不能当成功返回
+                    result.put("mode", "real"); // 只有真实模型返回且校验通过才标 real
+                    return result;
+                } catch (Exception e) {
+                    int status = (e instanceof ModelCallException mce) ? mce.status() : -1;
+                    String raw = (e instanceof ModelCallException mce) ? mce.rawBody() : rawForLog;
+                    log.error("[AI评分] 第 {}/2 次失败 | HTTP={} | 原因={} | 原始片段={}",
+                            attempt, status, e.getMessage(), clip(raw));
+                    if (attempt < 2) {
+                        try {
+                            Thread.sleep(1000);
+                        } catch (InterruptedException ie) {
+                            Thread.currentThread().interrupt();
+                        }
+                    }
+                }
             }
+            log.error("[AI评分] 两次真实调用均失败，切换本地规则兜底（mode=fallback）；本次分数非大模型生成，禁止对外称真实评分");
+            @SuppressWarnings("unchecked")
+            Map<String, Object> result = demoReport(job, answers, bank);
+            result.put("mode", "fallback");
+            capFallbackScores(result); // 规则分封顶 50，避免"AI 挂了分反而更高"
+            return result;
         }
-
-        // ---- 演示模式：按【内容质量】打分，不再按字数 ----
         return demoReport(job, answers, bank);
     }
 
-    /** 组装评分 Prompt 给真实模型（D 同学可在此基础上迭代） */
+    /**
+     * 兜底分封顶 50：规则只能数关键词命中，没有能力判断技术正确性，
+     * 给高分是虚高。封顶后视觉上就能区分：绿标 real 是真模型分，红标 fallback 是规则参考分。
+     */
+    @SuppressWarnings("unchecked")
+    private void capFallbackScores(Map<String, Object> result) {
+        Object scoresObj = result.get("scores");
+        if (scoresObj instanceof Map) {
+            Map<String, Object> scores = (Map<String, Object>) scoresObj;
+            for (Map.Entry<String, Object> e : scores.entrySet()) {
+                if (e.getValue() instanceof Number) {
+                    e.setValue(Math.min(50, ((Number) e.getValue()).intValue()));
+                }
+            }
+        }
+        result.put("scoreNote", "规则参考分，范围 0~50，不可与真实模型分直接比较");
+    }
+
+    /** ② 解析后必须校验：scores 缺失或为空一律算失败 */
+    private void validateReport(Map<String, Object> result) {
+        if (result == null) {
+            throw new IllegalStateException("模型返回为空");
+        }
+        Object scoresObj = result.get("scores");
+        if (!(scoresObj instanceof Map) || ((Map<?, ?>) scoresObj).isEmpty()) {
+            throw new IllegalStateException("模型返回缺少有效的 scores 字段: " + result);
+        }
+    }
+
+    /** 日志里的原始返回只留片段，避免整段刷屏 */
+    private static String clip(String s) {
+        if (s == null || s.isEmpty()) return "(空)";
+        String compact = s.replaceAll("\\s+", " ").trim();
+        return compact.length() <= 200 ? compact : compact.substring(0, 200) + "…(截断)";
+    }
+
+    /** 组装评分 Prompt */
     private String buildReportPrompt(String job, List<Map<String, String>> answers, QuestionBank bank) {
         StringBuilder sb = new StringBuilder();
         sb.append("你是技术面试官，请评估学生的面试回答，只输出 JSON，不要多余文字。\n");
@@ -124,7 +233,7 @@ public class AiClient {
         return sb.toString();
     }
 
-    /** 演示模式的评分：按关键词命中判断内容质量，全答"不知道"只会得低分 */
+    /** 本地规则评分（演示/兜底共用）：按知识库命中判断内容质量，空白为 0 分 */
     @SuppressWarnings("unchecked")
     private Map<String, Object> demoReport(String job, List<Map<String, String>> answers, QuestionBank bank) {
         int totalScore = 0;
@@ -137,15 +246,10 @@ public class AiClient {
                 String ans = a.getOrDefault("a", "");
                 count++;
 
-                // 边界：只有空白/全空格算无效回答，其余一律交给检索评分逻辑判断
                 boolean blank = ans.isBlank();
-
-                // 用检索命中数衡量内容质量（命中知识越多的题目，答得越具体）
                 List<Question> hits = blank ? List.of() : bank.retrieve(job, ans, 2);
                 int hitCount = hits.size();
 
-                // 打分：空白 0 分；零命中（如"不知道"）自然落到低分 5；
-                // 有命中则基础分 55 + 每个命中知识点加 12 分，上限 95
                 int score;
                 if (blank) {
                     score = 0;
@@ -156,11 +260,9 @@ public class AiClient {
                 }
                 totalScore += score;
 
-                // 检索日志：证明知识库真的参与了生成
                 System.out.println("[检索] 题目《" + q + "》→ 命中知识库 " + hitCount + " 条："
                         + (hits.isEmpty() ? "无" : hits.stream().map(Question::point).toList()));
 
-                // 可追溯证据字段
                 Map<String, Object> ev = new LinkedHashMap<>();
                 ev.put("question", q);
                 ev.put("quote", ans.length() > 30 ? ans.substring(0, 30) + "…" : ans);
@@ -172,7 +274,6 @@ public class AiClient {
         }
 
         int avg = count == 0 ? 0 : totalScore / count;
-        // 四个维度围绕平均分做微调，让报告看起来有区分度
         Map<String, Integer> scores = new LinkedHashMap<>();
         scores.put("technical", clamp(avg));
         scores.put("depth", clamp(avg - 5));

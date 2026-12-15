@@ -412,6 +412,13 @@ body {
   color: var(--ok);
 }
 
+.notice--fallback {
+  background: var(--danger-soft);
+  border: 1px solid #f4d3cf;
+  color: var(--danger);
+  font-weight: 600;
+}
+
 .panel {
   margin-bottom: 18px;
   padding: 22px 24px;

@@ -654,11 +654,21 @@
       demoNotice.className = 'notice notice--demo';
       demoNotice.textContent = '当前为模拟评分模式（后端未配置真实大模型 API Key，评分由本地知识库关键词匹配生成）。';
       head.appendChild(demoNotice);
+    } else if (report.mode === 'fallback') {
+      var fallbackNotice = document.createElement('p');
+      fallbackNotice.className = 'notice notice--fallback';
+      fallbackNotice.textContent = '本次评估由本地规则生成（AI 服务暂不可用）；规则参考分范围 0~50，不可与真实模型分直接比较。';
+      head.appendChild(fallbackNotice);
     } else if (report.mode === 'real') {
       var realNotice = document.createElement('p');
       realNotice.className = 'notice notice--real';
       realNotice.textContent = '本报告由真实大模型生成。';
       head.appendChild(realNotice);
+    } else {
+      var unknownNotice = document.createElement('p');
+      unknownNotice.className = 'notice notice--fallback';
+      unknownNotice.textContent = '本次评估未标明评分来源，请勿作为真实大模型评分引用。';
+      head.appendChild(unknownNotice);
     }
     root.appendChild(head);
 
