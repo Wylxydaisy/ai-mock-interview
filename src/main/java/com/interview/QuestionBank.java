@@ -68,6 +68,14 @@ public class QuestionBank {
         return questions.stream().filter(q -> q.job().equalsIgnoreCase(job)).toList();
     }
 
+        /** 按题目原文精确查找一道题（评分时用它的 reference 作标准解释） */
+    public Optional<Question> findByQuestion(String job, String questionText) {
+        if (questionText == null) return Optional.empty();
+        return byJob(job).stream()
+                .filter(q -> q.question().equals(questionText.trim()))
+                .findFirst();
+    }
+
     /** 取全部岗位名称（按题库里出现的顺序去重） */
     public List<String> jobs() {
         LinkedHashSet<String> set = new LinkedHashSet<>();
