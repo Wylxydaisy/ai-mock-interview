@@ -172,7 +172,8 @@ public class AiClient {
                     Map<String, Object> result = mapper.convertValue(node, Map.class);
                     validateReport(result); // 空结果算失败，不能当成功返回
                     result.put("mode", "real"); // 只有真实模型返回且校验通过才标 real
-                    fillKnowledge(result, job, answers); // 用知识库检索结果回填 knowledge
+                    ensureEvidence(result, answers); // 防御：保证每道题都有 evidence，缺失的本地补齐并标来源
+                    fillKnowledge(result, job, answers); // 用知识库检索结果回填 knowledge（含补齐条目）
                     dropPlaceholders(result);
                     flagInjection(result, answers);
                     return result;
@@ -227,6 +228,47 @@ public class AiClient {
         if (!(scoresObj instanceof Map) || ((Map<?, ?>) scoresObj).isEmpty()) {
             throw new IllegalStateException("模型返回缺少有效的 scores 字段: " + result);
         }
+    }
+
+    /**
+     * 证据补齐（逐题证据是本项目卖点）：模型偶尔漏返回某些题的 evidence
+     * （如发 2 题只回 1 条），演示时"另外几题的证据呢"会当场露馅。
+     * 这里保证每道题恰好有一条 evidence，数量与题目一致、顺序对应；
+     * 模型返回的标 source=model，本地补齐的标 source=local（来源透明，答辩可主动讲这层防御）。
+     * 补齐条目的 knowledge 留空占位，交给紧随其后的 fillKnowledge 用知识库检索回填真实条目名。
+     */
+    @SuppressWarnings("unchecked")
+    private void ensureEvidence(Map<String, Object> result, List<Map<String, String>> answers) {
+        if (answers == null) return;
+        Object evObj = result.get("evidence");
+        List<Object> evList = new ArrayList<>();
+        if (evObj instanceof List<?> list) {
+            for (Object o : list) if (o instanceof Map<?, ?>) evList.add(o);
+        }
+        // 模型返回的每条标注来源 model（已有 source 的不覆盖，保持幂等）
+        for (Object o : evList) {
+            Map<String, Object> ev = (Map<String, Object>) o;
+            if (ev.get("source") == null) ev.put("source", "model");
+        }
+        // 缺失的按题目顺序补齐，字段与模型结构一致，前端零改动
+        int need = answers.size() - evList.size();
+        if (need > 0) {
+            log.warn("[证据补齐] 模型返回 {} 条 evidence，题目 {} 道，本地补齐 {} 条并标 source=local",
+                    evList.size(), answers.size(), need);
+        }
+        for (int i = evList.size(); i < answers.size(); i++) {
+            Map<String, String> a = answers.get(i);
+            Map<String, Object> ev = new LinkedHashMap<>();
+            ev.put("question", a.getOrDefault("q", ""));
+            String ans = cleanAnswer(a.getOrDefault("a", ""));
+            ev.put("quote", ans.isBlank() ? "（未作答）" : (ans.length() > 40 ? ans.substring(0, 40) + "…" : ans));
+            ev.put("reason", "模型未返回本题评价，本条由后端补齐（来源 local，非模型生成）");
+            ev.put("weakPoint", "未评估");
+            ev.put("knowledge", "（待回填）");
+            ev.put("source", "local");
+            evList.add(ev);
+        }
+        result.put("evidence", evList);
     }
 
     /** 按题目顺序，用知识库检索命中的条目回填 evidence.knowledge，保证"命中知识条目"来自知识库 */
@@ -296,7 +338,6 @@ public class AiClient {
         return compact.length() <= 200 ? compact : compact.substring(0, 200) + "…(截断)";
     }
 
-        /** 组装评分 Prompt：带上标准解释、命中的知识条目、评分细则和防注入规则 */
     /** 组装评分 Prompt：带上标准解释、命中的知识条目、评分细则、校准参考和防注入规则 */
     private String buildReportPrompt(String job, List<Map<String, String>> answers, QuestionBank bank) {
         String jobName = "java".equals(job) ? "Java 后端" : "Web 前端";
@@ -322,7 +363,6 @@ public class AiClient {
         sb.append("- 30-59：大部分不准确，或只有零散概念\n");
         sb.append("- 0-29：答非所问、拒答、空白或几乎没有有效内容\n");
         sb.append("多道题时按整体表现给分，四个维度应体现各自的差异，不要全部给相同的数。篇幅长不等于质量高。\n\n");
-
         sb.append("【校准参考】\n");
         sb.append("- 回答只有一两句话，但核心内容准确：technical 60-75，depth 20-40，logic 30-50，match 30-50。\n");
         sb.append("- 回答完整准确，并讲到原理、细节或使用场景：各维度 80-95。\n");
@@ -367,7 +407,7 @@ public class AiClient {
 
         sb.append("highlights、weaknesses、suggestions 都是字符串数组，每项写一句具体的话。highlights 要用你自己的话概括回答的优点，不要照抄候选人的原话；");
         sb.append("回答没有可取之处时输出空数组 []，某一项确实没有内容时也输出 []，不要写“无”。不要原样输出下面示例里尖括号中的占位文字。\n");
-        sb.append("请输出如下 JSON 结构：\n");
+        // 输出结构：字段名与原来完全一致，A 的解析和 C 的页面不用改
         sb.append("{\"scores\":{\"technical\":0,\"depth\":0,\"logic\":0,\"match\":0},");
         sb.append("\"highlights\":[\"<一条具体亮点>\"],\"weaknesses\":[\"<一条具体不足>\"],\"suggestions\":[\"<一条具体建议>\"],");
         sb.append("\"evidence\":[{\"question\":\"<题目原文>\",\"quote\":\"<回答原话片段>\",\"reason\":\"<得分或扣分原因>\",\"weakPoint\":\"<薄弱知识点>\",\"knowledge\":\"<知识条目编号和标题>\"}]}\n");
