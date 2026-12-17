@@ -212,9 +212,11 @@ public class AiClient {
 
     /**
      * 止血（12/17）：真实模式下，模型自由生成的 evidence[].knowledge 会编造知识条目
-     * （如"Java 基本数据类型，引用类型"这种题库里不存在的话）。这里用本题题干去题库
-     * 找到对应的 reference 原文覆盖掉，保证"命中知识条目"是真实存在、可对照 questions.json 核对的。
-     * 字段名 knowledge 不变，前端零改动；只覆盖真实模式成功返回，兜底模式本来就用 reference。
+     * （如"Java 基本数据类型，引用类型"这种题库里不存在的话）。用本题题干去题库找到
+     * reference 原文覆盖，保证"命中知识条目"可对照 questions.json 核对。
+     * 共存关键：若 evidence 已带 knowledgeId（A 的 id 回填链路生效），跳过覆盖、保留 A 回填的真实条目，
+     * 两边不互相盖掉。不能用"knowledge 是否为空"判断——模型编的内容非空，那样兜底永不触发。
+     * 字段名 knowledge 不变，前端零改动；只处理真实模式成功返回，兜底模式本来就用 reference。
      * 不碰 buildReportPrompt（D 负责），不碰重试/校验/fallback 封顶/temperature 等稳定性逻辑。
      */
     @SuppressWarnings("unchecked")
@@ -227,6 +229,10 @@ public class AiClient {
         for (Object item : evList) {
             if (!(item instanceof Map<?, ?>)) continue;
             Map<String, Object> ev = (Map<String, Object>) item;
+            // A 的 knowledgeId 回填链路生效时跳过，避免抹掉 A 回填的真实条目
+            Object kid = ev.get("knowledgeId");
+            String kidStr = kid == null ? "" : String.valueOf(kid).trim();
+            if (!kidStr.isEmpty() && !"null".equalsIgnoreCase(kidStr)) continue;
             String q = ev.get("question") == null ? "" : String.valueOf(ev.get("question"));
             Question matched = findQuestionByText(pool, q);
             if (matched != null) {
