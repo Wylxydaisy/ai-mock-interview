@@ -1,0 +1,122 @@
+[
+  {
+    "id": "k-java-001",
+    "topic": "基础语法 / 对象",
+    "title": "== 与 equals 的区别",
+    "keywords": ["==", "equals", "hashCode", "引用地址", "内容比较"],
+    "content": "== 比较引用地址，基本类型比较值；equals 默认比较地址，String、Integer 重写后比较内容。重写 equals 必须同时重写 hashCode。",
+    "answer": "== 判断基本类型的值和对象的引用地址；equals 默认也是比较地址，String、Integer 等重写后比较内容。约定：重写 equals 必须同时重写 hashCode，否则放入 HashMap、HashSet 会出现重复。"
+  },
+  {
+    "id": "k-java-002",
+    "topic": "面向对象",
+    "title": "重载与重写的区别",
+    "keywords": ["重载", "Overload", "重写", "Override", "父子类", "方法签名"],
+    "content": "重载在同一类内方法名相同参数不同，编译期决定；重写在父子类间方法签名相同，运行期决定。",
+    "answer": "重载（Overload）发生在同一个类，方法名相同、参数列表不同，编译期确定调用哪个；重写（Override）发生在父子类，方法签名相同、子类重新实现，运行期决定。重写要求返回值兼容、不能缩小访问权限、不能抛更大异常，可加 @Override 注解。"
+  },
+  {
+    "id": "k-java-003",
+    "topic": "String",
+    "title": "String 为什么不可变",
+    "keywords": ["String", "不可变", "final", "常量池", "StringBuilder", "哈希缓存"],
+    "content": "String 内部字符数组被 final 修饰且不可修改；线程安全、可缓存哈希值适合做 HashMap key、常量池可复用。",
+    "answer": "String 内部用 final 字符数组保存且不提供修改方法，因此不可变。好处：线程安全、hash 值可缓存适合做 HashMap 的 key、字符串常量池可以复用。频繁拼接应改用 StringBuilder（单线程）或 StringBuffer（线程安全）。"
+  },
+  {
+    "id": "k-java-004",
+    "topic": "关键字",
+    "title": "final 关键字的用法",
+    "keywords": ["final", "final 类", "final 方法", "final 变量", "引用不变"],
+    "content": "final 修饰类不能继承，修饰方法不能重写，修饰变量不能再指向其他对象；引用类型只保证引用不变，对象内容仍可改。",
+    "answer": "final 修饰类表示不能被继承；修饰方法表示不能被子类重写；修饰基本类型变量值不可变，修饰引用类型只是引用地址不可再指向其他对象，对象内部内容仍可修改。"
+  },
+  {
+    "id": "k-java-005",
+    "topic": "集合 / 数据结构",
+    "title": "HashMap 底层实现原理",
+    "keywords": ["HashMap", "数组", "链表", "红黑树", "哈希", "负载因子", "线程不安全"],
+    "content": "HashMap 基于数组加链表，JDK8 后链表长度超过 8 转红黑树；按 key 的 hash 计算下标，拉链法解决冲突，负载因子默认 0.75，线程不安全，允许 null 键值。",
+    "answer": "HashMap 底层是数组 + 链表（JDK8 链表长度超过 8 转为红黑树）。通过 key 的 hash 值计算数组下标，哈希冲突用拉链法挂在同一桶上；负载因子默认 0.75，元素超过容量乘负载因子时扩容为 2 倍并重新分布。它线程不安全，允许 null 键和 null 值。"
+  },
+  {
+    "id": "k-java-006",
+    "topic": "集合 / 数据结构",
+    "title": "ArrayList 与 LinkedList 的区别",
+    "keywords": ["ArrayList", "LinkedList", "动态数组", "双向链表", "随机访问", "插入删除"],
+    "content": "ArrayList 基于动态数组，随机访问 O(1)、中间插入删除慢；LinkedList 基于双向链表，插入删除快、随机访问 O(n)。",
+    "answer": "ArrayList 基于动态数组，按下标随机访问快（O(1)），但中间插入删除需要移动元素；LinkedList 基于双向链表，插入删除较快，随机访问要遍历（O(n)）。日常以查询为主的场景多用 ArrayList。"
+  },
+  {
+    "id": "k-java-007",
+    "topic": "集合 / 并发",
+    "title": "ConcurrentHashMap 如何保证线程安全",
+    "keywords": ["ConcurrentHashMap", "线程安全", "分段锁", "CAS", "synchronized", "volatile"],
+    "content": "JDK7 用分段锁 Segment；JDK8 改为对数组首节点加 synchronized 配合 CAS，读靠 volatile 保证可见性，锁粒度更细。",
+    "answer": "JDK7 的 ConcurrentHashMap 用分段锁 Segment，不同段可并发写；JDK8 放弃分段锁，改为对数组首节点用 synchronized 加 CAS 更新，锁粒度更细。读操作不加锁，靠 volatile 保证可见性，并发性能优于全表锁的 Hashtable。"
+  },
+  {
+    "id": "k-java-008",
+    "topic": "集合 / 数据结构",
+    "title": "HashMap 哈希冲突与扩容",
+    "keywords": ["哈希冲突", "拉链法", "红黑树", "扩容", "负载因子", "重新散列"],
+    "content": "冲突用拉链法挂到同一桶链表，过长转红黑树；元素个数超过容量乘 0.75 触发扩容，容量翻倍并重新计算下标分布元素。",
+    "answer": "哈希冲突用拉链法解决，冲突元素挂到同一桶的链表上，链表过长转红黑树。当元素个数超过容量乘负载因子 0.75 时触发扩容，容量扩大为原来 2 倍，再重新计算元素下标并分布到新数组。"
+  },
+  {
+    "id": "k-java-009",
+    "topic": "并发 / 锁",
+    "title": "synchronized 与 Lock 的区别",
+    "keywords": ["synchronized", "Lock", "ReentrantLock", "可中断", "公平锁", "tryLock", "自动释放"],
+    "content": "synchronized 是 JVM 关键字，自动加锁释放、不可中断、非公平；Lock 是接口，需手动 lock/unlock 配合 finally，可中断、可设公平锁、支持 tryLock 超时。",
+    "answer": "synchronized 是 JVM 层面的关键字，自动加锁和释放锁，不可中断，默认非公平；Lock（如 ReentrantLock）是接口，需要手动调用 lock 并在 finally 中 unlock，可中断、可设置公平锁、支持 tryLock 超时获取。JDK6 后 synchronized 做了偏向锁、轻量级锁等升级优化，性能差距已不大。"
+  },
+  {
+    "id": "k-java-010",
+    "topic": "并发 / 线程池",
+    "title": "线程池核心参数",
+    "keywords": ["线程池", "corePoolSize", "maximumPoolSize", "workQueue", "keepAliveTime", "拒绝策略", "threadFactory"],
+    "content": "核心参数：核心线程数、最大线程数、存活时间、任务队列、线程工厂、拒绝策略；先开核心线程，再入队列，队列满才扩到最大线程，都满触发拒绝策略。",
+    "answer": "ThreadPoolExecutor 核心参数：corePoolSize 核心线程数、maximumPoolSize 最大线程数、keepAliveTime 空闲存活时间、workQueue 任务队列、threadFactory 线程工厂、handler 拒绝策略。提交任务时先使用核心线程，核心满了进入队列，队列满才开到最大线程数，都满则按拒绝策略处理。"
+  },
+  {
+    "id": "k-java-011",
+    "topic": "并发 / 内存模型",
+    "title": "volatile 的作用与原子性",
+    "keywords": ["volatile", "可见性", "禁止重排", "原子性", "双重检查锁", "指令重排序"],
+    "content": "volatile 保证可见性和禁止指令重排序，但不保证原子性；原子性要用 Atomic 类或锁。",
+    "answer": "volatile 保证一个线程修改后其他线程立即可见（可见性），并禁止指令重排序，但不保证复合操作的原子性。典型用途是双重检查锁单例中修饰实例变量，防止指令重排拿到未初始化对象。需要保证原子性时用 Atomic 类或加锁。"
+  },
+  {
+    "id": "k-java-012",
+    "topic": "JVM / 内存",
+    "title": "JVM 运行时内存区域划分",
+    "keywords": ["JVM", "堆", "虚拟机栈", "程序计数器", "方法区", "元空间", "本地方法栈"],
+    "content": "分为程序计数器、虚拟机栈、本地方法栈、堆、方法区；堆存对象实例是 GC 主要区域，程序计数器唯一不会 OOM，方法区 JDK8 后用元空间直接内存。",
+    "answer": "运行时数据区包括：程序计数器（记录执行位置，唯一不会 OOM）、虚拟机栈（栈帧和局部变量）、本地方法栈、堆（存放对象实例，GC 主要区域）、方法区（JDK8 后叫元空间，使用直接内存）。"
+  },
+  {
+    "id": "k-java-013",
+    "topic": "JVM / 垃圾回收",
+    "title": "GC 分代收集与常见收集器",
+    "keywords": ["GC", "新生代", "老年代", "复制算法", "标记整理", "G1", "CMS", "Serial", "Parallel"],
+    "content": "按存活周期分新生代和老年代；新生代朝生夕死用复制算法，老年代存活率高用标记清除/整理；常见收集器 Serial、Parallel、CMS、G1。",
+    "answer": "分代收集按对象存活周期划分为新生代和老年代。新生代对象朝生夕死，用复制算法，分为 Eden 和两个 Survivor；老年代存活率高，用标记清除或标记整理。常见垃圾收集器有 Serial、Parallel、CMS、G1。"
+  },
+  {
+    "id": "k-java-014",
+    "topic": "JVM / 类加载",
+    "title": "双亲委派模型",
+    "keywords": ["双亲委派", "类加载器", "委托父加载器", "类唯一性", "核心类保护", "加载过程"],
+    "content": "类加载器收到请求先委托父加载器，父加载不了自己再加载；保证类唯一性、保护核心类库不被篡改；过程为加载、验证、准备、解析、初始化。",
+    "answer": "双亲委派指类加载器收到加载请求时，先委托父加载器去加载，父加载器无法完成时自己再加载。好处是保证类的唯一性、避免重复加载，并保护 Java 核心类库不被篡改。类加载过程包括加载、验证、准备、解析、初始化五步。"
+  },
+  {
+    "id": "k-java-015",
+    "topic": "框架 / 工程",
+    "title": "对 Spring Boot 的理解",
+    "keywords": ["Spring Boot", "自动配置", "起步依赖", "约定优于配置", "内置服务器", "@SpringBootApplication", "REST"],
+    "content": "Spring Boot 基于 Spring，通过自动配置和起步依赖简化配置，内置服务器可直接运行，约定优于配置，适合快速开发 REST 服务。",
+    "answer": "Spring Boot 基于 Spring，通过自动配置和起步依赖简化 Spring 的繁琐配置，内置 Tomcat 等服务器可直接运行，遵循约定优于配置，适合快速搭建 REST 服务。核心注解 @SpringBootApplication 包含组件扫描和自动配置。"
+  }
+]

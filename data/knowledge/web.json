@@ -1,0 +1,122 @@
+[
+  {
+    "id": "k-web-001",
+    "topic": "JavaScript / 异步",
+    "title": "事件循环 Event Loop",
+    "keywords": ["Event Loop", "事件循环", "单线程", "宏任务", "微任务", "Promise", "setTimeout"],
+    "content": "JS 单线程，同步任务进主线程，异步任务进队列；主线程空闲后循环取队列任务执行，微任务优先于宏任务。",
+    "answer": "JavaScript 是单线程的。同步任务在主线程执行，异步任务进入任务队列；主线程执行完同步任务后，循环从队列取出异步任务执行，这就是 Event Loop。微任务（Promise.then）优先级高于宏任务（setTimeout、setInterval）。"
+  },
+  {
+    "id": "k-web-002",
+    "topic": "Web 基础",
+    "title": "HTML、CSS、JavaScript 各自作用",
+    "keywords": ["HTML", "CSS", "JavaScript", "结构", "表现", "行为"],
+    "content": "HTML 负责结构骨架，CSS 负责表现样式布局，JavaScript 负责交互行为，三者分工构成网页。",
+    "answer": "HTML 负责页面结构（内容骨架），CSS 负责表现（样式和布局），JavaScript 负责行为（交互逻辑）。三者分工协作，共同构成一个网页。"
+  },
+  {
+    "id": "k-web-003",
+    "topic": "CSS / 布局",
+    "title": "响应式布局及实现方式",
+    "keywords": ["响应式", "媒体查询", "@media", "Flex", "Grid", "vw", "相对单位"],
+    "content": "响应式让页面在不同屏幕尺寸下都有良好显示；常用媒体查询、Flex、Grid、百分比和 vw 相对单位。",
+    "answer": "响应式布局使页面在手机、平板、桌面等不同尺寸下都能良好展示。常用手段：媒体查询 @media、弹性布局 Flex、栅格 Grid，以及百分比、vw 等相对单位。"
+  },
+  {
+    "id": "k-web-004",
+    "topic": "JavaScript / 浏览器",
+    "title": "DOM 与 BOM 的区别",
+    "keywords": ["DOM", "BOM", "document", "window", "location", "history"],
+    "content": "DOM 是文档对象模型，操作页面元素；BOM 是浏览器对象模型，操作浏览器窗口和能力。",
+    "answer": "DOM（文档对象模型）通过 document 操作页面元素；BOM（浏览器对象模型）通过 window、location、history 等操作浏览器窗口和功能。"
+  },
+  {
+    "id": "k-web-005",
+    "topic": "CSS / 布局",
+    "title": "Flex 布局常用属性",
+    "keywords": ["Flex", "display:flex", "flex-direction", "justify-content", "align-items", "flex-wrap", "flex"],
+    "content": "容器属性：flex-direction、justify-content、align-items、flex-wrap；子项属性：flex、align-self。",
+    "answer": "Flex 容器上常用 display:flex、flex-direction（主轴方向）、justify-content（主轴对齐）、align-items（交叉轴对齐）、flex-wrap（是否换行）；子项上常用 flex（伸缩比例）和 align-self（单独对齐）。"
+  },
+  {
+    "id": "k-web-006",
+    "topic": "JavaScript / 核心概念",
+    "title": "闭包及其用途",
+    "keywords": ["闭包", "作用域", "私有变量", "柯里化", "模块模式"],
+    "content": "闭包是函数能记住并访问定义时所在作用域的变量，即使在该作用域外执行；常用于数据私有化、柯里化、模块模式。",
+    "answer": "闭包指一个函数能够记住并访问其定义时所在作用域的变量，即使该函数在那个作用域之外被调用。常见用途：数据私有化、函数柯里化、实现模块模式。"
+  },
+  {
+    "id": "k-web-007",
+    "topic": "CSS / 盒模型",
+    "title": "CSS 盒模型与 box-sizing",
+    "keywords": ["盒模型", "content", "padding", "border", "margin", "content-box", "border-box"],
+    "content": "盒模型由内容、内边距、边框、外边距组成；content-box 的 width 只含内容，border-box 的 width 含内容、内边距和边框。",
+    "answer": "盒模型由 content（内容）、padding（内边距）、border（边框）、margin（外边距）四部分组成。标准盒模型 content-box 的 width 只包含内容区；IE 盒模型 border-box 的 width 包含内容、内边距和边框。用 box-sizing 切换，布局通常全局设 border-box 便于计算，避免元素被撑破。"
+  },
+  {
+    "id": "k-web-008",
+    "topic": "CSS / 布局机制",
+    "title": "BFC 及其作用",
+    "keywords": ["BFC", "块级格式化上下文", "清除浮动", "margin 重叠", "overflow", "float", "overflow:hidden"],
+    "content": "BFC 是独立渲染区域，内部布局不影响外部；可清除浮动、解决 margin 重叠和外边距塌陷、防止被浮动覆盖。",
+    "answer": "BFC（块级格式化上下文）可理解为一个独立的渲染区域，内部元素布局不影响外部。触发方式包括根元素、float 浮动、position 为 absolute/fixed、overflow 不为 visible、display 为 inline-block/flex/grid/table-cell 等。常用于清除浮动、解决外边距重叠和塌陷、防止元素被浮动覆盖、实现两栏自适应。"
+  },
+  {
+    "id": "k-web-009",
+    "topic": "CSS / 选择器",
+    "title": "CSS 选择器优先级",
+    "keywords": ["优先级", "选择器权重", "id", "class", "标签", "!important", "内联样式"],
+    "content": "内联 > id > class/属性/伪类 > 标签/伪元素，通配符为 0；权重不进位，!important 最高，同权重后写覆盖先写。",
+    "answer": "优先级按权重比较：内联 style 最高，其次是 id 选择器，再是 class、属性选择器、伪类，最后是标签选择器和伪元素，通配符权重为 0。权重不会进位，十个 class 也压不过一个 id。!important 优先级最高但不建议滥用；权重相同时后写的覆盖先写的，继承样式优先级最低。"
+  },
+  {
+    "id": "k-web-010",
+    "topic": "CSS / 布局",
+    "title": "Grid 与 Flex 的区别",
+    "keywords": ["Grid", "Flex", "一维布局", "二维布局", "grid-template-columns", "gap", "fr", "grid-area"],
+    "content": "Flex 是一维布局，解决一行或一列排列对齐；Grid 是二维布局，同时控制行列，适合整体页面骨架。",
+    "answer": "Flex 是一维布局，主要解决一行或一列的排列和对齐；Grid 是二维布局，同时控制行和列，适合搭建整体页面骨架。Grid 常用属性有 display:grid、grid-template-columns、grid-template-rows、gap、repeat、fr、minmax、grid-area。项目里常用 Grid 做大框架、Flex 排组件内部元素。"
+  },
+  {
+    "id": "k-web-011",
+    "topic": "JavaScript / 原型",
+    "title": "原型链与 new 操作符",
+    "keywords": ["原型链", "prototype", "__proto__", "构造函数", "instanceof", "new"],
+    "content": "实例的 __proto__ 指向构造函数的 prototype，查找属性沿原型链向上直到 null；new 创建对象、绑定原型、执行构造函数并返回对象。",
+    "answer": "每个函数有 prototype 属性，每个对象有 __proto__ 指向其原型。实例的 __proto__ 指向构造函数的 prototype，查找属性时沿原型链一层层向上，直到 Object.prototype，最后是 null，instanceof 沿原型链判断类型。new 做四件事：创建空对象、把对象原型指向构造函数 prototype、执行构造函数并绑定 this、返回新对象。"
+  },
+  {
+    "id": "k-web-012",
+    "topic": "JavaScript / this",
+    "title": "this 指向与箭头函数",
+    "keywords": ["this", "调用方式", "call", "apply", "bind", "箭头函数", "定时器回调"],
+    "content": "this 在运行时按调用方式确定；箭头函数没有自己的 this，取定义时外层作用域的 this，不能 new。",
+    "answer": "this 在运行时确定，不看定义位置：普通函数直接调用非严格模式指向 window、严格模式为 undefined；作为对象方法调用指向该对象；call/apply/bind 可显式绑定；new 调用指向新对象。箭头函数没有自己的 this，取定义时外层作用域的 this，也不能用 new 调用。定时器、事件回调里 this 丢失是常见坑，可用箭头函数或 bind 解决。"
+  },
+  {
+    "id": "k-web-013",
+    "topic": "JavaScript / 异步",
+    "title": "Promise 与 async/await",
+    "keywords": ["Promise", "pending", "fulfilled", "rejected", "then", "catch", "async", "await", "Promise.all"],
+    "content": "Promise 三态不可逆，then 成功、catch 失败、finally 收尾；async 返回 Promise，await 等待结果，try/catch 捕获 reject。",
+    "answer": "Promise 有 pending、fulfilled、rejected 三种状态，状态一旦改变不可逆，用 then 处理成功、catch 捕获失败、finally 收尾。Promise.all 等全部成功，race 取最先完成，allSettled 拿到全部结果。async 函数返回 Promise，await 等待结果，用 try/catch 捕获 reject；互不依赖的请求可用 Promise.all 并发，比串行 await 快。"
+  },
+  {
+    "id": "k-web-014",
+    "topic": "JavaScript / 对象",
+    "title": "深拷贝与浅拷贝",
+    "keywords": ["深拷贝", "浅拷贝", "Object.assign", "展开运算符", "JSON.parse", "structuredClone", "循环引用"],
+    "content": "浅拷贝只复制第一层，引用类型仍共享；深拷贝递归复制所有层级。JSON 方式会丢函数/undefined、Date 变字符串、不能处理循环引用。",
+    "answer": "浅拷贝只复制第一层，引用类型仍共享同一地址，如 Object.assign、展开运算符、数组 slice。深拷贝递归复制所有层级，改新对象不影响原对象。JSON.parse(JSON.stringify()) 简单但会丢失函数和 undefined、Date 变字符串、不能处理循环引用；更完善的是递归实现加 WeakMap 处理循环引用，或用 structuredClone、lodash.cloneDeep。"
+  },
+  {
+    "id": "k-web-015",
+    "topic": "网络 / 跨域",
+    "title": "跨域与 CORS 解决方案",
+    "keywords": ["跨域", "同源策略", "协议", "域名", "端口", "CORS", "Access-Control-Allow-Origin", "OPTIONS", "withCredentials"],
+    "content": "协议、域名、端口任一不同即跨域；CORS 靠服务端返回响应头放行，非简单请求先发 OPTIONS 预检；带 cookie 时 Origin 不能写星号。",
+    "answer": "同源策略要求协议、域名、端口三者完全一致，否则为跨域，浏览器会拦截前端读取响应。CORS 由服务端返回 Access-Control-Allow-Origin 等响应头放行，非简单请求先发 OPTIONS 预检。携带 cookie 时前端要设 withCredentials，服务端返回 Access-Control-Allow-Credentials，且 Origin 不能写星号。其他方案还有 JSONP、开发环境代理、Nginx 反向代理。"
+  }
+]

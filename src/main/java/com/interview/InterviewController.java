@@ -63,7 +63,10 @@ public class InterviewController {
             }
         }
         Map<String, Object> result = ai.report(job, answers, bank);
-        result.put("reportFile", store.save(result)); // 落盘，答辩可展示 data/reports/
+        // 校验/解析失败的报告带 error 字段，不落盘，避免把错误结果存成正式报告
+        if (!result.containsKey("error")) {
+            result.put("reportFile", store.save(result)); // 落盘，答辩可展示 data/reports/
+        }
         return result;
     }
 
