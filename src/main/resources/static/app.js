@@ -14,6 +14,8 @@
 
   var JOB_NAME_FALLBACK = { java: 'Java 后端', web: 'Web 前端' };
 
+  var VOICE_IDLE_HINT = '语音输入使用浏览器识别（zh-CN），首次使用需允许麦克风权限。';
+
   var DIMENSIONS = [
     ['technical', '技术正确性'],
     ['depth', '知识深度'],
@@ -28,6 +30,7 @@
     index: 0,
     threads: Object.create(null),   // 题号 -> 聊天记录
     answers: Object.create(null),   // 题号 -> 最终回答
+    drafts: Object.create(null),    // 题号 -> textarea 草稿
     liveReport: null,               // 本次面试生成的报告
     voiceSupported: false,
     listening: false,
@@ -234,12 +237,14 @@
 
   /* ===== 视图二：面试对话 ===== */
   async function startInterview(job) {
+    haltVoice(); // 进入新面试前先收口语音，避免上一轮识别残留
     state.jobId = job.id || '';
     state.jobName = job.name || JOB_NAME_FALLBACK[job.id] || job.id || '未知岗位';
     state.questions = [];
     state.index = 0;
     state.threads = Object.create(null);
     state.answers = Object.create(null);
+    state.drafts = Object.create(null);
     state.liveReport = null;
     state.busy = false;
 
@@ -257,7 +262,7 @@
     el('answer-box').hidden = true;
     el('answer-input').value = '';
     if (state.voiceSupported) {
-      setVoiceStatus('语音输入使用浏览器识别（zh-CN），首次使用需允许麦克风权限。', '');
+      setVoiceStatus(VOICE_IDLE_HINT, '');
     }
     setBusy(false);
 
@@ -290,6 +295,7 @@
   }
 
   function renderQuestion() {
+    haltVoice(); // 新题渲染时统一回到未聆听状态，不携带上一题的聆听提示或禁用态
     var q = state.questions[state.index] || {};
     el('progress').textContent = '第 ' + (state.index + 1) + ' / ' + state.questions.length + ' 题';
 
@@ -307,15 +313,17 @@
     card.appendChild(chip);
     card.appendChild(text);
 
-    el('answer-input').value = '';
+    // 恢复本题草稿；没有草稿就清空，避免上一题的输入串到本题
+    var saved = state.drafts[state.index];
+    el('answer-input').value = typeof saved === 'string' ? saved : '';
     renderThread();
-    setBusy(false);
 
     var isLast = state.index >= state.questions.length - 1;
     var nextBtn = el('btn-next');
     nextBtn.textContent = isLast ? '已到最后一题' : '下一题';
-    nextBtn.disabled = isLast;
     nextBtn.title = isLast ? '这是最后一题，可直接点击「结束并生成报告」' : '';
+
+    setBusy(false);
   }
 
   function renderThread() {
@@ -377,6 +385,7 @@
     pushMessage('user', answer);
     state.answers[state.index] = answer; // 记录本题最新一次回答作为最终回答
     input.value = '';
+    state.drafts[state.index] = '';      // 已提交，清掉本题草稿，避免切回来重复出现
     setBusy(true);
 
     try {
@@ -402,6 +411,21 @@
     }
   }
 
+  /** 离开当前题目前保存 textarea 草稿（气泡与最终回答在提交时已按题号存好） */
+  function saveCurrentQuestionState() {
+    state.drafts[state.index] = el('answer-input').value;
+  }
+
+  function goPrev() {
+    if (state.busy || state.index <= 0) {
+      return;
+    }
+    saveCurrentQuestionState();
+    haltVoice(); // 切换题目时停止识别，避免语音结果落到另一题
+    state.index -= 1;
+    renderQuestion();
+  }
+
   function goNext() {
     if (state.busy) {
       return;
@@ -409,9 +433,51 @@
     if (state.index >= state.questions.length - 1) {
       return;
     }
+    saveCurrentQuestionState();
     keepTypedAnswer();
+    haltVoice();
     state.index += 1;
     renderQuestion();
+  }
+
+  /** 放弃当前面试：清空岗位、题目、回答、气泡、草稿、报告，回到干净的初始状态 */
+  function resetInterview() {
+    haltVoice();
+    state.jobId = '';
+    state.jobName = '';
+    state.questions = [];
+    state.index = 0;
+    state.threads = Object.create(null);
+    state.answers = Object.create(null);
+    state.drafts = Object.create(null);
+    state.liveReport = null;
+    state.busy = false;
+
+    el('job-badge').textContent = '岗位';
+    el('progress').textContent = '';
+    el('question-card').textContent = '';
+    el('thread').textContent = '';
+    el('thread').hidden = true;
+    el('answer-input').value = '';
+    el('answer-box').hidden = true;
+    el('report-root').textContent = '';
+    el('history-list').textContent = '';
+    if (state.voiceSupported) {
+      setVoiceStatus(VOICE_IDLE_HINT, '');
+    }
+    setBusy(false);
+  }
+
+  function reselectJob() {
+    if (state.busy) {
+      return;
+    }
+    if (!window.confirm('确定放弃当前面试并重新选择岗位吗？')) {
+      return;
+    }
+    resetInterview();
+    showView('jobs');
+    loadJobs(); // 重新拉取岗位，保证下一次是干净的新面试
   }
 
   function setBusy(value) {
@@ -422,9 +488,14 @@
     el('btn-submit').textContent = value ? '提交中…' : '提交回答';
     el('btn-finish').disabled = value;
     el('btn-next').disabled = value || isLast;
+    el('btn-prev').disabled = value || state.index <= 0;
+    el('btn-reselect').disabled = value;
   }
 
   /* ===== 语音输入（浏览器原生 SpeechRecognition） ===== */
+  // 语音会话号：每次启动或中止都自增，旧识别残留的回调凭它自动失效
+  var voiceSession = 0;
+
   function getRecognitionCtor() {
     return window.SpeechRecognition || window.webkitSpeechRecognition || null;
   }
@@ -457,7 +528,7 @@
     }
     state.voiceSupported = true;
     btn.addEventListener('click', toggleVoice);
-    setVoiceStatus('语音输入使用浏览器识别（zh-CN），首次使用需允许麦克风权限。', '');
+    setVoiceStatus(VOICE_IDLE_HINT, '');
   }
 
   function toggleVoice() {
@@ -470,6 +541,33 @@
       return;
     }
     startVoice();
+  }
+
+  /**
+   * 统一收口语音：先立即重置 UI 与标志，再 abort 底层识别。
+   * 不摘除 onend 等回调，而是靠 voiceSession 让旧回调失效，
+   * 因此重置不依赖可能丢失的 onend 回调。
+   */
+  function haltVoice() {
+    var rec = state.recognition;
+    voiceSession += 1; // 旧识别的 onstart/onresult/onerror/onend 全部作废，防止串音
+    resetVoiceIdle();
+    if (!rec) {
+      return;
+    }
+    try {
+      rec.abort();
+    } catch (e) {
+      /* 忽略中止异常 */
+    }
+  }
+
+  /** 恢复未聆听状态：标志清零、语音按钮文案与可点状态复原、清掉“正在聆听”提示 */
+  function resetVoiceIdle() {
+    state.listening = false;
+    state.recognition = null;
+    updateVoiceUI(false);
+    setVoiceStatus('', '');
   }
 
   function startVoice() {
@@ -496,14 +594,25 @@
 
     var finalText = '';
     var hasError = false;
+    var session = ++voiceSession;
+    // 本次识别是否已过期（切题/中止/重新启动都会让 session 失配）
+    function isStale() {
+      return session !== voiceSession;
+    }
 
     recognition.onstart = function () {
+      if (isStale()) {
+        return;
+      }
       state.listening = true;
       updateVoiceUI(true);
       setVoiceStatus('正在聆听，请说话…再次点击按钮可结束。', '');
     };
 
     recognition.onresult = function (event) {
+      if (isStale()) {
+        return; // 已切题/已中止的识别结果不得写入当前输入框
+      }
       var interim = '';
       var finalChunk = '';
       for (var i = event.resultIndex; i < event.results.length; i++) {
@@ -525,6 +634,9 @@
     };
 
     recognition.onerror = function (event) {
+      if (isStale()) {
+        return;
+      }
       hasError = true;
       var code = (event && event.error) ? String(event.error) : 'unknown';
       var messages = {
@@ -539,6 +651,9 @@
     };
 
     recognition.onend = function () {
+      if (isStale()) {
+        return; // 已由 haltVoice 统一重置，旧回调不再改 UI、不再回写文本
+      }
       state.listening = false;
       state.recognition = null;
       updateVoiceUI(false);
@@ -876,8 +991,10 @@
   /* ===== 初始化 ===== */
   function init() {
     el('btn-submit').addEventListener('click', submitAnswer);
+    el('btn-prev').addEventListener('click', goPrev);
     el('btn-next').addEventListener('click', goNext);
     el('btn-finish').addEventListener('click', finishInterview);
+    el('btn-reselect').addEventListener('click', reselectJob);
     el('btn-history-refresh').addEventListener('click', loadHistory);
 
     el('btn-retry').addEventListener('click', function () {
