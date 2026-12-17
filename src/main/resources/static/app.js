@@ -23,6 +23,32 @@
     ['match', '岗位匹配度']
   ];
 
+  // 岗位能力模型（静态展示用，纯前端常量，不来自后端接口）
+  var JOB_MODELS = {
+    java: {
+      name: 'Java 后端',
+      summary: '偏服务端实现与稳定性，重视原理深度和问题定位能力。',
+      dimensions: [
+        ['语言与集合', 'Java 基础语法、集合源码、泛型与异常处理'],
+        ['并发与 JVM', '线程池、锁与内存模型、GC、类加载'],
+        ['框架与工程', 'Spring Boot 自动配置、REST 接口、参数校验'],
+        ['数据与存储', 'SQL 与索引、缓存、事务边界'],
+        ['项目与排错', '技术选型理由、线上问题定位、STAR 表达']
+      ]
+    },
+    web: {
+      name: 'Web 前端',
+      summary: '偏页面实现与用户体验，重视布局、异步与性能。',
+      dimensions: [
+        ['HTML / CSS', '语义化、盒模型、Flex / Grid、响应式与 BFC'],
+        ['JavaScript', '闭包与原型、this、事件循环、Promise 与拷贝'],
+        ['浏览器与网络', 'HTTP 缓存、跨域、WebSocket、性能与白屏排查'],
+        ['框架基础', 'Vue / React 响应式、组件通信、虚拟 DOM、路由'],
+        ['项目与协作', '组件设计、联调排期、需求变更沟通']
+      ]
+    }
+  };
+
   var state = {
     jobId: '',
     jobName: '',
@@ -31,12 +57,16 @@
     threads: Object.create(null),   // 题号 -> 聊天记录
     answers: Object.create(null),   // 题号 -> 最终回答
     drafts: Object.create(null),    // 题号 -> textarea 草稿
+    practicePoint: '',              // 专项复练的考点（空表示完整面试）
     liveReport: null,               // 本次面试生成的报告
     voiceSupported: false,
     listening: false,
     recognition: null,
     busy: false
   };
+
+  // 报告渲染令牌：异步对比结果回来时，只有当前这一次渲染还能写入 DOM
+  var reportRenderToken = 0;
 
   function el(id) {
     return document.getElementById(id);
@@ -236,8 +266,12 @@
   }
 
   /* ===== 视图二：面试对话 ===== */
-  async function startInterview(job) {
+  // options.questions：预置题目（专项复练用）；options.practicePoint：复练考点
+  async function startInterview(job, options) {
     haltVoice(); // 进入新面试前先收口语音，避免上一轮识别残留
+    var opts = options || {};
+    var preset = Array.isArray(opts.questions) && opts.questions.length ? opts.questions : null;
+
     state.jobId = job.id || '';
     state.jobName = job.name || JOB_NAME_FALLBACK[job.id] || job.id || '未知岗位';
     state.questions = [];
@@ -245,21 +279,25 @@
     state.threads = Object.create(null);
     state.answers = Object.create(null);
     state.drafts = Object.create(null);
+    state.practicePoint = preset ? asText(opts.practicePoint, '') : '';
     state.liveReport = null;
     state.busy = false;
 
     el('job-badge').textContent = state.jobName;
-    el('progress').textContent = '正在加载题目…';
+    el('progress').textContent = preset ? '' : '正在加载题目…';
+    renderPracticeBanner(state.practicePoint, preset ? preset.length : 0);
 
     var card = el('question-card');
     card.textContent = '';
-    card.appendChild(stateNode('正在加载题目…'));
+    if (!preset) {
+      card.appendChild(stateNode('正在加载题目…'));
+    }
 
     var thread = el('thread');
     thread.textContent = '';
     thread.hidden = true;
 
-    el('answer-box').hidden = true;
+    el('answer-box').hidden = !preset;
     el('answer-input').value = '';
     if (state.voiceSupported) {
       setVoiceStatus(VOICE_IDLE_HINT, '');
@@ -267,6 +305,13 @@
     setBusy(false);
 
     showView('interview');
+
+    if (preset) {
+      state.questions = preset;
+      state.index = 0;
+      renderQuestion();
+      return;
+    }
 
     try {
       var data = await apiFetch(ENDPOINTS.questions(state.jobId));
@@ -294,10 +339,42 @@
     }
   }
 
+  /** 面试进度：当前岗位在顶部徽标，这里显示第 X/总题 与已答数 */
+  function updateProgress() {
+    var total = state.questions.length;
+    if (!total) {
+      el('progress').textContent = '';
+      return;
+    }
+    var answered = 0;
+    for (var i = 0; i < total; i++) {
+      if (typeof state.answers[i] === 'string' && state.answers[i].trim()) {
+        answered += 1;
+      }
+    }
+    el('progress').textContent = '第 ' + (state.index + 1) + ' / ' + total + ' 题 · 已答 ' + answered + ' 题';
+  }
+
+  /** 专项复练提示条：只在复练时显示，普通面试隐藏 */
+  function renderPracticeBanner(point, count) {
+    var banner = el('practice-banner');
+    if (!banner) {
+      return;
+    }
+    var target = asText(point, '').trim();
+    if (!target) {
+      banner.hidden = true;
+      banner.textContent = '';
+      return;
+    }
+    banner.hidden = false;
+    banner.textContent = '专项复练 · 考点「' + target + '」· 共 ' + count + ' 题（结束后仍会生成新的评估报告）';
+  }
+
   function renderQuestion() {
     haltVoice(); // 新题渲染时统一回到未聆听状态，不携带上一题的聆听提示或禁用态
     var q = state.questions[state.index] || {};
-    el('progress').textContent = '第 ' + (state.index + 1) + ' / ' + state.questions.length + ' 题';
+    updateProgress();
 
     var card = el('question-card');
     card.textContent = '';
@@ -386,6 +463,7 @@
     state.answers[state.index] = answer; // 记录本题最新一次回答作为最终回答
     input.value = '';
     state.drafts[state.index] = '';      // 已提交，清掉本题草稿，避免切回来重复出现
+    updateProgress();
     setBusy(true);
 
     try {
@@ -450,11 +528,13 @@
     state.threads = Object.create(null);
     state.answers = Object.create(null);
     state.drafts = Object.create(null);
+    state.practicePoint = '';
     state.liveReport = null;
     state.busy = false;
 
     el('job-badge').textContent = '岗位';
     el('progress').textContent = '';
+    renderPracticeBanner('', 0);
     el('question-card').textContent = '';
     el('thread').textContent = '';
     el('thread').hidden = true;
@@ -714,6 +794,9 @@
       state.liveReport = (data && typeof data === 'object') ? data : {};
       renderReport(state.liveReport, { source: 'live' });
       loadHistory();
+      if (state.practicePoint) {
+        showToast('专项复练报告已生成：' + state.practicePoint);
+      }
     } catch (err) {
       root.textContent = '';
       root.appendChild(errorNode(err, finishInterview));
@@ -725,6 +808,7 @@
   function renderReport(raw, meta) {
     var report = (raw && typeof raw === 'object') ? raw : {};
     var info = meta || {};
+    var token = ++reportRenderToken;
     var root = el('report-root');
     root.textContent = '';
 
@@ -761,7 +845,25 @@
     var fileName = asText(report.reportFile, info.source === 'history' ? asText(info.file, '') : '');
     var metaLine = document.createElement('p');
     metaLine.className = 'report-meta';
-    metaLine.textContent = fileName ? '报告文件：' + fileName : '本次报告未返回文件名。';
+
+    // 防守：缺少字段时只显示确定的信息，不猜测岗位/作答数（历史报告不含岗位字段）
+    var metaParts = [];
+    if (fileName) {
+      metaParts.push('报告文件：' + fileName);
+    }
+    if (info.source !== 'history') {
+      if (state.jobName) {
+        metaParts.push('岗位：' + state.jobName);
+      }
+      var answeredCount = countAnswered();
+      if (answeredCount) {
+        metaParts.push('本次作答：' + answeredCount + ' 题');
+      }
+      if (state.practicePoint) {
+        metaParts.push('专项复练考点：' + state.practicePoint);
+      }
+    }
+    metaLine.textContent = metaParts.length ? metaParts.join(' · ') : '本次报告未返回文件名。';
     head.appendChild(metaLine);
 
     if (report.mode === 'demo') {
@@ -787,6 +889,9 @@
     }
     root.appendChild(head);
 
+    // 岗位能力模型（静态展示，仅用于强化岗位差异）
+    root.appendChild(capabilityModelSection(info.source !== 'history'));
+
     // 四维分数
     var scores = (report.scores && typeof report.scores === 'object') ? report.scores : {};
     var scoreSection = document.createElement('section');
@@ -801,21 +906,174 @@
     scoreSection.appendChild(scoreGrid);
     root.appendChild(scoreSection);
 
+    // 与上次报告对比（异步填充）
+    var compareSection = document.createElement('section');
+    compareSection.className = 'panel';
+    compareSection.appendChild(panelTitle('与上次报告对比'));
+    var compareBody = document.createElement('div');
+    compareBody.id = 'compare-body';
+    compareBody.appendChild(stateNode('正在读取历史报告…'));
+    compareSection.appendChild(compareBody);
+    root.appendChild(compareSection);
+
     // 亮点 / 不足 / 建议
     var listSection = document.createElement('section');
     listSection.className = 'panel';
     listSection.appendChild(panelTitle('总体评价'));
 
+    var generalSuggestions = asList(report.suggestions);
     var listGrid = document.createElement('div');
     listGrid.className = 'list-grid';
     listGrid.appendChild(listPanel('亮点', asList(report.highlights)));
     listGrid.appendChild(listPanel('不足', asList(report.weaknesses)));
-    listGrid.appendChild(listPanel('建议', asList(report.suggestions)));
+    listGrid.appendChild(listPanel('建议', generalSuggestions));
     listSection.appendChild(listGrid);
     root.appendChild(listSection);
 
     // 逐题证据
-    root.appendChild(evidenceSection(report.evidence));
+    root.appendChild(evidenceSection(report.evidence, generalSuggestions));
+
+    // 对比数据异步填充，token 变化后旧结果自动丢弃
+    fillComparison(token, scores, fileName);
+  }
+
+  /** 岗位能力模型：两个岗位并列展示，当前岗位高亮 */
+  function capabilityModelSection(highlightCurrent) {
+    var section = document.createElement('section');
+    section.className = 'panel';
+    section.appendChild(panelTitle('岗位能力模型'));
+
+    var grid = document.createElement('div');
+    grid.className = 'model-grid';
+
+    Object.keys(JOB_MODELS).forEach(function (key) {
+      var model = JOB_MODELS[key];
+      var isCurrent = !!highlightCurrent && state.jobId === key;
+      var card = document.createElement('div');
+      card.className = 'model-card' + (isCurrent ? ' model-card--current' : '');
+
+      var headRow = document.createElement('div');
+      headRow.className = 'model-head';
+
+      var name = document.createElement('h4');
+      name.className = 'model-name';
+      name.textContent = asText(model.name, '未命名岗位');
+      headRow.appendChild(name);
+
+      if (isCurrent) {
+        var badge = document.createElement('span');
+        badge.className = 'badge badge--current';
+        badge.textContent = '当前岗位';
+        headRow.appendChild(badge);
+      }
+      card.appendChild(headRow);
+
+      var summary = document.createElement('p');
+      summary.className = 'model-summary';
+      summary.textContent = asText(model.summary, '');
+      card.appendChild(summary);
+
+      var ul = document.createElement('ul');
+      ul.className = 'model-list';
+      (Array.isArray(model.dimensions) ? model.dimensions : []).forEach(function (dim) {
+        var li = document.createElement('li');
+        var strong = document.createElement('strong');
+        strong.textContent = asText(dim[0], '') + '：';
+        li.appendChild(strong);
+        li.appendChild(document.createTextNode(asText(dim[1], '')));
+        ul.appendChild(li);
+      });
+      card.appendChild(ul);
+      grid.appendChild(card);
+    });
+
+    section.appendChild(grid);
+    return section;
+  }
+
+  /** 与上一份历史报告对比四维分数；任何字段缺失都只给提示，不编造数值 */
+  async function fillComparison(token, currentScores, currentFile) {
+    var body = el('compare-body');
+    if (!body) {
+      return;
+    }
+    if (!currentFile) {
+      body.textContent = '';
+      body.appendChild(stateNode('当前报告没有文件名，无法定位“上次报告”，暂不显示对比。'));
+      return;
+    }
+
+    try {
+      var listData = await apiFetch(ENDPOINTS.reports);
+      if (token !== reportRenderToken) {
+        return;
+      }
+      var files = listData && Array.isArray(listData.reports)
+        ? listData.reports.filter(function (f) { return typeof f === 'string' && f.trim(); })
+        : [];
+
+      var currentIndex = files.indexOf(currentFile);
+      var prevFile = currentIndex >= 0 ? files[currentIndex + 1] : files.filter(function (f) {
+        return f !== currentFile;
+      })[0];
+
+      body.textContent = '';
+      if (!prevFile) {
+        body.appendChild(stateNode('暂无可对比的历史报告（这是目前最早的一份）。'));
+        return;
+      }
+
+      var prev = await apiFetch(ENDPOINTS.reportFile(prevFile));
+      if (token !== reportRenderToken) {
+        return;
+      }
+      var prevScores = prev && prev.scores && typeof prev.scores === 'object' ? prev.scores : null;
+      if (!prevScores) {
+        body.appendChild(stateNode('上次报告（' + prevFile + '）缺少四维分数，无法对比。'));
+        return;
+      }
+
+      var grid = document.createElement('div');
+      grid.className = 'compare-grid';
+      DIMENSIONS.forEach(function (dim) {
+        grid.appendChild(compareItem(dim[1], asScore(currentScores[dim[0]]), asScore(prevScores[dim[0]])));
+      });
+      body.appendChild(grid);
+
+      var note = document.createElement('p');
+      note.className = 'compare-note';
+      note.textContent = '对比对象：' + prevFile + '（按报告文件名倒序取上一份）';
+      body.appendChild(note);
+    } catch (err) {
+      if (token !== reportRenderToken) {
+        return;
+      }
+      body.textContent = '';
+      body.appendChild(stateNode('读取历史报告失败：' + ((err && err.message) || '未知错误'), null));
+    }
+  }
+
+  function compareItem(label, current, previous) {
+    var item = document.createElement('div');
+    item.className = 'compare-item';
+
+    var name = document.createElement('span');
+    name.className = 'compare-name';
+    name.textContent = label;
+    item.appendChild(name);
+
+    var values = document.createElement('span');
+    values.className = 'compare-values';
+    values.textContent = '本次 ' + current + ' · 上次 ' + previous;
+    item.appendChild(values);
+
+    var diff = current - previous;
+    var delta = document.createElement('span');
+    delta.className = 'delta ' + (diff > 0 ? 'delta--up' : (diff < 0 ? 'delta--down' : 'delta--flat'));
+    delta.textContent = diff > 0 ? '+' + diff : String(diff);
+    item.appendChild(delta);
+
+    return item;
   }
 
   function scoreCard(label, value) {
@@ -875,14 +1133,55 @@
     return panel;
   }
 
-  function evidenceSection(evidence) {
+  /** 薄弱点归一化：空值或“无”不标红，改为中性提示 */
+  function weakPointInfo(value) {
+    var text = asText(value, '').trim();
+    var noneValues = ['', '无', '暂无', '（无）', '无命中', 'null', 'undefined', '—', '-'];
+    if (noneValues.indexOf(text) >= 0) {
+      return { text: '未发现明显薄弱点', ok: true, point: '' };
+    }
+    // 后端补齐的证据不做薄弱点评估，照实说明，也不标红
+    var unknownValues = ['未评估', '（待回填）', '待评估'];
+    if (unknownValues.indexOf(text) >= 0) {
+      return { text: '本条未做薄弱点评估', ok: true, point: '' };
+    }
+    return { text: text, ok: false, point: text };
+  }
+
+  /** 命中知识归一化：无命中或待回填时给中性文案 */
+  function knowledgeInfo(value) {
+    var text = asText(value, '').trim();
+    var noneValues = ['', '（无命中）', '无命中', '无', 'null', 'undefined', '—', '-'];
+    if (noneValues.indexOf(text) >= 0) {
+      return { text: '未命中知识库条目', ok: true };
+    }
+    if (text === '（待回填）') {
+      return { text: '知识条目待回填', ok: true };
+    }
+    return { text: text, ok: false };
+  }
+
+  /** 单题建议：优先用后端返回的逐题建议，缺失时退到总体建议 */
+  function evidenceAdvice(item, general) {
+    var direct = asText(item.suggestion, '') || asText(item.advice, '') || asText(item.improvement, '');
+    if (direct) {
+      return direct;
+    }
+    if (Array.isArray(general) && general.length) {
+      return general[0];
+    }
+    return '围绕该考点补充练习，并结合项目经验讲清关键点。';
+  }
+
+  function evidenceSection(evidence, generalSuggestions) {
     var items = Array.isArray(evidence)
       ? evidence.filter(function (item) { return item && typeof item === 'object'; })
       : [];
+    var general = Array.isArray(generalSuggestions) ? generalSuggestions : [];
 
     var section = document.createElement('section');
     section.className = 'panel';
-    section.appendChild(panelTitle('逐题证据（可追溯）'));
+    section.appendChild(panelTitle('逐题证据链（可追溯）'));
 
     if (!items.length) {
       section.appendChild(stateNode('本次报告没有返回逐题证据。'));
@@ -896,16 +1195,47 @@
       var card = document.createElement('article');
       card.className = 'evidence-card';
 
+      var headRow = document.createElement('div');
+      headRow.className = 'evidence-head';
+
       var title = document.createElement('h4');
       title.className = 'evidence-question';
-      title.textContent = (index + 1) + '. ' + asText(item.question, '（题干缺失）');
-      card.appendChild(title);
+      title.textContent = '题目 ' + (index + 1) + '：' + asText(item.question, '（题干缺失）');
+      headRow.appendChild(title);
 
+      var weak = weakPointInfo(item.weakPoint);
+      var knowledge = knowledgeInfo(item.knowledge);
+
+      // 专项复练：优先按薄弱点（即 point）筛同类题；薄弱点为“无”时退回到本题考点
+      var practiceBtn = document.createElement('button');
+      practiceBtn.type = 'button';
+      practiceBtn.className = 'btn btn-ghost btn-sm';
+      practiceBtn.textContent = '专项复练';
+      var hasQuestion = !!asText(item.question, '').trim();
+      if (!state.jobId) {
+        practiceBtn.disabled = true;
+        practiceBtn.title = '无法确定当前岗位，请重新选择岗位后再复练';
+      } else if (!weak.point && !hasQuestion) {
+        practiceBtn.disabled = true;
+        practiceBtn.title = '该题缺少题目与考点信息，无法安排专项复练';
+      } else {
+        practiceBtn.title = weak.point
+          ? '按考点「' + weak.point + '」筛同类题复练'
+          : '按本题考点筛同类题复练';
+        practiceBtn.addEventListener('click', function () {
+          startPractice(weak.point, item.question);
+        });
+      }
+      headRow.appendChild(practiceBtn);
+      card.appendChild(headRow);
+
+      // 证据链：原话 → 扣分理由 → 薄弱点 → 命中知识 → 建议
       var rows = [
-        ['原话', asText(item.quote, '（未记录原话）'), 'quote'],
-        ['扣分理由', asText(item.reason, '（未提供理由）'), 'reason'],
-        ['薄弱知识点', asText(item.weakPoint, '（未标明薄弱点）'), 'weak'],
-        ['命中知识条目', asText(item.knowledge, '（未命中知识库条目）'), 'knowledge']
+        ['1 原话', asText(item.quote, '（未记录原话）'), 'quote'],
+        ['2 扣分理由', asText(item.reason, '（未提供理由）'), 'reason'],
+        ['3 薄弱点', weak.text, weak.ok ? 'ok' : 'weak'],
+        ['4 命中知识', knowledge.text, knowledge.ok ? 'muted' : 'knowledge'],
+        ['5 建议', evidenceAdvice(item, general), 'advice']
       ];
 
       rows.forEach(function (row) {
@@ -930,6 +1260,105 @@
 
     section.appendChild(list);
     return section;
+  }
+
+  /** 去掉空白和常见标点，用于题目原文/考点的宽松匹配 */
+  function normalizeKey(value) {
+    return asText(value, '')
+      .replace(/[\s，。！？、；：,.!?;:"'“”‘’（）()【】\[\]《》<>—\-]/g, '')
+      .toLowerCase();
+  }
+
+  /**
+   * 专项复练：定位 evidence 对应题目的 point，再从当前岗位题库筛同类题。
+   * 真实模型的 weakPoint 往往是细粒度描述（如“微任务队列处理细节”），
+   * 因此先用题目原文反查该题真实 point，找不到再退回 weakPoint 自身匹配。
+   */
+  async function startPractice(point, questionText) {
+    if (state.busy) {
+      return;
+    }
+    var target = asText(point, '').trim();
+    var questionKey = normalizeKey(questionText);
+    if (!target && !questionKey) {
+      showToast('该题未标注考点，无法安排专项复练。');
+      return;
+    }
+    if (!state.jobId) {
+      showToast('无法确定当前岗位，请返回岗位选择后重新开始面试。');
+      return;
+    }
+    var jobId = state.jobId;
+    var jobName = state.jobName;
+
+    try {
+      var data = await apiFetch(ENDPOINTS.questions(jobId));
+      var all = data && Array.isArray(data.questions)
+        ? data.questions.filter(function (q) { return q && typeof q === 'object'; })
+        : [];
+
+      // 1) 用题目原文反查这道题的真实 point
+      var pointKey = '';
+      if (questionKey) {
+        var matched = null;
+        for (var i = 0; i < all.length; i++) {
+          if (normalizeKey(all[i].question) === questionKey) {
+            matched = all[i];
+            break;
+          }
+        }
+        if (matched) {
+          pointKey = asText(matched.point, '').trim();
+        }
+      }
+      // 2) 反查失败时，直接用 weakPoint 当考点
+      if (!pointKey) {
+        pointKey = target;
+      }
+      if (!pointKey) {
+        showToast('未能确定本题考点，暂时无法安排同类题复练。');
+        return;
+      }
+
+      var list = all.filter(function (q) {
+        return asText(q.point, '').trim() === pointKey;
+      });
+
+      // 3) 仍无结果时做包含匹配，避免只因写法差异漏题
+      if (!list.length) {
+        var looseKey = normalizeKey(pointKey);
+        list = all.filter(function (q) {
+          var pointNorm = normalizeKey(q.point);
+          return pointNorm && looseKey && (
+            pointNorm === looseKey ||
+            pointNorm.indexOf(looseKey) >= 0 ||
+            looseKey.indexOf(pointNorm) >= 0
+          );
+        });
+      }
+
+      if (!list.length) {
+        showToast('题库中暂未找到与「' + (target || pointKey) + '」对应的同类题。');
+        return;
+      }
+
+      startInterview({ id: jobId, name: jobName }, { questions: list, practicePoint: pointKey });
+      showToast('已进入专项复练：' + pointKey + '（共 ' + list.length + ' 题）');
+    } catch (err) {
+      showToast('加载复练题目失败：' + ((err && err.message) || '未知错误'));
+    }
+  }
+
+  /** 已作答题数（报告页进度摘要用） */
+  function countAnswered() {
+    var count = 0;
+    Object.keys(state.answers).forEach(function (key) {
+      var ans = state.answers[key];
+      if (typeof ans === 'string' && ans.trim()) {
+        count += 1;
+      }
+    });
+    return count;
   }
 
   /* ===== 历史报告 ===== */
@@ -996,6 +1425,13 @@
     el('btn-finish').addEventListener('click', finishInterview);
     el('btn-reselect').addEventListener('click', reselectJob);
     el('btn-history-refresh').addEventListener('click', loadHistory);
+
+    var printBtn = el('btn-print');
+    if (printBtn) {
+      printBtn.addEventListener('click', function () {
+        window.print();
+      });
+    }
 
     el('btn-retry').addEventListener('click', function () {
       if (state.jobId) {

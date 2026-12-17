@@ -522,8 +522,16 @@ body {
 }
 
 .evidence-question {
-  margin: 0 0 12px;
+  margin: 0;
   font-size: 16px;
+}
+
+.evidence-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 12px;
+  margin-bottom: 12px;
 }
 
 .evidence-row {
@@ -555,6 +563,133 @@ body {
 
 .evidence-row--weak .evidence-value {
   color: var(--danger);
+}
+
+/* 无明显薄弱点 / 未命中知识：中性色，不用红色告警 */
+.evidence-row--ok .evidence-value {
+  color: var(--ok);
+}
+
+.evidence-row--muted .evidence-value {
+  color: var(--text-muted);
+}
+
+.evidence-row--advice .evidence-value {
+  padding: 8px 12px;
+  color: var(--accent);
+  background: var(--accent-soft);
+  border-radius: 8px;
+}
+
+/* ===== 岗位能力模型 ===== */
+.model-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(280px, 1fr));
+  gap: 16px;
+}
+
+.model-card {
+  padding: 18px 20px;
+  background: var(--surface-alt);
+  border: 1px solid var(--border);
+  border-radius: 12px;
+}
+
+.model-card--current {
+  background: var(--surface);
+  border-color: var(--accent);
+  box-shadow: var(--shadow-md);
+}
+
+.model-head {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin-bottom: 6px;
+}
+
+.model-name {
+  margin: 0;
+  font-size: 16px;
+}
+
+.badge--current {
+  padding: 2px 10px;
+  font-size: 12px;
+}
+
+.model-summary {
+  margin: 0 0 10px;
+  font-size: 13px;
+  color: var(--text-muted);
+}
+
+.model-list {
+  margin: 0;
+  padding-left: 18px;
+}
+
+.model-list li {
+  margin-bottom: 6px;
+  font-size: 14px;
+}
+
+.model-list strong {
+  color: var(--text);
+}
+
+/* ===== 报告对比 ===== */
+.compare-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
+  gap: 12px;
+}
+
+.compare-item {
+  display: grid;
+  grid-template-columns: 1fr auto;
+  gap: 4px 10px;
+  padding: 12px 14px;
+  background: var(--surface-alt);
+  border: 1px solid var(--border);
+  border-radius: 10px;
+}
+
+.compare-name {
+  font-size: 14px;
+  font-weight: 600;
+}
+
+.compare-values {
+  grid-column: 1 / 2;
+  font-size: 13px;
+  color: var(--text-muted);
+}
+
+.delta {
+  grid-row: 1 / 3;
+  grid-column: 2 / 3;
+  align-self: center;
+  font-size: 18px;
+  font-weight: 700;
+}
+
+.delta--up {
+  color: var(--ok);
+}
+
+.delta--down {
+  color: var(--danger);
+}
+
+.delta--flat {
+  color: var(--text-muted);
+}
+
+.compare-note {
+  margin: 10px 0 0;
+  font-size: 12px;
+  color: var(--text-muted);
 }
 
 /* ===== 历史报告 ===== */
@@ -616,6 +751,12 @@ body {
   background: var(--accent-soft);
   border: 1px solid #d9e2ff;
   border-radius: 12px;
+}
+
+.banner--practice {
+  color: var(--warn);
+  background: var(--warn-soft);
+  border-color: #f3dfae;
 }
 
 /* ===== 状态提示 ===== */
@@ -687,5 +828,54 @@ body {
   .evidence-row {
     grid-template-columns: 1fr;
     gap: 4px;
+  }
+
+  .evidence-head {
+    flex-direction: column;
+  }
+
+  .model-grid,
+  .compare-grid {
+    grid-template-columns: 1fr;
+  }
+}
+
+/* ===== 打印 / 导出报告 ===== */
+@media print {
+  body {
+    background: #fff;
+  }
+
+  .app-header,
+  .bar,
+  .history,
+  .toast,
+  .btn,
+  .voice {
+    display: none !important;
+  }
+
+  .wrap {
+    width: 100%;
+    margin: 0;
+  }
+
+  .view {
+    padding: 0;
+  }
+
+  .panel,
+  .card {
+    break-inside: avoid;
+    page-break-inside: avoid;
+    box-shadow: none;
+    border-color: #ccc;
+  }
+
+  .evidence-card,
+  .model-card,
+  .score-card,
+  .compare-item {
+    background: #fff;
   }
 }
