@@ -172,7 +172,8 @@ public class AiClient {
                     Map<String, Object> result = mapper.convertValue(node, Map.class);
                     validateReport(result); // 空结果算失败，不能当成功返回
                     result.put("mode", "real"); // 只有真实模型返回且校验通过才标 real
-                    fillKnowledge(result, job, answers); // 用知识库检索结果回填 knowledge
+                    ensureEvidence(result, answers); // 防御：保证每道题都有 evidence，缺失的本地补齐并标来源
+                    fillKnowledge(result, job, answers); // 用知识库检索结果回填 knowledge（含补齐条目）
                     dropPlaceholders(result);
                     return result;
                 } catch (Exception e) {
@@ -226,6 +227,47 @@ public class AiClient {
         if (!(scoresObj instanceof Map) || ((Map<?, ?>) scoresObj).isEmpty()) {
             throw new IllegalStateException("模型返回缺少有效的 scores 字段: " + result);
         }
+    }
+
+    /**
+     * 证据补齐（逐题证据是本项目卖点）：模型偶尔漏返回某些题的 evidence
+     * （如发 2 题只回 1 条），演示时"另外几题的证据呢"会当场露馅。
+     * 这里保证每道题恰好有一条 evidence，数量与题目一致、顺序对应；
+     * 模型返回的标 source=model，本地补齐的标 source=local（来源透明，答辩可主动讲这层防御）。
+     * 补齐条目的 knowledge 留空占位，交给紧随其后的 fillKnowledge 用知识库检索回填真实条目名。
+     */
+    @SuppressWarnings("unchecked")
+    private void ensureEvidence(Map<String, Object> result, List<Map<String, String>> answers) {
+        if (answers == null) return;
+        Object evObj = result.get("evidence");
+        List<Object> evList = new ArrayList<>();
+        if (evObj instanceof List<?> list) {
+            for (Object o : list) if (o instanceof Map<?, ?>) evList.add(o);
+        }
+        // 模型返回的每条标注来源 model（已有 source 的不覆盖，保持幂等）
+        for (Object o : evList) {
+            Map<String, Object> ev = (Map<String, Object>) o;
+            if (ev.get("source") == null) ev.put("source", "model");
+        }
+        // 缺失的按题目顺序补齐，字段与模型结构一致，前端零改动
+        int need = answers.size() - evList.size();
+        if (need > 0) {
+            log.warn("[证据补齐] 模型返回 {} 条 evidence，题目 {} 道，本地补齐 {} 条并标 source=local",
+                    evList.size(), answers.size(), need);
+        }
+        for (int i = evList.size(); i < answers.size(); i++) {
+            Map<String, String> a = answers.get(i);
+            Map<String, Object> ev = new LinkedHashMap<>();
+            ev.put("question", a.getOrDefault("q", ""));
+            String ans = cleanAnswer(a.getOrDefault("a", ""));
+            ev.put("quote", ans.isBlank() ? "（未作答）" : (ans.length() > 40 ? ans.substring(0, 40) + "…" : ans));
+            ev.put("reason", "模型未返回本题评价，本条由后端补齐（来源 local，非模型生成）");
+            ev.put("weakPoint", "未评估");
+            ev.put("knowledge", "（待回填）");
+            ev.put("source", "local");
+            evList.add(ev);
+        }
+        result.put("evidence", evList);
     }
 
     /** 按题目顺序，用知识库检索命中的条目回填 evidence.knowledge，保证"命中知识条目"来自知识库 */
