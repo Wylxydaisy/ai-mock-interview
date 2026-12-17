@@ -14,6 +14,8 @@
 
   var JOB_NAME_FALLBACK = { java: 'Java 后端', web: 'Web 前端' };
 
+  var VOICE_IDLE_HINT = '语音输入使用浏览器识别（zh-CN），首次使用需允许麦克风权限。';
+
   var DIMENSIONS = [
     ['technical', '技术正确性'],
     ['depth', '知识深度'],
@@ -235,6 +237,7 @@
 
   /* ===== 视图二：面试对话 ===== */
   async function startInterview(job) {
+    haltVoice(); // 进入新面试前先收口语音，避免上一轮识别残留
     state.jobId = job.id || '';
     state.jobName = job.name || JOB_NAME_FALLBACK[job.id] || job.id || '未知岗位';
     state.questions = [];
@@ -259,7 +262,7 @@
     el('answer-box').hidden = true;
     el('answer-input').value = '';
     if (state.voiceSupported) {
-      setVoiceStatus('语音输入使用浏览器识别（zh-CN），首次使用需允许麦克风权限。', '');
+      setVoiceStatus(VOICE_IDLE_HINT, '');
     }
     setBusy(false);
 
@@ -292,6 +295,7 @@
   }
 
   function renderQuestion() {
+    haltVoice(); // 新题渲染时统一回到未聆听状态，不携带上一题的聆听提示或禁用态
     var q = state.questions[state.index] || {};
     el('progress').textContent = '第 ' + (state.index + 1) + ' / ' + state.questions.length + ' 题';
 
@@ -459,7 +463,7 @@
     el('report-root').textContent = '';
     el('history-list').textContent = '';
     if (state.voiceSupported) {
-      setVoiceStatus('语音输入使用浏览器识别（zh-CN），首次使用需允许麦克风权限。', '');
+      setVoiceStatus(VOICE_IDLE_HINT, '');
     }
     setBusy(false);
   }
@@ -489,6 +493,9 @@
   }
 
   /* ===== 语音输入（浏览器原生 SpeechRecognition） ===== */
+  // 语音会话号：每次启动或中止都自增，旧识别残留的回调凭它自动失效
+  var voiceSession = 0;
+
   function getRecognitionCtor() {
     return window.SpeechRecognition || window.webkitSpeechRecognition || null;
   }
@@ -521,7 +528,7 @@
     }
     state.voiceSupported = true;
     btn.addEventListener('click', toggleVoice);
-    setVoiceStatus('语音输入使用浏览器识别（zh-CN），首次使用需允许麦克风权限。', '');
+    setVoiceStatus(VOICE_IDLE_HINT, '');
   }
 
   function toggleVoice() {
@@ -536,23 +543,31 @@
     startVoice();
   }
 
-  /** 静默停止语音识别：摘掉回调，避免识别结果写进已切换/已清空的输入框 */
+  /**
+   * 统一收口语音：先立即重置 UI 与标志，再 abort 底层识别。
+   * 不摘除 onend 等回调，而是靠 voiceSession 让旧回调失效，
+   * 因此重置不依赖可能丢失的 onend 回调。
+   */
   function haltVoice() {
     var rec = state.recognition;
-    state.listening = false;
-    state.recognition = null;
-    updateVoiceUI(false);
+    voiceSession += 1; // 旧识别的 onstart/onresult/onerror/onend 全部作废，防止串音
+    resetVoiceIdle();
     if (!rec) {
       return;
     }
-    rec.onresult = null;
-    rec.onerror = null;
-    rec.onend = null;
     try {
       rec.abort();
     } catch (e) {
       /* 忽略中止异常 */
     }
+  }
+
+  /** 恢复未聆听状态：标志清零、语音按钮文案与可点状态复原、清掉“正在聆听”提示 */
+  function resetVoiceIdle() {
+    state.listening = false;
+    state.recognition = null;
+    updateVoiceUI(false);
+    setVoiceStatus('', '');
   }
 
   function startVoice() {
@@ -579,14 +594,25 @@
 
     var finalText = '';
     var hasError = false;
+    var session = ++voiceSession;
+    // 本次识别是否已过期（切题/中止/重新启动都会让 session 失配）
+    function isStale() {
+      return session !== voiceSession;
+    }
 
     recognition.onstart = function () {
+      if (isStale()) {
+        return;
+      }
       state.listening = true;
       updateVoiceUI(true);
       setVoiceStatus('正在聆听，请说话…再次点击按钮可结束。', '');
     };
 
     recognition.onresult = function (event) {
+      if (isStale()) {
+        return; // 已切题/已中止的识别结果不得写入当前输入框
+      }
       var interim = '';
       var finalChunk = '';
       for (var i = event.resultIndex; i < event.results.length; i++) {
@@ -608,6 +634,9 @@
     };
 
     recognition.onerror = function (event) {
+      if (isStale()) {
+        return;
+      }
       hasError = true;
       var code = (event && event.error) ? String(event.error) : 'unknown';
       var messages = {
@@ -622,6 +651,9 @@
     };
 
     recognition.onend = function () {
+      if (isStale()) {
+        return; // 已由 haltVoice 统一重置，旧回调不再改 UI、不再回写文本
+      }
       state.listening = false;
       state.recognition = null;
       updateVoiceUI(false);
