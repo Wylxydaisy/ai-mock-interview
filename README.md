@@ -9,17 +9,17 @@
 - 知识库：本地知识文件 + 关键词检索
 
 ## 目录结构
-- backend/    Spring Boot 后端、AI 主流程、知识检索
-- backend/src/main/resources/static/    前端页面
-- data/questions/   题库（Java / Web / 通用）
-- data/knowledge/   两岗位知识库
-- docs/   需求、设计、接口、任务与测试记录
-- tests/  测试用例与测试数据
+- src/main/java/com/interview/    Spring Boot 后端、AI 主流程、知识检索
+- src/main/resources/static/    前端页面
+- data/questions.json    岗位面试题库
+- data/knowledge/    两岗位知识库
+- docs/    需求、设计、接口、任务与测试记录
+- src/test/    自动化测试
 
 ## 运行方法
-（待补：JDK 21 + mvnw spring-boot:run，访问 http://localhost:8080）
+Windows：`mvnw.cmd spring-boot:run`；macOS/Linux：`./mvnw spring-boot:run`。访问 http://localhost:8080。需使用真实模型时，在项目根目录创建本地 `config.properties` 并填写 API Key（该文件已加入 .gitignore）。
 
 ## 提交材料路径
-1. 项目源代码：backend/
+1. 项目源代码：根目录 `src/main/`、`pom.xml`、`mvnw*`
 2. 本地知识库资料：data/knowledge/
-3. 工程开发过程文档：docs/
+3. 工程开发过程文档：`docs/`（AI 模块文档：`docs/AI模块设计与模型JSON校验说明.md`；任务进度：`docs/AI模块任务与进度记录.md`）
