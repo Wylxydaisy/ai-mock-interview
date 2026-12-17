@@ -28,6 +28,7 @@
     index: 0,
     threads: Object.create(null),   // 题号 -> 聊天记录
     answers: Object.create(null),   // 题号 -> 最终回答
+    drafts: Object.create(null),    // 题号 -> textarea 草稿
     liveReport: null,               // 本次面试生成的报告
     voiceSupported: false,
     listening: false,
@@ -240,6 +241,7 @@
     state.index = 0;
     state.threads = Object.create(null);
     state.answers = Object.create(null);
+    state.drafts = Object.create(null);
     state.liveReport = null;
     state.busy = false;
 
@@ -307,15 +309,17 @@
     card.appendChild(chip);
     card.appendChild(text);
 
-    el('answer-input').value = '';
+    // 恢复本题草稿；没有草稿就清空，避免上一题的输入串到本题
+    var saved = state.drafts[state.index];
+    el('answer-input').value = typeof saved === 'string' ? saved : '';
     renderThread();
-    setBusy(false);
 
     var isLast = state.index >= state.questions.length - 1;
     var nextBtn = el('btn-next');
     nextBtn.textContent = isLast ? '已到最后一题' : '下一题';
-    nextBtn.disabled = isLast;
     nextBtn.title = isLast ? '这是最后一题，可直接点击「结束并生成报告」' : '';
+
+    setBusy(false);
   }
 
   function renderThread() {
@@ -377,6 +381,7 @@
     pushMessage('user', answer);
     state.answers[state.index] = answer; // 记录本题最新一次回答作为最终回答
     input.value = '';
+    state.drafts[state.index] = '';      // 已提交，清掉本题草稿，避免切回来重复出现
     setBusy(true);
 
     try {
@@ -402,6 +407,21 @@
     }
   }
 
+  /** 离开当前题目前保存 textarea 草稿（气泡与最终回答在提交时已按题号存好） */
+  function saveCurrentQuestionState() {
+    state.drafts[state.index] = el('answer-input').value;
+  }
+
+  function goPrev() {
+    if (state.busy || state.index <= 0) {
+      return;
+    }
+    saveCurrentQuestionState();
+    haltVoice(); // 切换题目时停止识别，避免语音结果落到另一题
+    state.index -= 1;
+    renderQuestion();
+  }
+
   function goNext() {
     if (state.busy) {
       return;
@@ -409,9 +429,51 @@
     if (state.index >= state.questions.length - 1) {
       return;
     }
+    saveCurrentQuestionState();
     keepTypedAnswer();
+    haltVoice();
     state.index += 1;
     renderQuestion();
+  }
+
+  /** 放弃当前面试：清空岗位、题目、回答、气泡、草稿、报告，回到干净的初始状态 */
+  function resetInterview() {
+    haltVoice();
+    state.jobId = '';
+    state.jobName = '';
+    state.questions = [];
+    state.index = 0;
+    state.threads = Object.create(null);
+    state.answers = Object.create(null);
+    state.drafts = Object.create(null);
+    state.liveReport = null;
+    state.busy = false;
+
+    el('job-badge').textContent = '岗位';
+    el('progress').textContent = '';
+    el('question-card').textContent = '';
+    el('thread').textContent = '';
+    el('thread').hidden = true;
+    el('answer-input').value = '';
+    el('answer-box').hidden = true;
+    el('report-root').textContent = '';
+    el('history-list').textContent = '';
+    if (state.voiceSupported) {
+      setVoiceStatus('语音输入使用浏览器识别（zh-CN），首次使用需允许麦克风权限。', '');
+    }
+    setBusy(false);
+  }
+
+  function reselectJob() {
+    if (state.busy) {
+      return;
+    }
+    if (!window.confirm('确定放弃当前面试并重新选择岗位吗？')) {
+      return;
+    }
+    resetInterview();
+    showView('jobs');
+    loadJobs(); // 重新拉取岗位，保证下一次是干净的新面试
   }
 
   function setBusy(value) {
@@ -422,6 +484,8 @@
     el('btn-submit').textContent = value ? '提交中…' : '提交回答';
     el('btn-finish').disabled = value;
     el('btn-next').disabled = value || isLast;
+    el('btn-prev').disabled = value || state.index <= 0;
+    el('btn-reselect').disabled = value;
   }
 
   /* ===== 语音输入（浏览器原生 SpeechRecognition） ===== */
@@ -470,6 +534,25 @@
       return;
     }
     startVoice();
+  }
+
+  /** 静默停止语音识别：摘掉回调，避免识别结果写进已切换/已清空的输入框 */
+  function haltVoice() {
+    var rec = state.recognition;
+    state.listening = false;
+    state.recognition = null;
+    updateVoiceUI(false);
+    if (!rec) {
+      return;
+    }
+    rec.onresult = null;
+    rec.onerror = null;
+    rec.onend = null;
+    try {
+      rec.abort();
+    } catch (e) {
+      /* 忽略中止异常 */
+    }
   }
 
   function startVoice() {
@@ -876,8 +959,10 @@
   /* ===== 初始化 ===== */
   function init() {
     el('btn-submit').addEventListener('click', submitAnswer);
+    el('btn-prev').addEventListener('click', goPrev);
     el('btn-next').addEventListener('click', goNext);
     el('btn-finish').addEventListener('click', finishInterview);
+    el('btn-reselect').addEventListener('click', reselectJob);
     el('btn-history-refresh').addEventListener('click', loadHistory);
 
     el('btn-retry').addEventListener('click', function () {
