@@ -57,7 +57,7 @@ class ModelReportParserTest {
 
     @Test
     void rejectsMissingScoreDimension() {
-        String json = VALID_JSON.replace("\"match\": 82,", "");
+        String json = VALID_JSON.replaceFirst(",\\s*\"match\":\\s*82", "");
         assertThrows(IllegalArgumentException.class,
                 () -> ModelReportParser.parseAndValidate(json, mapper));
     }
