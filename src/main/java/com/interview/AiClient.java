@@ -164,13 +164,8 @@ public class AiClient {
                 String rawForLog = "";
                 try {
                     String content = callModel(prompt);
-                    String cleaned = content.replaceAll("(?s)^```json\\s*", "")
-                            .replaceAll("(?s)```\\s*$", "").trim();
-                    rawForLog = cleaned;
-                    JsonNode node = mapper.readTree(cleaned);
-                    @SuppressWarnings("unchecked")
-                    Map<String, Object> result = mapper.convertValue(node, Map.class);
-                    validateReport(result); // 空结果算失败，不能当成功返回
+                    rawForLog = content;
+                    Map<String, Object> result = ModelReportParser.parseAndValidate(content, mapper);
                     result.put("mode", "real"); // 只有真实模型返回且校验通过才标 real
                     ensureEvidence(result, answers); // 防御：保证每道题都有 evidence，缺失的本地补齐并标来源
                     fillKnowledge(result, job, answers); // 用知识库检索结果回填 knowledge（含补齐条目）
@@ -217,17 +212,6 @@ public class AiClient {
             }
         }
         result.put("scoreNote", "规则参考分，范围 0~50，不可与真实模型分直接比较");
-    }
-
-    /** ② 解析后必须校验：scores 缺失或为空一律算失败 */
-    private void validateReport(Map<String, Object> result) {
-        if (result == null) {
-            throw new IllegalStateException("模型返回为空");
-        }
-        Object scoresObj = result.get("scores");
-        if (!(scoresObj instanceof Map) || ((Map<?, ?>) scoresObj).isEmpty()) {
-            throw new IllegalStateException("模型返回缺少有效的 scores 字段: " + result);
-        }
     }
 
     /**
