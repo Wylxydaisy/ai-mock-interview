@@ -1,0 +1,248 @@
+[
+  {
+    "id": "k-web-001",
+    "topic": "JavaScript",
+    "title": "事件循环 Event Loop",
+    "keywords": [
+      "事件循环",
+      "Event Loop",
+      "宏任务",
+      "微任务",
+      "Promise",
+      "setTimeout",
+      "单线程",
+      "任务队列"
+    ],
+    "content": "JavaScript 是单线程的，事件循环不断从任务队列取任务执行：执行完同步代码后，先清空微任务队列，再取一个宏任务，如此循环。",
+    "answer": "同步代码进入调用栈执行；异步任务（定时器、网络请求、事件回调）完成后，回调进入任务队列；微任务（Promise.then、queueMicrotask、MutationObserver）优先级高于宏任务（setTimeout、setInterval、I/O、UI 事件）；每执行完一个宏任务就清空全部微任务，再进行页面渲染和下一个宏任务；常见题：Promise.then 先于 setTimeout 输出。"
+  },
+  {
+    "id": "k-web-002",
+    "topic": "JavaScript",
+    "title": "闭包的概念与用途",
+    "keywords": [
+      "闭包",
+      "词法作用域",
+      "内存泄漏",
+      "函数",
+      "私有变量",
+      "防抖",
+      "节流"
+    ],
+    "content": "闭包是函数与其词法作用域的组合：内部函数即使在外部函数执行结束后，仍然可以访问外部函数的变量。",
+    "answer": "原理：函数在定义时记住所在的词法作用域，被引用的变量不会被垃圾回收；作用：封装私有变量、保存状态（如计数器）、函数柯里化、防抖节流、模块模式；注意：滥用可能造成内存占用过多或泄漏，不用时要解除引用；经典问题：循环中用 var 配合 setTimeout 输出相同的值，可以用 let 或立即执行函数解决。"
+  },
+  {
+    "id": "k-web-003",
+    "topic": "JavaScript",
+    "title": "原型链与 new 操作符",
+    "keywords": [
+      "原型链",
+      "prototype",
+      "__proto__",
+      "new",
+      "构造函数",
+      "继承",
+      "instanceof"
+    ],
+    "content": "每个对象都有一个内部原型，属性查找沿着原型一路向上直到 null，这条链就是原型链；构造函数的 prototype 属性是它创建的实例的原型。",
+    "answer": "访问属性时，自身没有就沿原型链向上查找；new 做四件事：创建一个新对象；把新对象的原型指向构造函数的 prototype；以新对象作为 this 执行构造函数；如果构造函数返回对象则返回该对象，否则返回新对象；原型链是 JavaScript 实现继承的基础；ES6 的 class 是原型继承的语法糖；instanceof 就是沿原型链判断。"
+  },
+  {
+    "id": "k-web-004",
+    "topic": "JavaScript",
+    "title": "this 的指向与箭头函数",
+    "keywords": [
+      "this",
+      "call",
+      "apply",
+      "bind",
+      "箭头函数",
+      "隐式绑定",
+      "new 绑定"
+    ],
+    "content": "普通函数的 this 由调用方式决定，箭头函数没有自己的 this，沿用定义时外层作用域的 this。",
+    "answer": "绑定规则优先级：new 绑定最高，其次是 call、apply、bind 的显式绑定，然后是作为对象方法调用的隐式绑定（this 为调用它的对象），最后是默认绑定（非严格模式指向全局对象，严格模式为 undefined）；箭头函数的 this 在定义时确定，不能被 call、apply、bind 改变，也不能用 new 调用，没有 arguments；对象方法里的回调丢失 this 是常见的坑。"
+  },
+  {
+    "id": "k-web-005",
+    "topic": "JavaScript",
+    "title": "Promise 与 async/await",
+    "keywords": [
+      "Promise",
+      "async",
+      "await",
+      "异步",
+      "catch",
+      "Promise.all",
+      "错误处理",
+      "try catch"
+    ],
+    "content": "Promise 表示异步操作的最终结果，有 pending、fulfilled、rejected 三种状态；async/await 是 Promise 的语法糖，让异步代码以同步风格书写。",
+    "answer": "Promise：用 then 处理成功、catch 处理失败，可以链式调用，状态一旦改变不可逆；常用方法：Promise.all（全部成功才成功，任一失败即失败）、Promise.allSettled、Promise.race；async 函数总是返回 Promise，await 暂停等待结果；错误处理：Promise 链末尾加 catch，或在 async 函数中使用 try/catch；注意：多个 await 是串行的，没有依赖关系的请求应配合 Promise.all 并行；未处理的 rejected 会产生未捕获错误。"
+  },
+  {
+    "id": "k-web-006",
+    "topic": "JavaScript",
+    "title": "深拷贝与浅拷贝",
+    "keywords": [
+      "深拷贝",
+      "浅拷贝",
+      "structuredClone",
+      "JSON.parse",
+      "Object.assign",
+      "展开运算符",
+      "循环引用"
+    ],
+    "content": "浅拷贝只复制第一层，嵌套的引用类型仍与原对象共享；深拷贝递归复制所有层级，新旧对象互不影响。",
+    "answer": "浅拷贝：Object.assign、展开运算符、数组的 slice 和 concat；深拷贝：structuredClone（现代浏览器支持，可处理循环引用，但不能复制函数）、JSON.parse(JSON.stringify(obj))（会丢失函数、undefined、Symbol，Date 会变成字符串，无法处理循环引用）、手写递归（需处理循环引用，例如用 WeakMap 记录已拷贝的对象）、lodash 的 cloneDeep。"
+  },
+  {
+    "id": "k-web-007",
+    "topic": "CSS",
+    "title": "CSS 盒模型",
+    "keywords": [
+      "盒模型",
+      "box-sizing",
+      "content-box",
+      "border-box",
+      "margin",
+      "padding",
+      "border"
+    ],
+    "content": "CSS 盒模型由内容、内边距、边框、外边距组成；标准盒模型的 width 只包含内容区，IE 盒模型（border-box）的 width 包含内容、内边距和边框。",
+    "answer": "标准盒模型 box-sizing: content-box：元素占据的总宽度 = width + padding + border；IE 盒模型 box-sizing: border-box：width 已经包含 padding 和 border，设置的宽度就是实际占据的宽度，布局更好计算，常在全局统一设置；margin 不计入元素自身宽度；相邻块级元素的垂直 margin 可能发生合并。"
+  },
+  {
+    "id": "k-web-008",
+    "topic": "CSS",
+    "title": "BFC 块级格式化上下文",
+    "keywords": [
+      "BFC",
+      "块级格式化上下文",
+      "清除浮动",
+      "margin 合并",
+      "overflow",
+      "float"
+    ],
+    "content": "BFC 是页面上一个独立的渲染区域，内部元素的布局不会影响外部，外部也不会影响内部。",
+    "answer": "触发条件：根元素、float 不为 none、position 为 absolute 或 fixed、display 为 inline-block、flex、grid 或 flow-root、overflow 不为 visible 等；解决的问题：清除浮动（父元素包含浮动子元素，防止高度塌陷）、防止相邻元素 margin 合并、阻止元素被浮动元素覆盖以实现两栏自适应布局；推荐使用 display: flow-root 触发。"
+  },
+  {
+    "id": "k-web-009",
+    "topic": "CSS",
+    "title": "CSS 选择器优先级",
+    "keywords": [
+      "选择器优先级",
+      "specificity",
+      "!important",
+      "id 选择器",
+      "class 选择器",
+      "权重",
+      "行内样式"
+    ],
+    "content": "优先级由选择器权重决定：!important 最高，其次是行内样式，然后依次是 id 选择器、类/属性/伪类选择器、标签/伪元素选择器。",
+    "answer": "权重按（行内样式、id 数、类/属性/伪类数、标签/伪元素数）逐级比较，高位大者胜出，而不是简单相加成十进制数；通配符和组合符不增加权重；权重相同时，后定义的覆盖先定义的；继承来的样式优先级最低；尽量避免滥用 !important，保持选择器简单。"
+  },
+  {
+    "id": "k-web-010",
+    "topic": "CSS",
+    "title": "Flex 布局的常用属性",
+    "keywords": [
+      "Flex",
+      "flex 布局",
+      "justify-content",
+      "align-items",
+      "flex-direction",
+      "flex-wrap",
+      "flex-grow",
+      "flex-shrink",
+      "flex-basis"
+    ],
+    "content": "Flex 弹性布局通过容器和项目的属性，在一维方向上分配空间和对齐元素。",
+    "answer": "容器属性：display: flex、flex-direction（主轴方向）、flex-wrap（是否换行）、justify-content（主轴对齐）、align-items（交叉轴对齐）、align-content（多行对齐）、gap；项目属性：flex-grow（放大比例）、flex-shrink（缩小比例）、flex-basis（初始大小）、flex 简写、order、align-self；注意主轴和交叉轴会随 flex-direction 变化。"
+  },
+  {
+    "id": "k-web-011",
+    "topic": "CSS",
+    "title": "响应式布局的实现",
+    "keywords": [
+      "响应式布局",
+      "媒体查询",
+      "media query",
+      "viewport",
+      "rem",
+      "vw",
+      "百分比",
+      "弹性布局"
+    ],
+    "content": "响应式布局让同一个页面在不同尺寸的设备上自适应显示，核心手段是视口设置、媒体查询和弹性的布局单位。",
+    "answer": "实现方式：设置 viewport meta 标签；使用媒体查询 @media 针对不同屏幕宽度调整样式；使用相对单位（百分比、rem、vw/vh）；使用 Flex、Grid 等弹性布局；图片设置 max-width: 100%，或使用 srcset 提供不同分辨率；设计上常用移动优先，再逐步增强。"
+  },
+  {
+    "id": "k-web-012",
+    "topic": "网络",
+    "title": "HTTP 缓存：强缓存与协商缓存",
+    "keywords": [
+      "HTTP 缓存",
+      "强缓存",
+      "协商缓存",
+      "Cache-Control",
+      "ETag",
+      "Last-Modified",
+      "304",
+      "Expires"
+    ],
+    "content": "HTTP 缓存分为强缓存和协商缓存：强缓存在有效期内直接使用本地副本，不发请求；协商缓存需要向服务器确认资源是否变化。",
+    "answer": "强缓存：由 Cache-Control: max-age（优先）或 Expires 控制，命中时不发请求，状态显示 200（from cache）；协商缓存：服务器通过 ETag 与 If-None-Match，或 Last-Modified 与 If-Modified-Since 判断，资源未变化返回 304，浏览器使用缓存；流程：先看强缓存，未命中再协商；实践：带 hash 的静态资源设置长期强缓存，HTML 使用协商缓存或不缓存；no-cache 表示每次使用前需验证，no-store 表示完全不缓存。"
+  },
+  {
+    "id": "k-web-013",
+    "topic": "网络",
+    "title": "跨域与 CORS",
+    "keywords": [
+      "跨域",
+      "CORS",
+      "同源策略",
+      "Access-Control-Allow-Origin",
+      "预检请求",
+      "OPTIONS",
+      "代理",
+      "JSONP"
+    ],
+    "content": "同源策略要求协议、域名、端口都相同才允许脚本互相访问，不同源的请求就是跨域；CORS 是浏览器与服务器协商的跨域解决方案。",
+    "answer": "CORS：服务器通过 Access-Control-Allow-Origin 等响应头声明允许的来源；简单请求直接发送，非简单请求（如自定义请求头、PUT 或 DELETE 方法、Content-Type 为 application/json）先发送 OPTIONS 预检请求；携带 Cookie 需要设置 Access-Control-Allow-Credentials，且来源不能写成 *；其他方案：开发环境使用代理（如 Vite 或 webpack 的 devServer proxy）、生产环境使用 Nginx 反向代理、JSONP（只支持 GET，已较少使用）。"
+  },
+  {
+    "id": "k-web-014",
+    "topic": "框架",
+    "title": "虚拟 DOM 与 diff 算法",
+    "keywords": [
+      "虚拟 DOM",
+      "Virtual DOM",
+      "diff",
+      "key",
+      "patch",
+      "重排重绘"
+    ],
+    "content": "虚拟 DOM 是用 JavaScript 对象描述真实 DOM 结构，状态变化时先生成新的虚拟树，通过 diff 算法找出差异，再批量更新真实 DOM。",
+    "answer": "作用：减少不必要的 DOM 操作，提升代码可维护性，并为跨平台渲染提供基础；它不一定比手动精细操作 DOM 更快；diff 策略：只比较同层节点，类型不同直接替换，类型相同则比较属性和子节点；列表通过 key 识别节点，应使用唯一且稳定的 key（不要用数组下标）以便复用节点；React 和 Vue 的具体 diff 实现并不相同。"
+  },
+  {
+    "id": "k-web-015",
+    "topic": "框架",
+    "title": "前端路由：hash 与 history 模式",
+    "keywords": [
+      "前端路由",
+      "hash",
+      "history",
+      "pushState",
+      "hashchange",
+      "popstate",
+      "单页应用",
+      "SPA"
+    ],
+    "content": "前端路由在不刷新页面的前提下，根据 URL 的变化切换视图，是单页应用（SPA）的基础，常见有 hash 和 history 两种模式。",
+    "answer": "hash 模式：URL 中 # 后面的内容变化不会向服务器发请求，通过监听 hashchange 事件切换视图，兼容性好，不需要服务器配置；history 模式：使用 pushState 和 replaceState 修改地址，监听 popstate 事件，URL 更美观，但刷新页面或直接访问子路径时，服务器会收到该路径的请求，需要配置回退到 index.html，否则返回 404；pushState 本身不会触发 popstate。"
+  }
+]
