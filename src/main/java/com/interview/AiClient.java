@@ -11,6 +11,7 @@ import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
 import java.time.Duration;
 import java.util.*;
+import java.util.stream.Collectors;
 
 /**
  * 大模型客户端：封装对 DeepSeek 的调用。
@@ -20,12 +21,14 @@ import java.util.*;
 @Component
 public class AiClient {
     private final AppConfig config;
+    private final KnowledgeRetriever retriever;
     private final ObjectMapper mapper = new ObjectMapper();
     private final ReportValidator validator = new ReportValidator();
     private final HttpClient http = HttpClient.newBuilder().connectTimeout(Duration.ofSeconds(10)).build();
 
-    public AiClient(AppConfig config) {
+    public AiClient(AppConfig config, KnowledgeRetriever retriever) {
         this.config = config;
+        this.retriever = retriever;
     }
 
     /**
@@ -88,14 +91,23 @@ public class AiClient {
      * 返回的是 Map，Spring 会自动转成 JSON 给前端。
      */
     public Map<String, Object> report(String job, List<Map<String, String>> answers, QuestionBank bank) {
-        // ---- 真实模式：让模型按固定 JSON 结构输出，再由 ReportValidator 校验字段与分数 ----
+        // ---- 真实模式：先检索命中条目，让模型按固定 JSON 输出，再由校验器核对分数与引用范围 ----
         if (!config.isDemoMode()) {
-            String prompt = buildReportPrompt(job, answers, bank);
+            List<List<KnowledgeItem>> khitsByAnswer = new ArrayList<>();
+            Set<String> allowedIds = new HashSet<>();
+            for (Map<String, String> a : answers) {
+                String q = a.getOrDefault("q", "");
+                String ans = a.getOrDefault("a", "");
+                List<KnowledgeItem> khits = retriever.search(job, q, ans, 2);
+                khitsByAnswer.add(khits);
+                khits.forEach(k -> allowedIds.add(k.id()));
+            }
+            String prompt = buildReportPrompt(job, answers, bank, khitsByAnswer);
             try {
                 String text = askAI(prompt);
                 String cleaned = stripCodeFence(text);
                 JsonNode node = mapper.readTree(cleaned);
-                Map<String, Object> result = validator.validate(node);
+                Map<String, Object> result = validator.validate(node, allowedIds);
                 result.put("mode", "real"); // 明确标记真实 AI 模式，前端按此字段判断（演示模式为 demo）
                 return result;
             } catch (Exception e) {
@@ -113,24 +125,31 @@ public class AiClient {
         return demoReport(job, answers, bank);
     }
 
-    /** 组装评分 Prompt：先注入本题检索命中的知识库条目，再附学生回答；knowledge 只能引用命中条目 */
-    private String buildReportPrompt(String job, List<Map<String, String>> answers, QuestionBank bank) {
+    /** 组装评分 Prompt：先注入本题检索命中的题库考点和知识条目，再附学生回答；knowledge 只能引用命中条目 */
+    private String buildReportPrompt(String job, List<Map<String, String>> answers, QuestionBank bank,
+                                     List<List<KnowledgeItem>> khitsByAnswer) {
         StringBuilder sb = new StringBuilder();
         sb.append("你是技术面试官，请评估学生的面试回答，只输出 JSON，不要多余文字。\n");
         sb.append("岗位：").append("java".equals(job) ? "Java 后端" : "Web 前端").append("\n\n");
 
-        // 检索增强：把每题真实命中的知识点列给模型，作为评分和 knowledge 字段的唯一依据
-        sb.append("【可参考的知识库条目】（评分依据和 evidence.knowledge 只能引用下面给出的条目，禁止自行编造；无命中就填“（无命中）”）\n");
-        for (Map<String, String> a : answers) {
+        // 检索增强：把每题真实命中的题库考点和知识条目列给模型，作为评分和 knowledge 字段的唯一依据
+        sb.append("【可参考的知识库条目】（评分依据和 evidence.knowledge / knowledgeId 只能引用下面给出的条目，禁止自行编造；无命中就填“（无命中）”，knowledgeId 留空）\n");
+        for (int i = 0; i < answers.size(); i++) {
+            Map<String, String> a = answers.get(i);
             String q = a.getOrDefault("q", "");
             String ans = a.getOrDefault("a", "");
             List<Question> hits = bank.retrieve(job, ans, 2);
+            List<KnowledgeItem> khits = i < khitsByAnswer.size() ? khitsByAnswer.get(i) : List.of();
             sb.append("题目：").append(q).append("\n");
-            if (hits.isEmpty()) {
+            if (hits.isEmpty() && khits.isEmpty()) {
                 sb.append("命中条目：（无命中）\n");
             } else {
                 for (Question h : hits) {
-                    sb.append("- 考点：").append(h.point()).append("；依据：").append(h.reference()).append("\n");
+                    sb.append("- 题库考点：").append(h.point()).append("；依据：").append(h.reference()).append("\n");
+                }
+                for (KnowledgeItem k : khits) {
+                    sb.append("- 知识条目 id：").append(k.id()).append("；标题：").append(k.title())
+                            .append("；回答要点：").append(k.answer()).append("\n");
                 }
             }
             sb.append("\n");
@@ -143,8 +162,8 @@ public class AiClient {
         sb.append("请输出如下 JSON 结构：\n");
         sb.append("{\"scores\":{\"technical\":0,\"depth\":0,\"logic\":0,\"match\":0},");
         sb.append("\"highlights\":[\"亮点\"],\"weaknesses\":[\"不足\"],\"suggestions\":[\"建议\"],");
-        sb.append("\"evidence\":[{\"question\":\"题目\",\"quote\":\"学生原话片段\",\"reason\":\"扣分理由\",\"weakPoint\":\"薄弱知识点\",\"knowledge\":\"命中的知识库条目，无命中则填（无命中）\"}]}\n");
-        sb.append("评分 0-100，必须基于学生回答的真实内容，不虚构。\n");
+        sb.append("\"evidence\":[{\"question\":\"题目\",\"quote\":\"学生原话片段\",\"reason\":\"评分理由\",\"weakPoint\":\"薄弱知识点\",\"knowledgeId\":\"命中条目 id，无命中留空\",\"knowledge\":\"命中的知识库条目，无命中则填（无命中）\"}]}\n");
+        sb.append("分数为 0-100 的整数，四维要有区分度；必须基于学生回答的真实内容，不虚构。\n");
         return sb.toString();
     }
 
@@ -174,7 +193,8 @@ public class AiClient {
 
                 // 用检索命中数衡量内容质量（命中知识越多的题目，答得越具体）
                 List<Question> hits = blank ? List.of() : bank.retrieve(job, ans, 2);
-                int hitCount = hits.size();
+                List<KnowledgeItem> khits = blank ? List.of() : retriever.search(job, q, ans, 2);
+                int hitCount = hits.size() + khits.size();
 
                 // 打分：空白 0 分；零命中（如"不知道"）自然落到低分 5；
                 // 有命中则基础分 55 + 每个命中知识点加 12 分，上限 95
@@ -192,13 +212,17 @@ public class AiClient {
                 System.out.println("[检索] 题目《" + q + "》→ 命中知识库 " + hitCount + " 条："
                         + (hits.isEmpty() ? "无" : hits.stream().map(Question::point).toList()));
 
-                // 可追溯证据字段
+                // 可追溯证据字段：优先展示独立知识条目，回退到题库考点
+                String weakPoint = !khits.isEmpty() ? khits.get(0).topic()
+                        : (!hits.isEmpty() ? hits.get(0).point() : "相关基础知识");
+                String knowledge = !khits.isEmpty() ? khits.get(0).answer()
+                        : (!hits.isEmpty() ? hits.get(0).reference() : "（无命中）");
                 Map<String, Object> ev = new LinkedHashMap<>();
                 ev.put("question", q);
                 ev.put("quote", ans.length() > 30 ? ans.substring(0, 30) + "…" : ans);
                 ev.put("reason", blank ? "回答为空" : (hitCount == 0 ? "回答未覆盖核心考点" : "涵盖了部分考点，可进一步深入"));
-                ev.put("weakPoint", hits.isEmpty() ? "相关基础知识" : hits.get(0).point());
-                ev.put("knowledge", hits.isEmpty() ? "（无命中）" : hits.get(0).reference());
+                ev.put("weakPoint", weakPoint);
+                ev.put("knowledge", knowledge);
                 evidence.add(ev);
             }
         }

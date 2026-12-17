@@ -19,7 +19,7 @@
     <description>AI 模拟面试与能力提升软件 - 后端服务</description>
 
     <properties>
-        <!-- 编译目标设为 Java 21：本机 JDK 25 向下兼容，避免新版本兼容问题 -->
+        <!-- 编译目标设为 Java 21：与本机 JDK 21 运行环境一致 -->
         <java.version>21</java.version>
         <maven.compiler.release>21</maven.compiler.release>
         <project.build.sourceEncoding>UTF-8</project.build.sourceEncoding>

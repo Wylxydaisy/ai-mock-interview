@@ -17,16 +17,19 @@ ai-mock-interview/
 │   ├── InterviewApplication.java  # Spring Boot 启动类
 │   ├── InterviewController.java   # REST 接口（/api/**）
 │   ├── AiClient.java              # askAI 模型调用、追问、报告生成
-│   ├── QuestionBank.java          # 题库加载 + 关键词检索
+│   ├── QuestionBank.java          # 题库加载与题库关键词匹配
+│   ├── KnowledgeRetriever.java    # 知识检索器接口（D 可替换为正式实现）
+│   ├── TempKeywordRetriever.java  # 临时关键词检索实现（保底）
+│   ├── KnowledgeItem.java          # 知识条目记录
+│   ├── ReportValidator.java        # 报告结构 / 分数 / 引用范围校验
 │   ├── ReportStore.java            # 报告本地 JSON 落盘 / 读取
 │   └── AppConfig.java             # config.properties 配置读取
 ├── src/main/resources/static/      # 前端页面（index.html / app.js / style.css / demo.html）
 ├── data/
 │   ├── questions.json              # 题库（java / web）
-│   ├── knowledge/                  # 两岗位独立知识库条目（D 维护）
+│   ├── knowledge/                  # 两岗位知识条目（A 定格式与种子，D 扩充维护）
 │   └── reports/                   # 已落盘报告（保留 sample.json 作示例）
-├── docs/                          # 需求、接口、任务、测试等过程文档
-├── tests/                         # 测试用例与测试数据
+├── docs/                          # 接口文档、测试记录等过程文档
 ├── config.properties.example      # 模型配置模板（复制为 config.properties 使用）
 ├── mvnw / mvnw.cmd                # Maven Wrapper，无需本机安装 Maven
 └── pom.xml
@@ -72,7 +75,7 @@ ai-mock-interview/
 ## 提交材料路径（答辩核对用）
 1. 项目源代码：`src/`
 2. 本地知识库资料：`data/knowledge/`、`data/questions.json`
-3. 工程开发过程文档：`docs/`（需求说明书、接口文档、测试记录）
+3. 工程开发过程文档：`docs/`（接口文档、测试记录等）
 
 ## 分支与提交规范
 - `main` 为可演示稳定版本；新功能从 `main` 拉功能分支开发，完成后合并。
