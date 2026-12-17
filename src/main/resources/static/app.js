@@ -548,12 +548,88 @@
     setBusy(false);
   }
 
-  function reselectJob() {
-    if (state.busy) {
+  // 页面内自定义确认弹窗（原生 <dialog>），替代浏览器原生 confirm
+  var confirmOpen = false;
+
+  function askReselectConfirm() {
+    var dialog = el('confirm-dialog');
+    if (!dialog) {
+      return Promise.resolve(false);
+    }
+    if (confirmOpen) {
+      return Promise.resolve(false); // 防重复点击
+    }
+    confirmOpen = true;
+
+    var useModal = typeof dialog.showModal === 'function';
+    if (!useModal) {
+      dialog.classList.add('confirm-dialog--fallback'); // 不支持 showModal 时用 box-shadow 充当遮罩
+    }
+
+    return new Promise(function (resolve) {
+      function finish(result) {
+        dialog.removeEventListener('cancel', onEsc);
+        dialog.removeEventListener('click', onBackdrop);
+        el('confirm-cancel').removeEventListener('click', onCancel);
+        el('confirm-ok').removeEventListener('click', onOk);
+        confirmOpen = false;
+        dialog.classList.remove('confirm-dialog--fallback');
+        if (dialog.open) {
+          if (typeof dialog.close === 'function') {
+            dialog.close();
+          } else {
+            dialog.removeAttribute('open');
+          }
+        }
+        resolve(result);
+      }
+
+      function onCancel() {
+        finish(false);
+      }
+
+      function onOk() {
+        finish(true);
+      }
+
+      // ESC：原生 cancel 事件，阻止默认关闭后统一走清理逻辑
+      function onEsc(event) {
+        event.preventDefault();
+        finish(false);
+      }
+
+      // 点击遮罩（dialog 自身区域，非内容卡片）视为取消
+      function onBackdrop(event) {
+        if (event.target === dialog) {
+          finish(false);
+        }
+      }
+
+      el('confirm-cancel').addEventListener('click', onCancel);
+      el('confirm-ok').addEventListener('click', onOk);
+      dialog.addEventListener('cancel', onEsc);
+      dialog.addEventListener('click', onBackdrop);
+
+      try {
+        if (useModal) {
+          dialog.showModal();
+        } else {
+          dialog.setAttribute('open', '');
+        }
+      } catch (e) {
+        dialog.setAttribute('open', '');
+      }
+      el('confirm-cancel').focus();
+    });
+  }
+
+  async function reselectJob() {
+    if (state.busy || confirmOpen) {
       return;
     }
-    if (!window.confirm('确定放弃当前面试并重新选择岗位吗？')) {
-      return;
+    var confirmed = await askReselectConfirm();
+    if (!confirmed) {
+      return; // 取消：保留草稿、气泡、回答、题号、语音状态
     }
     resetInterview();
     showView('jobs');

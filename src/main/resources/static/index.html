@@ -88,6 +88,17 @@
 
   <div id="toast" class="toast" role="status" hidden></div>
 
+  <dialog id="confirm-dialog" class="confirm-dialog" aria-labelledby="confirm-title">
+    <div class="confirm-body">
+      <h3 id="confirm-title" class="confirm-title">重新选择岗位</h3>
+      <p class="confirm-text">确定放弃当前面试并重新选择岗位吗？</p>
+      <div class="confirm-actions">
+        <button id="confirm-cancel" class="btn btn-ghost" type="button">取消</button>
+        <button id="confirm-ok" class="btn btn-primary" type="button">确定</button>
+      </div>
+    </div>
+  </dialog>
+
   <script src="app.js"></script>
 </body>
 </html>

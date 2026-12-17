@@ -840,6 +840,62 @@ body {
   }
 }
 
+/* ===== 自定义确认弹窗 ===== */
+.confirm-dialog {
+  width: min(440px, calc(100vw - 32px));
+  max-width: calc(100vw - 32px);
+  max-height: calc(100vh - 40px);
+  margin: auto;
+  padding: 0;
+  overflow: auto;
+  color: var(--text);
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  box-shadow: 0 24px 60px -20px rgba(15, 23, 42, 0.45);
+}
+
+.confirm-dialog::backdrop {
+  background: rgba(15, 23, 42, 0.45);
+}
+
+/* 不支持 showModal 时的兜底：用巨大投影模拟遮罩，并强制视口居中 */
+.confirm-dialog--fallback {
+  position: fixed;
+  inset: 0;
+  z-index: 80;
+  height: fit-content;
+  box-shadow: 0 0 0 100vmax rgba(15, 23, 42, 0.45), 0 24px 60px -20px rgba(15, 23, 42, 0.45);
+}
+
+.confirm-body {
+  padding: 24px;
+}
+
+.confirm-title {
+  margin: 0 0 10px;
+  font-size: 18px;
+}
+
+.confirm-text {
+  margin: 0 0 20px;
+  font-size: 15px;
+  line-height: 1.65;
+  color: var(--text-muted);
+}
+
+.confirm-actions {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: 10px;
+}
+
+.confirm-actions .btn:focus-visible {
+  outline: 3px solid rgba(51, 85, 209, 0.35);
+  outline-offset: 2px;
+}
+
 /* ===== 打印 / 导出报告 ===== */
 @media print {
   body {
