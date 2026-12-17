@@ -154,6 +154,7 @@ public class AiClient {
                     @SuppressWarnings("unchecked")
                     Map<String, Object> result = mapper.convertValue(node, Map.class);
                     validateReport(result); // 空结果算失败，不能当成功返回
+                    overrideKnowledgeWithReference(result, answers, bank, job); // 止血：knowledge 用题库本题 reference 原文，杜绝模型编造
                     result.put("mode", "real"); // 只有真实模型返回且校验通过才标 real
                     return result;
                 } catch (Exception e) {
@@ -207,6 +208,43 @@ public class AiClient {
         if (!(scoresObj instanceof Map) || ((Map<?, ?>) scoresObj).isEmpty()) {
             throw new IllegalStateException("模型返回缺少有效的 scores 字段: " + result);
         }
+    }
+
+    /**
+     * 止血（12/17）：真实模式下，模型自由生成的 evidence[].knowledge 会编造知识条目
+     * （如"Java 基本数据类型，引用类型"这种题库里不存在的话）。这里用本题题干去题库
+     * 找到对应的 reference 原文覆盖掉，保证"命中知识条目"是真实存在、可对照 questions.json 核对的。
+     * 字段名 knowledge 不变，前端零改动；只覆盖真实模式成功返回，兜底模式本来就用 reference。
+     * 不碰 buildReportPrompt（D 负责），不碰重试/校验/fallback 封顶/temperature 等稳定性逻辑。
+     */
+    @SuppressWarnings("unchecked")
+    private void overrideKnowledgeWithReference(Map<String, Object> result,
+                                                List<Map<String, String>> answers,
+                                                QuestionBank bank, String job) {
+        Object evObj = result.get("evidence");
+        if (!(evObj instanceof List<?> evList) || answers == null) return;
+        List<Question> pool = bank.byJob(job);
+        for (Object item : evList) {
+            if (!(item instanceof Map<?, ?>)) continue;
+            Map<String, Object> ev = (Map<String, Object>) item;
+            String q = ev.get("question") == null ? "" : String.valueOf(ev.get("question"));
+            Question matched = findQuestionByText(pool, q);
+            if (matched != null) {
+                ev.put("knowledge", matched.reference());
+            }
+        }
+    }
+
+    /** 按题干文本在题库里找对应题：先精确相等，再互相包含（兼顾模型回填题干时的小改写） */
+    private Question findQuestionByText(List<Question> pool, String q) {
+        if (q == null || q.isBlank()) return null;
+        for (Question item : pool) {
+            if (q.equals(item.question())) return item;
+        }
+        for (Question item : pool) {
+            if (q.contains(item.question()) || item.question().contains(q)) return item;
+        }
+        return null;
     }
 
     /** 日志里的原始返回只留片段，避免整段刷屏 */
