@@ -59,6 +59,7 @@
     drafts: Object.create(null),    // 题号 -> textarea 草稿
     practicePoint: '',              // 专项复练的考点（空表示完整面试）
     liveReport: null,               // 本次面试生成的报告
+    growth: null,                   // 成长报告聚合结果缓存（前端缓存，刷新才重拉）
     voiceSupported: false,
     listening: false,
     recognition: null,
@@ -155,7 +156,7 @@
   }
 
   /* ===== 视图切换 ===== */
-  var VIEWS = ['jobs', 'interview', 'report'];
+  var VIEWS = ['jobs', 'interview', 'report', 'growth'];
 
   function showView(name) {
     VIEWS.forEach(function (view) {
@@ -868,6 +869,7 @@
     try {
       var data = await postJSON(ENDPOINTS.report, { job: state.jobId, answers: answers });
       state.liveReport = (data && typeof data === 'object') ? data : {};
+      state.growth = null; // 新报告落盘后让成长报告缓存失效
       renderReport(state.liveReport, { source: 'live' });
       loadHistory();
       if (state.practicePoint) {
@@ -1554,6 +1556,629 @@
     }
   }
 
+  /* ===== 视图四：成长报告（纯前端聚合历史报告） ===== */
+  var GROWTH_LIMIT = 30; // 最多读取最近 30 份
+  var GROWTH_COLORS = {
+    technical: '#3355d1',
+    depth: '#0f9d76',
+    logic: '#d97706',
+    match: '#7c3aed'
+  };
+  var DIMENSION_ADVICE = {
+    technical: '先把基础概念讲准：定义、边界与常见错误各准备一句，再补充原因。',
+    depth: '从一个结论往下追两层：底层原理或机制，再加一个实际使用场景。',
+    logic: '用「结论 → 关键点 → 例子」的结构作答，先给判断再展开。',
+    match: '把回答落到岗位真实场景，说明你在项目中怎么用、为什么这样选。'
+  };
+  var WEAKPOINT_EXCLUDE = ['', '无', '未评估', '（无命中）', '无命中', '暂无', '—', '-', 'null', 'undefined'];
+
+  /** 从文件名解析时间戳，解析不了就返回 null（如 sample.json） */
+  function parseReportTime(file) {
+    var m = /^(\d{4})-(\d{2})-(\d{2})T(\d{2})-(\d{2})-(\d{2})\.json$/.exec(file || '');
+    if (!m) {
+      return null;
+    }
+    var d = new Date(Number(m[1]), Number(m[2]) - 1, Number(m[3]),
+      Number(m[4]), Number(m[5]), Number(m[6]));
+    return isNaN(d.getTime()) ? null : d;
+  }
+
+  /** 自然周的周一（周一至周日为一周） */
+  function weekStartOf(date) {
+    var d = new Date(date.getFullYear(), date.getMonth(), date.getDate());
+    d.setDate(d.getDate() - ((d.getDay() + 6) % 7));
+    return d;
+  }
+
+  function formatMonthDay(d) {
+    return (d.getMonth() + 1) + '.' + d.getDate();
+  }
+
+  function weekLabelOf(start) {
+    var end = new Date(start.getFullYear(), start.getMonth(), start.getDate() + 6);
+    return formatMonthDay(start) + '–' + formatMonthDay(end);
+  }
+
+  /** 把一份报告收敛成统计需要的结构，缺字段一律兜底 */
+  function normalizeHistoryReport(file, raw) {
+    var obj = (raw && typeof raw === 'object') ? raw : {};
+    var scoresObj = (obj.scores && typeof obj.scores === 'object') ? obj.scores : null;
+    var scores = null;
+    if (scoresObj) {
+      scores = {
+        technical: asScore(scoresObj.technical),
+        depth: asScore(scoresObj.depth),
+        logic: asScore(scoresObj.logic),
+        match: asScore(scoresObj.match)
+      };
+    }
+    var evidence = Array.isArray(obj.evidence) ? obj.evidence : [];
+    return {
+      file: file,
+      time: parseReportTime(file),
+      mode: asText(obj.mode, 'unknown'),
+      scores: scores,
+      weaknesses: asList(obj.weaknesses),
+      suggestions: asList(obj.suggestions),
+      weakPoints: evidence
+        .filter(function (e) { return e && typeof e === 'object'; })
+        .map(function (e) { return asText(e.weakPoint, '').trim(); })
+        .filter(Boolean)
+    };
+  }
+
+  function avgScoresFor(list) {
+    if (!Array.isArray(list) || !list.length) {
+      return null;
+    }
+    var sums = { technical: 0, depth: 0, logic: 0, match: 0 };
+    var count = 0;
+    list.forEach(function (r) {
+      if (!r || !r.scores) {
+        return;
+      }
+      DIMENSIONS.forEach(function (dim) {
+        sums[dim[0]] += r.scores[dim[0]];
+      });
+      count += 1;
+    });
+    if (!count) {
+      return null;
+    }
+    var avg = {};
+    DIMENSIONS.forEach(function (dim) {
+      avg[dim[0]] = Math.round(sums[dim[0]] / count);
+    });
+    return avg;
+  }
+
+  function avgTotalFor(list) {
+    var avg = avgScoresFor(list);
+    if (!avg) {
+      return 0;
+    }
+    var sum = DIMENSIONS.reduce(function (acc, dim) { return acc + avg[dim[0]]; }, 0);
+    return Math.round(sum / DIMENSIONS.length);
+  }
+
+  function lowestDimensionOf(avg) {
+    if (!avg) {
+      return null;
+    }
+    var best = null;
+    DIMENSIONS.forEach(function (dim) {
+      var score = avg[dim[0]];
+      if (!best || score < best.score) {
+        best = { key: dim[0], name: dim[1], score: score };
+      }
+    });
+    return best;
+  }
+
+  /** 读取并聚合历史报告：列表 → 最近 30 份 → 逐份读取（并发 4，失败跳过） */
+  async function fetchGrowthData(force) {
+    if (!force && state.growth) {
+      return state.growth;
+    }
+    var listData = await apiFetch(ENDPOINTS.reports);
+    var files = (listData && Array.isArray(listData.reports) ? listData.reports : [])
+      .filter(function (f) { return typeof f === 'string' && parseReportTime(f); });
+
+    files.sort(function (a, b) { return parseReportTime(b) - parseReportTime(a); });
+    files = files.slice(0, GROWTH_LIMIT);
+
+    var reports = [];
+    var skipped = 0;
+    var cursor = 0;
+
+    async function worker() {
+      while (cursor < files.length) {
+        var file = files[cursor++];
+        try {
+          var raw = await apiFetch(ENDPOINTS.reportFile(file));
+          var item = normalizeHistoryReport(file, raw);
+          if (!item.scores) {
+            skipped += 1; // 缺 scores 的报告不参与统计
+            continue;
+          }
+          reports.push(item);
+        } catch (e) {
+          skipped += 1; // 单份失败不影响整体
+        }
+      }
+    }
+
+    await Promise.all([worker(), worker(), worker(), worker()]);
+    reports.sort(function (a, b) { return a.time - b.time; });
+
+    var modes = { real: 0, demo: 0, fallback: 0, unknown: 0 };
+    reports.forEach(function (r) {
+      if (modes[r.mode] === undefined) {
+        modes.unknown += 1;
+      } else {
+        modes[r.mode] += 1;
+      }
+    });
+
+    state.growth = {
+      at: Date.now(),
+      total: files.length,
+      skipped: skipped,
+      modes: modes,
+      reports: reports
+    };
+    return state.growth;
+  }
+
+  async function openGrowth(force) {
+    showView('growth');
+    var root = el('growth-root');
+    var progress = el('growth-progress');
+    var refreshBtn = el('btn-growth-refresh');
+
+    progress.textContent = '正在读取历史报告…';
+    root.textContent = '';
+    root.appendChild(stateNode('正在读取历史报告并聚合…'));
+    if (refreshBtn) {
+      refreshBtn.disabled = true;
+    }
+
+    try {
+      var data = await fetchGrowthData(force);
+      var stamp = new Date(data.at).toLocaleTimeString('zh-CN', { hour: '2-digit', minute: '2-digit' });
+      progress.textContent = '已统计 ' + data.reports.length + ' 份 · 更新于 ' + stamp;
+      renderGrowth(data);
+    } catch (err) {
+      progress.textContent = '';
+      root.textContent = '';
+      root.appendChild(errorNode(err, function () { openGrowth(true); }));
+    } finally {
+      if (refreshBtn) {
+        refreshBtn.disabled = false;
+      }
+    }
+  }
+
+  /** 按自然周分组；主曲线只用 mode=real 的报告 */
+  function buildWeekBuckets(reports) {
+    var map = new Map();
+    reports.forEach(function (r) {
+      var start = weekStartOf(r.time);
+      var key = start.getTime();
+      if (!map.has(key)) {
+        map.set(key, { start: start, label: weekLabelOf(start), all: [], real: [] });
+      }
+      var bucket = map.get(key);
+      bucket.all.push(r);
+      if (r.mode === 'real') {
+        bucket.real.push(r);
+      }
+    });
+    var weeks = Array.from(map.values()).sort(function (a, b) { return a.start - b.start; });
+    weeks.forEach(function (w) {
+      w.avg = avgScoresFor(w.real);
+      w.total = w.real.length ? avgTotalFor(w.real) : 0;
+    });
+    return weeks;
+  }
+
+  function growthPanel(title) {
+    var section = document.createElement('section');
+    section.className = 'panel';
+    section.appendChild(panelTitle(title));
+    return section;
+  }
+
+  function renderGrowth(data) {
+    var root = el('growth-root');
+    root.textContent = '';
+
+    if (!data.reports.length) {
+      root.appendChild(stateNode('暂无可统计的历史报告。完成一次面试并生成报告后，这里会自动汇总趋势。'));
+      return;
+    }
+
+    var weeks = buildWeekBuckets(data.reports);
+    var realWeeks = weeks.filter(function (w) { return w.real.length > 0; });
+
+    root.appendChild(growthNotesPanel(data));
+    root.appendChild(growthStatsPanel(realWeeks));
+    root.appendChild(growthChartPanel(realWeeks));
+    root.appendChild(growthSummaryPanel(data, realWeeks));
+    root.appendChild(growthDirectionsPanel(data));
+  }
+
+  function growthNotesPanel(data) {
+    var section = growthPanel('统计范围与口径');
+    var ul = document.createElement('ul');
+    ul.className = 'growth-notes';
+
+    var modes = data.modes || {};
+    var notes = [
+      '历史报告未记录岗位，当前按全部岗位合并统计。',
+      '主曲线仅统计 mode = real 的报告；按文件名时间戳解析日期，按自然周（周一至周日）分组。'
+    ];
+    if (modes.demo) {
+      notes.push('模拟模式（demo）报告 ' + modes.demo + ' 份未计入主曲线。');
+    }
+    if (modes.fallback) {
+      notes.push('兜底（fallback）报告 ' + modes.fallback + ' 份未计入主曲线。');
+    }
+    if (modes.unknown) {
+      notes.push('未知来源（unknown）报告 ' + modes.unknown + ' 份未计入主曲线。');
+    }
+    if (data.skipped) {
+      notes.push('有 ' + data.skipped + ' 份报告读取失败或缺少四维分数，已跳过。');
+    }
+    notes.push('数据来自前端缓存，点击「刷新数据」会重新读取最近 ' + GROWTH_LIMIT + ' 份报告。');
+
+    notes.forEach(function (text) {
+      var li = document.createElement('li');
+      li.textContent = text;
+      ul.appendChild(li);
+    });
+    section.appendChild(ul);
+    return section;
+  }
+
+  function growthStatsPanel(realWeeks) {
+    var section = growthPanel('本周概览');
+    if (!realWeeks.length) {
+      section.appendChild(stateNode('暂无真实模式（real）报告，无法计算本周统计。'));
+      return section;
+    }
+
+    var latest = realWeeks[realWeeks.length - 1];
+    var prev = realWeeks.length > 1 ? realWeeks[realWeeks.length - 2] : null;
+    var delta = prev ? Math.round(latest.total - prev.total) : null;
+    var lowest = lowestDimensionOf(latest.avg);
+
+    var grid = document.createElement('div');
+    grid.className = 'stat-grid';
+    grid.appendChild(growthStatCard('本周（' + latest.label + '）', latest.real.length + ' 次'));
+    grid.appendChild(growthStatCard('平均总分', String(latest.total)));
+    grid.appendChild(growthStatCard(
+      '较上周',
+      delta === null ? '—' : (delta > 0 ? '+' + delta : String(delta)),
+      delta === null ? 'flat' : (delta > 0 ? 'up' : (delta < 0 ? 'down' : 'flat'))
+    ));
+    grid.appendChild(growthStatCard(
+      '最低维度',
+      lowest ? (lowest.name + ' ' + lowest.score) : '—'
+    ));
+
+    section.appendChild(grid);
+    if (!prev) {
+      var note = document.createElement('p');
+      note.className = 'compare-note';
+      note.textContent = '只有一周真实模式数据，暂无法计算较上周差值。';
+      section.appendChild(note);
+    }
+    return section;
+  }
+
+  function growthStatCard(name, value, variant) {
+    var card = document.createElement('div');
+    card.className = 'stat-card';
+
+    var label = document.createElement('span');
+    label.className = 'stat-name';
+    label.textContent = name;
+
+    var val = document.createElement('strong');
+    val.className = 'stat-value' + (variant ? ' stat-value--' + variant : '');
+    val.textContent = value;
+
+    card.appendChild(label);
+    card.appendChild(val);
+    return card;
+  }
+
+  var SVG_NS = 'http://www.w3.org/2000/svg';
+
+  function svgEl(tag, attrs) {
+    var node = document.createElementNS(SVG_NS, tag);
+    if (attrs) {
+      Object.keys(attrs).forEach(function (key) {
+        node.setAttribute(key, attrs[key]);
+      });
+    }
+    return node;
+  }
+
+  function growthChartPanel(realWeeks) {
+    var section = growthPanel('四维分数周趋势（仅 real）');
+    if (!realWeeks.length) {
+      section.appendChild(stateNode('暂无真实模式（real）报告，主曲线为空。'));
+      return section;
+    }
+
+    var legend = document.createElement('ul');
+    legend.className = 'chart-legend';
+    DIMENSIONS.forEach(function (dim) {
+      var li = document.createElement('li');
+      var dot = document.createElement('span');
+      dot.className = 'legend-dot legend-dot--' + dim[0];
+      li.appendChild(dot);
+      li.appendChild(document.createTextNode(dim[1]));
+      legend.appendChild(li);
+    });
+    section.appendChild(legend);
+
+    var wrap = document.createElement('div');
+    wrap.className = 'chart-wrap';
+    wrap.appendChild(buildTrendChart(realWeeks));
+    section.appendChild(wrap);
+    return section;
+  }
+
+  function buildTrendChart(weeks) {
+    var W = 720;
+    var H = 300;
+    var PAD = { l: 46, r: 18, t: 18, b: 40 };
+    var innerW = W - PAD.l - PAD.r;
+    var innerH = H - PAD.t - PAD.b;
+
+    var svg = svgEl('svg', {
+      viewBox: '0 0 ' + W + ' ' + H,
+      class: 'trend-chart',
+      role: 'img',
+      'aria-label': '四维分数按自然周的趋势折线图'
+    });
+
+    [0, 25, 50, 75, 100].forEach(function (value) {
+      var y = PAD.t + innerH - innerH * value / 100;
+      svg.appendChild(svgEl('line', {
+        x1: PAD.l, y1: y, x2: W - PAD.r, y2: y, class: 'chart-grid'
+      }));
+      var label = svgEl('text', {
+        x: PAD.l - 8, y: y + 4, class: 'chart-axis', 'text-anchor': 'end'
+      });
+      label.textContent = String(value);
+      svg.appendChild(label);
+    });
+
+    var n = weeks.length;
+    function xAt(i) {
+      return n === 1 ? PAD.l + innerW / 2 : PAD.l + innerW * i / (n - 1);
+    }
+
+    var step = Math.max(1, Math.ceil(n / 6));
+    weeks.forEach(function (w, i) {
+      if (i % step !== 0 && i !== n - 1) {
+        return;
+      }
+      var label = svgEl('text', {
+        x: xAt(i), y: H - 14, class: 'chart-axis', 'text-anchor': 'middle'
+      });
+      label.textContent = w.label;
+      svg.appendChild(label);
+    });
+
+    DIMENSIONS.forEach(function (dim) {
+      var key = dim[0];
+      var points = [];
+      weeks.forEach(function (w, i) {
+        if (!w.avg) {
+          return;
+        }
+        points.push({
+          x: xAt(i),
+          y: PAD.t + innerH - innerH * w.avg[key] / 100,
+          value: w.avg[key]
+        });
+      });
+      if (!points.length) {
+        return;
+      }
+
+      if (points.length > 1) {
+        svg.appendChild(svgEl('polyline', {
+          points: points.map(function (p) { return p.x + ',' + p.y; }).join(' '),
+          fill: 'none',
+          stroke: GROWTH_COLORS[key],
+          'stroke-width': 2.5,
+          'stroke-linecap': 'round',
+          'stroke-linejoin': 'round'
+        }));
+      }
+      points.forEach(function (p) {
+        var circle = svgEl('circle', {
+          cx: p.x, cy: p.y, r: 4.5,
+          fill: '#fff', stroke: GROWTH_COLORS[key], 'stroke-width': 2
+        });
+        var title = svgEl('title');
+        title.textContent = dim[1] + '：' + p.value;
+        circle.appendChild(title);
+        svg.appendChild(circle);
+      });
+    });
+
+    return svg;
+  }
+
+  function growthSummaryPanel(data, realWeeks) {
+    var section = growthPanel('成长小结（规则生成，未调用大模型）');
+    var modes = data.modes || {};
+    var lines = [];
+
+    var modeText = '最近 ' + data.reports.length + ' 份报告中，真实模式（real）' + (modes.real || 0) + ' 份参与统计';
+    if (modes.demo) {
+      modeText += '，模拟模式（demo）' + modes.demo + ' 份';
+    }
+    if (modes.fallback) {
+      modeText += '，兜底（fallback）' + modes.fallback + ' 份';
+    }
+    if (modes.unknown) {
+      modeText += '，未知来源（unknown）' + modes.unknown + ' 份';
+    }
+    modeText += '未计入主曲线。';
+    lines.push(modeText);
+
+    if (realWeeks.length) {
+      var latest = realWeeks[realWeeks.length - 1];
+      var prev = realWeeks.length > 1 ? realWeeks[realWeeks.length - 2] : null;
+      var text = '最近一周（' + latest.label + '）完成 ' + latest.real.length + ' 次真实面试，平均总分 ' + latest.total + '。';
+      if (prev) {
+        var diff = Math.round(latest.total - prev.total);
+        if (diff > 0) {
+          text += '较上周提升 ' + diff + ' 分。';
+        } else if (diff < 0) {
+          text += '较上周下降 ' + Math.abs(diff) + ' 分。';
+        } else {
+          text += '与上周持平。';
+        }
+        var best = null;
+        DIMENSIONS.forEach(function (dim) {
+          var d = latest.avg[dim[0]] - prev.avg[dim[0]];
+          if (!best || d > best.diff) {
+            best = { name: dim[1], diff: d };
+          }
+        });
+        if (best && best.diff > 0) {
+          text += '提升最明显的是' + best.name + '（+' + Math.round(best.diff) + '）。';
+        }
+      }
+      var lowest = lowestDimensionOf(latest.avg);
+      if (lowest) {
+        text += '当前最薄弱的是' + lowest.name + '（' + lowest.score + '）。';
+      }
+      lines.push(text);
+    } else {
+      lines.push('目前还没有真实模式（real）报告，主曲线与周统计暂为空；完成一次真实评分的面试后即可开始记录趋势。');
+    }
+
+    lines.push('统计口径：按文件名时间戳解析日期，按自然周（周一至周日）分组；主曲线仅统计 mode = real 的报告；历史报告未记录岗位，按全部岗位合并统计。');
+
+    lines.forEach(function (text) {
+      var p = document.createElement('p');
+      p.className = 'growth-line';
+      p.textContent = text;
+      section.appendChild(p);
+    });
+    return section;
+  }
+
+  function growthDirectionsPanel(data) {
+    var section = growthPanel('努力方向（Top 3）');
+    var items = [];
+
+    // 1) 高频薄弱点
+    var counter = {};
+    data.reports.forEach(function (r) {
+      r.weakPoints.forEach(function (wp) {
+        var text = asText(wp, '').trim();
+        if (WEAKPOINT_EXCLUDE.indexOf(text) >= 0) {
+          return;
+        }
+        counter[text] = (counter[text] || 0) + 1;
+      });
+    });
+    Object.keys(counter)
+      .sort(function (a, b) { return counter[b] - counter[a]; })
+      .slice(0, 2)
+      .forEach(function (text) {
+        items.push({
+          title: text,
+          meta: '薄弱点 · 出现 ' + counter[text] + ' 次',
+          advice: '回到题库定位该考点，按「定义 → 原理 → 场景」各准备一段 30 秒表述，再让 AI 追问一次。'
+        });
+      });
+
+    // 2) 最低分维度（仅 real）
+    var realAvg = avgScoresFor(data.reports.filter(function (r) { return r.mode === 'real'; }));
+    if (realAvg) {
+      var lowest = lowestDimensionOf(realAvg);
+      items.push({
+        title: '补齐「' + lowest.name + '」',
+        meta: '维度 · 近期均分 ' + lowest.score,
+        advice: DIMENSION_ADVICE[lowest.key]
+      });
+    }
+
+    // 3) 近期报告建议兜底
+    var latestSuggestions = [];
+    data.reports.slice().reverse().forEach(function (r) {
+      r.suggestions.forEach(function (s) {
+        var text = asText(s, '').trim();
+        if (!text || WEAKPOINT_EXCLUDE.indexOf(text) >= 0) {
+          return;
+        }
+        if (latestSuggestions.indexOf(text) === -1) {
+          latestSuggestions.push(text);
+        }
+      });
+    });
+    if (latestSuggestions.length) {
+      items.push({
+        title: '落实近期报告建议',
+        meta: '建议 · 来自历史报告',
+        advice: latestSuggestions[0]
+      });
+    }
+
+    if (!items.length) {
+      items.push({
+        title: '先完成一次完整面试',
+        meta: '暂无足够数据',
+        advice: '生成真实模式报告后，这里会根据薄弱点与低分维度给出针对性方向。'
+      });
+    }
+
+    var list = document.createElement('ol');
+    list.className = 'direction-list';
+    items.slice(0, 3).forEach(function (item) {
+      var li = document.createElement('li');
+      var head = document.createElement('div');
+      head.className = 'direction-head';
+
+      var title = document.createElement('strong');
+      title.textContent = item.title;
+      head.appendChild(title);
+
+      var meta = document.createElement('span');
+      meta.className = 'direction-meta';
+      meta.textContent = item.meta;
+      head.appendChild(meta);
+
+      var advice = document.createElement('p');
+      advice.className = 'direction-advice';
+      advice.textContent = item.advice;
+
+      li.appendChild(head);
+      li.appendChild(advice);
+      list.appendChild(li);
+    });
+    section.appendChild(list);
+
+    var caution = document.createElement('p');
+    caution.className = 'growth-caution';
+    caution.textContent = '历史报告未记录岗位，因此不提供「一键专项复练」，避免用错误岗位的题库练习；如需针对性复练，请先在当前岗位重新生成一份报告，再到报告页使用每题证据卡的「专项复练」。';
+    section.appendChild(caution);
+
+    return section;
+  }
+
   /* ===== 初始化 ===== */
   function init() {
     el('btn-submit').addEventListener('click', submitAnswer);
@@ -1579,6 +2204,23 @@
     });
 
     el('btn-home').addEventListener('click', function () {
+      showView('jobs');
+    });
+
+    // 成长报告入口与导航
+    el('btn-growth-jobs').addEventListener('click', function () {
+      openGrowth(false);
+    });
+    el('btn-growth').addEventListener('click', function () {
+      openGrowth(false);
+    });
+    el('btn-growth-refresh').addEventListener('click', function () {
+      openGrowth(true);
+    });
+    el('btn-growth-back').addEventListener('click', function () {
+      showView(state.liveReport ? 'report' : 'jobs');
+    });
+    el('btn-growth-home').addEventListener('click', function () {
       showView('jobs');
     });
 

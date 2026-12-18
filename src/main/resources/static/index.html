@@ -17,7 +17,10 @@
   <main class="wrap">
     <!-- 视图一：岗位选择 -->
     <section id="view-jobs" class="view" aria-label="岗位选择">
-      <h2 class="view-title">选择面试岗位</h2>
+      <div class="view-head">
+        <h2 class="view-title view-title--flush">选择面试岗位</h2>
+        <button id="btn-growth-jobs" class="btn btn-ghost btn-sm" type="button">成长报告（历史趋势）</button>
+      </div>
 
       <details class="guide card" open>
         <summary class="guide-summary">
@@ -110,6 +113,7 @@
       <div class="bar">
         <h2 class="view-title view-title--inbar">能力评估报告</h2>
         <div class="bar-right">
+          <button id="btn-growth" class="btn btn-ghost" type="button">成长报告（历史趋势）</button>
           <button id="btn-print" class="btn btn-ghost" type="button">打印 / 导出报告</button>
           <button id="btn-retry" class="btn btn-ghost" type="button">重新面试</button>
           <button id="btn-home" class="btn btn-primary" type="button">返回岗位选择</button>
@@ -127,6 +131,23 @@
           <p class="state">正在加载历史报告…</p>
         </div>
       </section>
+    </section>
+
+    <!-- 视图四：成长报告（历史趋势） -->
+    <section id="view-growth" class="view" aria-label="成长报告" hidden>
+      <div class="bar">
+        <div class="bar-left">
+          <h2 class="view-title view-title--inbar">成长报告（历史趋势）</h2>
+          <span id="growth-progress" class="progress"></span>
+        </div>
+        <div class="bar-right">
+          <button id="btn-growth-refresh" class="btn btn-ghost" type="button">刷新数据</button>
+          <button id="btn-growth-back" class="btn btn-ghost" type="button">返回报告</button>
+          <button id="btn-growth-home" class="btn btn-primary" type="button">返回岗位选择</button>
+        </div>
+      </div>
+
+      <div id="growth-root"></div>
     </section>
   </main>
 

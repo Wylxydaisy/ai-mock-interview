@@ -1095,6 +1095,189 @@ body {
   color: var(--text-muted);
 }
 
+/* ===== 成长报告（历史趋势） ===== */
+.view-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+  margin-bottom: 18px;
+}
+
+.view-title--flush {
+  margin: 0;
+}
+
+.growth-notes {
+  margin: 0;
+  padding-left: 18px;
+}
+
+.growth-notes li {
+  margin-bottom: 6px;
+  font-size: 13px;
+  line-height: 1.65;
+  color: var(--text-muted);
+}
+
+.stat-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(180px, 1fr));
+  gap: 12px;
+}
+
+.stat-card {
+  padding: 14px 16px;
+  background: var(--surface-alt);
+  border: 1px solid var(--border);
+  border-radius: 10px;
+}
+
+.stat-name {
+  display: block;
+  margin-bottom: 6px;
+  font-size: 12px;
+  color: var(--text-muted);
+}
+
+.stat-value {
+  font-size: 22px;
+  font-weight: 700;
+  line-height: 1.2;
+}
+
+.stat-value--up {
+  color: var(--ok);
+}
+
+.stat-value--down {
+  color: var(--danger);
+}
+
+.stat-value--flat {
+  color: var(--text-muted);
+}
+
+.chart-legend {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px 18px;
+  margin: 0 0 12px;
+  padding: 0;
+  list-style: none;
+}
+
+.chart-legend li {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 13px;
+  color: var(--text-muted);
+}
+
+.legend-dot {
+  width: 10px;
+  height: 10px;
+  border-radius: 50%;
+}
+
+.legend-dot--technical {
+  background: #3355d1;
+}
+
+.legend-dot--depth {
+  background: #0f9d76;
+}
+
+.legend-dot--logic {
+  background: #d97706;
+}
+
+.legend-dot--match {
+  background: #7c3aed;
+}
+
+.chart-wrap {
+  width: 100%;
+  min-width: 0;
+}
+
+.trend-chart {
+  display: block;
+  width: 100%;
+  height: auto;
+}
+
+.chart-grid {
+  stroke: #e7eaf3;
+  stroke-width: 1;
+}
+
+.chart-axis {
+  fill: #8a93a6;
+  font-size: 11px;
+}
+
+.growth-line {
+  margin: 0 0 10px;
+  font-size: 14px;
+  line-height: 1.75;
+  color: var(--text);
+  word-break: break-word;
+}
+
+.growth-line:last-child {
+  margin-bottom: 0;
+  font-size: 12px;
+  color: var(--text-muted);
+}
+
+.direction-list {
+  margin: 0;
+  padding-left: 20px;
+}
+
+.direction-list li {
+  margin-bottom: 14px;
+}
+
+.direction-head {
+  display: flex;
+  align-items: baseline;
+  gap: 10px;
+  flex-wrap: wrap;
+  margin-bottom: 4px;
+}
+
+.direction-head strong {
+  font-size: 15px;
+}
+
+.direction-meta {
+  font-size: 12px;
+  color: var(--text-muted);
+}
+
+.direction-advice {
+  margin: 0;
+  font-size: 13px;
+  line-height: 1.7;
+  color: var(--text-muted);
+  word-break: break-word;
+}
+
+.growth-caution {
+  margin: 14px 0 0;
+  padding: 10px 12px;
+  font-size: 12px;
+  line-height: 1.7;
+  color: var(--warn);
+  background: var(--warn-soft);
+  border: 1px solid #f3dfae;
+  border-radius: 8px;
+}
+
 /* ===== 打印 / 导出报告 ===== */
 @media print {
   body {
