@@ -843,6 +843,50 @@
     renderThread();
   }
 
+  var CHAT_HISTORY_ROUNDS = 3;      // 最多保留最近 3 轮
+  var CHAT_HISTORY_LIMIT = 1500;    // 约 1500 字符，防 payload 过大
+
+  /**
+   * 把当前题已有的对话拼成 /api/chat 的可选字段 history。
+   * 调用方必须在 pushMessage('user', answer) 之前取，确保不含本次回答。
+   */
+  function buildChatHistory(threads) {
+    if (!Array.isArray(threads) || !threads.length) {
+      return '';
+    }
+    var lines = [];
+    threads.forEach(function (item) {
+      if (!item || typeof item !== 'object') {
+        return;
+      }
+      var role = asText(item.role, '');
+      var text = asText(item.text, '').trim();
+      if (!text) {
+        return;
+      }
+      if (role === 'ai') {
+        lines.push('面试官追问：' + text);
+      } else if (role === 'user') {
+        lines.push('候选人：' + text);
+      }
+      // error 等界面提示不进入 history
+    });
+    if (!lines.length) {
+      return '';
+    }
+    // 先按轮数裁剪（1 轮 = 追问 + 回答，最多 2 行），再按字符数兜底
+    lines = lines.slice(-CHAT_HISTORY_ROUNDS * 2);
+    var text = lines.join('\n');
+    if (text.length > CHAT_HISTORY_LIMIT) {
+      text = text.slice(text.length - CHAT_HISTORY_LIMIT);
+      var firstBreak = text.indexOf('\n');
+      if (firstBreak >= 0) {
+        text = text.slice(firstBreak + 1); // 丢弃可能被截断的首行
+      }
+    }
+    return text;
+  }
+
   async function submitAnswer() {
     if (state.busy) {
       return;
@@ -860,6 +904,9 @@
       return;
     }
 
+    // 先取历史（此时 threads 还没写入本次回答），再渲染本次气泡
+    var history = buildChatHistory(state.threads[state.index]);
+
     pushMessage('user', answer);
     state.answers[state.index] = answer; // 记录本题最新一次回答作为最终回答
     input.value = '';
@@ -868,11 +915,15 @@
     setBusy(true);
 
     try {
-      var data = await postJSON(ENDPOINTS.chat, {
+      var payload = {
         job: state.jobId,
         question: asText(q.question, ''),
         answer: answer
-      });
+      };
+      if (history) {
+        payload.history = history; // 首次提交无历史时不传该字段
+      }
+      var data = await postJSON(ENDPOINTS.chat, payload);
       var followUp = data && typeof data.followUp === 'string' ? data.followUp.trim() : '';
       pushMessage('ai', followUp || '面试官没有额外追问，你可以补充要点，或进入下一题。');
     } catch (err) {
