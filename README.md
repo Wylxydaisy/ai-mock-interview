@@ -22,4 +22,4 @@ Windows：`mvnw.cmd spring-boot:run`；macOS/Linux：`./mvnw spring-boot:run`。
 ## 提交材料路径
 1. 项目源代码：根目录 `src/main/`、`pom.xml`、`mvnw*`
 2. 本地知识库资料：data/knowledge/
-3. 工程开发过程文档：`docs/`（AI 模块文档：`docs/AI模块设计与模型JSON校验说明.md`；任务进度：`docs/AI模块任务与进度记录.md`）
+3. 工程开发过程文档：`docs/`（系统需求：`docs/系统需求说明书.md`；通用题库规范：`docs/通用题库格式规范.md`；AI 模块设计：`docs/AI模块设计与模型JSON校验说明.md`；任务进度：`docs/AI模块任务与进度记录.md`）
