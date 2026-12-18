@@ -88,6 +88,149 @@ body {
 }
 
 /* ===== 岗位选择 ===== */
+.guide {
+  padding: 0;
+  margin-bottom: 18px;
+  overflow: hidden;
+}
+
+.guide-summary {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 16px 20px;
+  cursor: pointer;
+  list-style: none;
+  user-select: none;
+}
+
+.guide-summary::-webkit-details-marker {
+  display: none;
+}
+
+.guide-summary:hover {
+  background: var(--surface-alt);
+}
+
+.guide-summary:focus-visible {
+  outline: 3px solid rgba(51, 85, 209, 0.35);
+  outline-offset: -3px;
+  border-radius: var(--radius);
+}
+
+.guide-icon {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex: none;
+  width: 26px;
+  height: 26px;
+  color: var(--accent);
+  background: var(--accent-soft);
+  border-radius: 8px;
+}
+
+.guide-title {
+  flex: 1;
+  min-width: 0;
+  font-size: 15px;
+  font-weight: 600;
+  color: var(--text);
+}
+
+.guide-toggle {
+  flex: none;
+  font-size: 13px;
+  color: var(--text-muted);
+}
+
+.guide-toggle::before {
+  content: "收起";
+}
+
+.guide:not([open]) .guide-toggle::before {
+  content: "展开";
+}
+
+.guide-body {
+  padding: 0 20px 18px;
+}
+
+.guide-steps {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
+  gap: 12px;
+  margin: 0 0 14px;
+  padding: 0;
+  list-style: none;
+  counter-reset: guide-step;
+}
+
+.guide-steps li {
+  position: relative;
+  padding: 14px 16px 14px 44px;
+  background: var(--surface-alt);
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  counter-increment: guide-step;
+}
+
+.guide-steps li::before {
+  content: counter(guide-step);
+  position: absolute;
+  top: 14px;
+  left: 14px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 20px;
+  height: 20px;
+  font-size: 12px;
+  font-weight: 700;
+  color: #fff;
+  background: var(--accent);
+  border-radius: 50%;
+}
+
+.guide-steps strong {
+  display: block;
+  margin-bottom: 4px;
+  font-size: 14px;
+}
+
+.guide-steps p {
+  margin: 0;
+  font-size: 13px;
+  line-height: 1.65;
+  color: var(--text-muted);
+  word-break: break-word;
+}
+
+.guide-tags {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin: 0 0 12px;
+  padding: 0;
+  list-style: none;
+}
+
+.guide-tags li {
+  padding: 4px 10px;
+  font-size: 12px;
+  color: var(--accent);
+  background: var(--accent-soft);
+  border: 1px solid #d9e2ff;
+  border-radius: 999px;
+}
+
+.guide-tip {
+  margin: 0;
+  font-size: 12px;
+  line-height: 1.6;
+  color: var(--text-muted);
+}
+
 .job-list {
   display: grid;
   grid-template-columns: repeat(auto-fit, minmax(260px, 1fr));
