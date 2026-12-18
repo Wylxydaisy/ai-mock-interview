@@ -31,10 +31,19 @@ public class InterviewController {
         ));
     }
 
-    /** 2. 获取某岗位的题目 */
+    /**
+     * 2. 获取某岗位的公开题目字段。
+     * reference 是内部评分依据，不能通过题目接口下发给前端。
+     */
     @GetMapping("/questions")
     public Map<String, Object> questions(@RequestParam(defaultValue = "java") String job) {
-        return Map.of("job", job, "questions", bank.byJob(job));
+        List<Map<String, String>> publicQuestions = bank.byJob(job).stream()
+                .map(q -> Map.of(
+                        "question", q.question(),
+                        "point", q.point()
+                ))
+                .toList();
+        return Map.of("job", job, "questions", publicQuestions);
     }
 
     /** 3. AI 追问：前端传题目和回答，返回一句追问 */
