@@ -735,7 +735,12 @@
       el('progress').textContent = '';
       card.textContent = '';
       card.appendChild(errorNode(err, function () {
-        startInterview({ id: state.jobId, name: state.jobName });
+        // 重试时带上原 opts，保留专项复练 / 重点题序上下文
+        startInterview({ id: state.jobId, name: state.jobName }, {
+          questions: opts.questions,
+          practicePoint: opts.practicePoint,
+          focusPlan: opts.focusPlan
+        });
       }));
     }
   }
