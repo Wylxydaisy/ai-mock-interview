@@ -41,11 +41,21 @@ public class QuestionBank {
         if (root == null || !root.isArray()) {
             throw new IllegalStateException("[题库] 题库文件格式错误：根节点必须是 JSON 数组");
         }
+        Set<String> seen = new HashSet<>();
         for (JsonNode node : root) {
             String job = require(node, "job");
             String question = require(node, "question");
             String point = require(node, "point");
             String reference = require(node, "reference");
+            // 校验 job 取值：只允许 java / web（与通用题库格式规范一致）
+            if (!"java".equalsIgnoreCase(job) && !"web".equalsIgnoreCase(job)) {
+                throw new IllegalStateException("[题库] 非法 job 取值 '" + job + "'，只允许 java / web：" + node.toString());
+            }
+            // 校验同一岗位内题干不重复（key 带岗位，跨岗位同题不冲突）
+            String dedupKey = job.toLowerCase() + "|" + question.trim();
+            if (!seen.add(dedupKey)) {
+                throw new IllegalStateException("[题库] 同岗位存在重复题干：" + question);
+            }
             questions.add(new Question(job, question, point, reference));
         }
         if (questions.isEmpty()) {
