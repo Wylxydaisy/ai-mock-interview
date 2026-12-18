@@ -70,6 +70,39 @@
       </div>
     </section>
 
+    <!-- 视图一点五：面试准备（可选） -->
+    <section id="view-prep" class="view" aria-label="面试准备" hidden>
+      <div class="bar">
+        <div class="bar-left">
+          <h2 class="view-title view-title--inbar">面试准备：简历与岗位匹配</h2>
+          <span id="prep-job-badge" class="badge">岗位</span>
+        </div>
+        <div class="bar-right">
+          <button id="btn-prep-back" class="btn btn-ghost" type="button">返回岗位选择</button>
+        </div>
+      </div>
+
+      <section class="card prep-card">
+        <p class="prep-tip">
+          可选步骤：粘贴简历或项目经历，系统会按岗位能力维度标注「已有证据 / 证据不足 / 需要验证 / 暂未提及」，
+          并把重点题排在前面。简历只在本地浏览器使用，不会上传或保存。
+        </p>
+
+        <label class="label" for="resume-input">简历 / 项目经历（选填，最多 1200 字）</label>
+        <textarea id="resume-input" rows="7" maxlength="1200"
+          placeholder="例如：负责 XX 系统的开发，使用……做过……优化，排查过……问题。"></textarea>
+        <div class="prep-count"><span id="resume-count">0</span> / 1200</div>
+
+        <div class="prep-actions">
+          <button id="btn-prep-sample" class="btn btn-ghost" type="button">填充示例</button>
+          <button id="btn-prep-plan" class="btn btn-primary" type="button">生成计划</button>
+          <button id="btn-prep-skip" class="btn btn-ghost" type="button">跳过，直接开始</button>
+        </div>
+      </section>
+
+      <div id="prep-result"></div>
+    </section>
+
     <!-- 视图二：面试对话 -->
     <section id="view-interview" class="view" aria-label="面试对话" hidden>
       <div class="bar">
@@ -84,6 +117,7 @@
       </div>
 
       <div id="practice-banner" class="banner banner--practice" hidden></div>
+      <div id="focus-banner" class="banner banner--focus" hidden></div>
 
       <div id="question-card" class="card question-card">
         <p class="state">正在加载题目…</p>

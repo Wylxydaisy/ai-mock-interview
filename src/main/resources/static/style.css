@@ -1095,6 +1095,149 @@ body {
   color: var(--text-muted);
 }
 
+/* ===== 面试准备（简历与岗位匹配） ===== */
+.prep-tip {
+  margin: 0 0 16px;
+  font-size: 13px;
+  line-height: 1.7;
+  color: var(--text-muted);
+}
+
+.prep-card textarea {
+  width: 100%;
+  min-height: 150px;
+  margin-top: 8px;
+  padding: 14px 16px;
+  font: inherit;
+  font-size: 15px;
+  line-height: 1.7;
+  color: var(--text);
+  background: var(--surface-alt);
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  resize: vertical;
+}
+
+.prep-card textarea:focus {
+  outline: 2px solid rgba(51, 85, 209, 0.35);
+  outline-offset: 1px;
+  background: var(--surface);
+}
+
+.prep-count {
+  margin-top: 6px;
+  font-size: 12px;
+  color: var(--text-muted);
+  text-align: right;
+}
+
+.prep-count--full {
+  color: var(--warn);
+  font-weight: 600;
+}
+
+.prep-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+  margin-top: 14px;
+}
+
+.prep-match-list {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  display: grid;
+  gap: 10px;
+}
+
+.prep-match-list li {
+  padding: 12px 14px;
+  background: var(--surface-alt);
+  border: 1px solid var(--border);
+  border-radius: 10px;
+}
+
+.prep-match-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+  margin-bottom: 4px;
+}
+
+.prep-match-head strong {
+  font-size: 14px;
+}
+
+.prep-status {
+  padding: 2px 10px;
+  font-size: 12px;
+  border-radius: 999px;
+}
+
+.prep-status--ok {
+  color: var(--ok);
+  background: rgba(15, 157, 118, 0.12);
+}
+
+.prep-status--warn {
+  color: var(--warn);
+  background: var(--warn-soft);
+}
+
+.prep-status--verify {
+  color: var(--accent);
+  background: var(--accent-soft);
+}
+
+.prep-status--none {
+  color: var(--text-muted);
+  background: #eef0f5;
+}
+
+.prep-match-detail {
+  margin: 0;
+  font-size: 12px;
+  line-height: 1.6;
+  color: var(--text-muted);
+  word-break: break-word;
+}
+
+.prep-plan-list {
+  margin: 0 0 12px;
+  padding-left: 20px;
+}
+
+.prep-plan-list li {
+  margin-bottom: 10px;
+}
+
+.prep-plan-list strong {
+  font-size: 14px;
+}
+
+.prep-plan-reason {
+  margin: 2px 0 0;
+  font-size: 13px;
+  line-height: 1.6;
+  color: var(--text-muted);
+}
+
+.prep-note {
+  margin: 0;
+  font-size: 12px;
+  line-height: 1.7;
+  color: var(--text-muted);
+}
+
+.banner--focus {
+  color: var(--accent);
+  background: var(--accent-soft);
+  border-color: #d9e2ff;
+}
+
 /* ===== 成长报告（历史趋势） ===== */
 .view-head {
   display: flex;

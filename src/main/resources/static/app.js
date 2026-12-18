@@ -23,28 +23,38 @@
     ['match', '岗位匹配度']
   ];
 
-  // 岗位能力模型（静态展示用，纯前端常量，不来自后端接口）
+  // 岗位能力模型（静态展示 + 简历关键词匹配用；第三项为该维度的关键词）
   var JOB_MODELS = {
     java: {
       name: 'Java 后端',
       summary: '偏服务端实现与稳定性，重视原理深度和问题定位能力。',
       dimensions: [
-        ['语言与集合', 'Java 基础语法、集合源码、泛型与异常处理'],
-        ['并发与 JVM', '线程池、锁与内存模型、GC、类加载'],
-        ['框架与工程', 'Spring Boot 自动配置、REST 接口、参数校验'],
-        ['数据与存储', 'SQL 与索引、缓存、事务边界'],
-        ['项目与排错', '技术选型理由、线上问题定位、STAR 表达']
+        ['语言与集合', 'Java 基础语法、集合源码、泛型与异常处理',
+          ['Java', '集合', 'HashMap', 'ArrayList', '泛型', '异常', 'Stream', '重写', '重载', 'String']],
+        ['并发与 JVM', '线程池、锁与内存模型、GC、类加载',
+          ['线程', '并发', '锁', 'synchronized', 'volatile', '线程池', 'JVM', 'GC', '垃圾回收', '内存模型', '类加载']],
+        ['框架与工程', 'Spring Boot 自动配置、REST 接口、参数校验',
+          ['Spring', 'Spring Boot', 'SpringBoot', 'MVC', 'REST', '接口', '参数校验', 'AOP', 'IOC', '日志']],
+        ['数据与存储', 'SQL 与索引、缓存、事务边界',
+          ['MySQL', 'SQL', '索引', '事务', 'Redis', '缓存', '数据库', '分库', '分表']],
+        ['项目与排错', '技术选型理由、线上问题定位、STAR 表达',
+          ['项目', '负责', '排查', '定位', '上线', '压测', '性能优化', '故障', '日志分析']]
       ]
     },
     web: {
       name: 'Web 前端',
       summary: '偏页面实现与用户体验，重视布局、异步与性能。',
       dimensions: [
-        ['HTML / CSS', '语义化、盒模型、Flex / Grid、响应式与 BFC'],
-        ['JavaScript', '闭包与原型、this、事件循环、Promise 与拷贝'],
-        ['浏览器与网络', 'HTTP 缓存、跨域、WebSocket、性能与白屏排查'],
-        ['框架基础', 'Vue / React 响应式、组件通信、虚拟 DOM、路由'],
-        ['项目与协作', '组件设计、联调排期、需求变更沟通']
+        ['HTML / CSS', '语义化、盒模型、Flex / Grid、响应式与 BFC',
+          ['HTML', 'CSS', '盒模型', 'Flex', 'Grid', '响应式', '语义化', 'BFC', '选择器', '布局']],
+        ['JavaScript', '闭包与原型、this、事件循环、Promise 与拷贝',
+          ['JavaScript', '闭包', '原型', 'this', '事件循环', 'Promise', 'async', 'await', '深拷贝', '浅拷贝', '数组']],
+        ['浏览器与网络', 'HTTP 缓存、跨域、WebSocket、性能与白屏排查',
+          ['HTTP', '缓存', '跨域', 'CORS', 'WebSocket', '性能优化', '白屏', '浏览器', '首屏', '网络']],
+        ['框架基础', 'Vue / React 响应式、组件通信、虚拟 DOM、路由',
+          ['Vue', 'React', '响应式', '组件', '虚拟 DOM', '虚拟DOM', 'diff', '路由', 'Vuex', 'Pinia', 'Redux']],
+        ['项目与协作', '组件设计、联调排期、需求变更沟通',
+          ['项目', '负责', '协作', '联调', '需求', '排期', '组件库', '重构']]
       ]
     }
   };
@@ -58,6 +68,10 @@
     answers: Object.create(null),   // 题号 -> 最终回答
     drafts: Object.create(null),    // 题号 -> textarea 草稿
     practicePoint: '',              // 专项复练的考点（空表示完整面试）
+    resumeText: '',                 // 面试准备：简历/项目文本（仅本地，不持久化）
+    matchResult: null,              // 面试准备：各维度证据状态
+    focusPlan: null,                // 面试准备：本轮重点考察方向
+    prepJob: null,                  // 面试准备中的岗位
     liveReport: null,               // 本次面试生成的报告
     growth: null,                   // 成长报告聚合结果缓存（前端缓存，刷新才重拉）
     voiceSupported: false,
@@ -156,9 +170,12 @@
   }
 
   /* ===== 视图切换 ===== */
-  var VIEWS = ['jobs', 'interview', 'report', 'growth'];
+  var VIEWS = ['jobs', 'prep', 'interview', 'report', 'growth'];
 
   function showView(name) {
+    if (name === 'jobs' && (state.prepJob || state.resumeText || state.focusPlan)) {
+      clearPrepState(); // 回到岗位选择即视为重新选岗位，清空准备状态
+    }
     VIEWS.forEach(function (view) {
       el('view-' + view).hidden = view !== name;
     });
@@ -261,9 +278,390 @@
     btn.appendChild(metaNode);
     btn.appendChild(goNode);
     btn.addEventListener('click', function () {
-      startInterview({ id: id, name: name });
+      openPrep({ id: id, name: name });
     });
     return btn;
+  }
+
+  /* ===== 视图一点五：面试准备（简历与岗位匹配，轻量版） ===== */
+  var RESUME_LIMIT = 1200;
+  var PREP_SAMPLES = {
+    java: '负责公司订单系统的后端开发：使用 Spring Boot 编写 REST 接口，用 MyBatis 操作 MySQL，做过慢查询与索引优化，并用 Redis 缓存热点数据；用线程池处理批量任务，排查过一次 JVM 频繁 GC 的问题，最终通过调整堆参数和对象复用解决。',
+    web: '负责后台管理系统的前端开发：使用 Vue 3 + Vue Router + Pinia 搭建页面，封装通用表格与表单组件；做过长列表虚拟滚动首屏优化，处理过跨域与白屏排查，熟悉 Flex 布局、响应式适配和组件通信。'
+  };
+
+  function openPrep(job) {
+    state.prepJob = {
+      id: job.id || '',
+      name: job.name || JOB_NAME_FALLBACK[job.id] || job.id || '未知岗位'
+    };
+    state.matchResult = null;
+    state.focusPlan = null;
+
+    el('prep-job-badge').textContent = state.prepJob.name;
+    el('resume-input').value = state.resumeText || '';
+    updateResumeCount();
+
+    var result = el('prep-result');
+    result.textContent = '';
+    result.appendChild(stateNode('简历为选填。填写后可生成匹配分析与重点题序；不填直接开始，题目顺序与现在完全一致。'));
+    showView('prep');
+  }
+
+  function updateResumeCount() {
+    var input = el('resume-input');
+    var counter = el('resume-count');
+    if (!input || !counter) {
+      return;
+    }
+    var length = input.value.length;
+    counter.textContent = String(length);
+    var box = counter.parentNode;
+    if (box) {
+      box.className = 'prep-count' + (length >= RESUME_LIMIT ? ' prep-count--full' : '');
+    }
+  }
+
+  function fillResumeSample() {
+    var job = state.prepJob || {};
+    var sample = PREP_SAMPLES[job.id] || '';
+    if (!sample) {
+      showToast('暂无该岗位的示例，可自行填写。');
+      return;
+    }
+    var input = el('resume-input');
+    input.value = sample;
+    state.resumeText = sample;
+    updateResumeCount();
+    showToast('已填充示例简历，可自行修改后再生成计划。');
+  }
+
+  function prepStatusClass(status) {
+    if (status === '已有证据') {
+      return 'ok';
+    }
+    if (status === '证据不足') {
+      return 'warn';
+    }
+    if (status === '需要验证') {
+      return 'verify';
+    }
+    return 'none';
+  }
+
+  /** 只按简历关键词标注信息量，不下能力结论 */
+  function analyzeResume(jobId, text) {
+    var model = JOB_MODELS[jobId];
+    if (!model || !Array.isArray(model.dimensions)) {
+      return [];
+    }
+    var lower = String(text || '').toLowerCase();
+    return model.dimensions.map(function (dim, index) {
+      var keywords = Array.isArray(dim[2]) ? dim[2] : [];
+      var hits = [];
+      keywords.forEach(function (kw) {
+        var word = String(kw || '').toLowerCase();
+        if (word && lower.indexOf(word) >= 0 && hits.indexOf(kw) === -1) {
+          hits.push(kw);
+        }
+      });
+      var status;
+      if (hits.length >= 3) {
+        status = '已有证据';
+      } else if (hits.length === 2) {
+        status = '证据不足';
+      } else if (hits.length === 1) {
+        status = '需要验证';
+      } else {
+        status = '暂未提及';
+      }
+      return { key: String(index), name: dim[0], status: status, hits: hits };
+    });
+  }
+
+  function buildFocusPlan(matchResult) {
+    var list = Array.isArray(matchResult) ? matchResult : [];
+    var order = { '暂未提及': 0, '需要验证': 1, '证据不足': 2 };
+    var reasons = {
+      '暂未提及': '简历未体现相关经历，本轮重点验证',
+      '需要验证': '简历只有简单提及，需要追问细节',
+      '证据不足': '简历提到但描述较浅，本轮重点验证'
+    };
+
+    var candidates = list.filter(function (m) { return m.status !== '已有证据'; });
+    candidates.sort(function (a, b) {
+      var diff = (order[a.status] === undefined ? 9 : order[a.status]) -
+        (order[b.status] === undefined ? 9 : order[b.status]);
+      return diff !== 0 ? diff : a.hits.length - b.hits.length;
+    });
+
+    var plan = candidates.slice(0, 4).map(function (m) {
+      return { key: m.key, name: m.name, reason: reasons[m.status] || '本轮重点验证' };
+    });
+
+    if (plan.length < 2) {
+      list.forEach(function (m) {
+        if (plan.length >= 2) {
+          return;
+        }
+        var exists = plan.some(function (p) { return p.key === m.key; });
+        if (!exists) {
+          plan.push({ key: m.key, name: m.name, reason: '简历覆盖较好，本轮用于验证深度与细节' });
+        }
+      });
+    }
+    return plan.slice(0, 4);
+  }
+
+  function generatePrepPlan() {
+    var input = el('resume-input');
+    var text = input.value.trim();
+    state.resumeText = input.value; // 仅保存在内存，不写 localStorage、不上传
+    updateResumeCount();
+
+    var result = el('prep-result');
+    if (!text) {
+      result.textContent = '';
+      result.appendChild(stateNode('请先粘贴简历/项目经历，或点「填充示例」；也可以直接点「跳过，直接开始」。'));
+      state.matchResult = null;
+      state.focusPlan = null;
+      return;
+    }
+
+    state.matchResult = analyzeResume((state.prepJob && state.prepJob.id) || '', text);
+    state.focusPlan = buildFocusPlan(state.matchResult);
+    renderPrepResult();
+  }
+
+  function renderPrepResult() {
+    var root = el('prep-result');
+    root.textContent = '';
+
+    var matches = Array.isArray(state.matchResult) ? state.matchResult : [];
+    var plan = Array.isArray(state.focusPlan) ? state.focusPlan : [];
+
+    var matchPanel = document.createElement('section');
+    matchPanel.className = 'panel';
+    matchPanel.appendChild(panelTitle('简历匹配（只表示简历里的信息量，不代表能力结论）'));
+
+    var list = document.createElement('ul');
+    list.className = 'prep-match-list';
+    matches.forEach(function (m) {
+      var li = document.createElement('li');
+
+      var head = document.createElement('div');
+      head.className = 'prep-match-head';
+
+      var name = document.createElement('strong');
+      name.textContent = asText(m.name, '未命名维度');
+      head.appendChild(name);
+
+      var status = document.createElement('span');
+      status.className = 'prep-status prep-status--' + prepStatusClass(m.status);
+      status.textContent = asText(m.status, '暂未提及');
+      head.appendChild(status);
+
+      li.appendChild(head);
+
+      var detail = document.createElement('p');
+      detail.className = 'prep-match-detail';
+      var hits = Array.isArray(m.hits) ? m.hits : [];
+      detail.textContent = hits.length
+        ? ('命中关键词：' + hits.join('、'))
+        : '简历中未出现该维度的关键词';
+      li.appendChild(detail);
+
+      list.appendChild(li);
+    });
+    matchPanel.appendChild(list);
+    root.appendChild(matchPanel);
+
+    var planPanel = document.createElement('section');
+    planPanel.className = 'panel';
+    planPanel.appendChild(panelTitle('本轮重点考察方向'));
+
+    if (!plan.length) {
+      planPanel.appendChild(stateNode('未生成重点方向，可直接开始面试，题目顺序保持不变。'));
+    } else {
+      var ol = document.createElement('ol');
+      ol.className = 'prep-plan-list';
+      plan.forEach(function (item) {
+        var li = document.createElement('li');
+
+        var strong = document.createElement('strong');
+        strong.textContent = asText(item.name, '未命名维度');
+        li.appendChild(strong);
+
+        var reason = document.createElement('p');
+        reason.className = 'prep-plan-reason';
+        reason.textContent = asText(item.reason, '本轮重点验证');
+        li.appendChild(reason);
+
+        ol.appendChild(li);
+      });
+      planPanel.appendChild(ol);
+    }
+
+    var note = document.createElement('p');
+    note.className = 'prep-note';
+    note.textContent = '题目会按重点维度的关键词优先排序；题库中没有匹配题时自动回退原题序。简历只在本地浏览器使用，不会上传或保存。';
+    planPanel.appendChild(note);
+
+    var actions = document.createElement('div');
+    actions.className = 'prep-actions';
+    var startBtn = document.createElement('button');
+    startBtn.type = 'button';
+    startBtn.id = 'btn-prep-start';
+    startBtn.className = 'btn btn-primary';
+    startBtn.textContent = plan.length ? '开始面试（按重点题序）' : '开始面试';
+    startBtn.addEventListener('click', startPlannedInterview);
+    actions.appendChild(startBtn);
+    planPanel.appendChild(actions);
+
+    root.appendChild(planPanel);
+  }
+
+  /** 按重点维度的关键词把相关题排到前面（不改题目内容，只改顺序） */
+  function reorderQuestionsByPlan(questions, jobId, plan) {
+    var list = Array.isArray(questions) ? questions.slice() : [];
+    var model = JOB_MODELS[jobId];
+    var keywords = [];
+
+    (Array.isArray(plan) ? plan : []).forEach(function (item) {
+      var index = Number(item && item.key);
+      var dim = model && Array.isArray(model.dimensions) ? model.dimensions[index] : null;
+      if (dim && Array.isArray(dim[2])) {
+        keywords = keywords.concat(dim[2]);
+      }
+    });
+
+    if (!keywords.length) {
+      return { list: list, matched: false };
+    }
+
+    var focused = [];
+    var rest = [];
+    list.forEach(function (q) {
+      var text = (asText(q && q.question, '') + ' ' + asText(q && q.point, '')).toLowerCase();
+      var hit = keywords.some(function (kw) {
+        return kw && text.indexOf(String(kw).toLowerCase()) >= 0;
+      });
+      (hit ? focused : rest).push(q);
+    });
+
+    if (!focused.length) {
+      return { list: list, matched: false };
+    }
+    return { list: focused.concat(rest), matched: true };
+  }
+
+  function setPrepBusy(value) {
+    ['btn-prep-sample', 'btn-prep-plan', 'btn-prep-skip'].forEach(function (id) {
+      var btn = el(id);
+      if (btn) {
+        btn.disabled = value;
+      }
+    });
+    var startBtn = el('btn-prep-start');
+    if (startBtn) {
+      startBtn.disabled = value;
+    }
+  }
+
+  async function startPlannedInterview() {
+    if (state.busy) {
+      return;
+    }
+    var job = state.prepJob;
+    if (!job || !job.id) {
+      showToast('岗位信息缺失，请返回重新选择。');
+      return;
+    }
+    var plan = Array.isArray(state.focusPlan) ? state.focusPlan : [];
+    setPrepBusy(true);
+    try {
+      var data = await apiFetch(ENDPOINTS.questions(job.id));
+      var all = data && Array.isArray(data.questions)
+        ? data.questions.filter(function (q) { return q && typeof q === 'object'; })
+        : [];
+      if (!all.length) {
+        showToast('该岗位暂无可用题目。');
+        return;
+      }
+      var order = reorderQuestionsByPlan(all, job.id, plan);
+      startInterview(job, { questions: order.list, focusPlan: plan });
+      if (plan.length) {
+        showToast(order.matched ? '已按简历重点调整题序。' : '题库暂无匹配重点题，已回退原题序。');
+      }
+    } catch (err) {
+      showToast('加载题目失败：' + ((err && err.message) || '未知错误'));
+    } finally {
+      setPrepBusy(false);
+    }
+  }
+
+  /** 跳过准备：不填简历时完全走原有流程与题序 */
+  function skipPrep() {
+    var job = state.prepJob;
+    if (!job) {
+      showView('jobs');
+      return;
+    }
+    state.resumeText = el('resume-input').value;
+    state.matchResult = null;
+    state.focusPlan = null;
+    startInterview(job);
+  }
+
+  function backFromPrep() {
+    clearPrepState();
+    showView('jobs');
+  }
+
+  function clearPrepState() {
+    state.resumeText = '';
+    state.matchResult = null;
+    state.focusPlan = null;
+    state.prepJob = null;
+
+    var input = el('resume-input');
+    if (input) {
+      input.value = '';
+    }
+    var result = el('prep-result');
+    if (result) {
+      result.textContent = '';
+    }
+    var badge = el('prep-job-badge');
+    if (badge) {
+      badge.textContent = '岗位';
+    }
+    updateResumeCount();
+    renderFocusBanner();
+  }
+
+  /** 面试页顶部个性化重点提示 */
+  function renderFocusBanner() {
+    var banner = el('focus-banner');
+    if (!banner) {
+      return;
+    }
+    var plan = Array.isArray(state.focusPlan) ? state.focusPlan : [];
+    if (!plan.length || state.practicePoint) {
+      banner.hidden = true;
+      banner.textContent = '';
+      return;
+    }
+    var names = plan
+      .map(function (item) { return asText(item && item.name, ''); })
+      .filter(Boolean);
+    if (!names.length) {
+      banner.hidden = true;
+      banner.textContent = '';
+      return;
+    }
+    banner.hidden = false;
+    banner.textContent = '本轮重点：' + names.join('、') + '（按简历匹配生成，题目已优先排序）';
   }
 
   /* ===== 视图二：面试对话 ===== */
@@ -281,12 +679,14 @@
     state.answers = Object.create(null);
     state.drafts = Object.create(null);
     state.practicePoint = preset ? asText(opts.practicePoint, '') : '';
+    state.focusPlan = Array.isArray(opts.focusPlan) && opts.focusPlan.length ? opts.focusPlan : null;
     state.liveReport = null;
     state.busy = false;
 
     el('job-badge').textContent = state.jobName;
     el('progress').textContent = preset ? '' : '正在加载题目…';
     renderPracticeBanner(state.practicePoint, preset ? preset.length : 0);
+    renderFocusBanner();
 
     var card = el('question-card');
     card.textContent = '';
@@ -546,6 +946,7 @@
     if (state.voiceSupported) {
       setVoiceStatus(VOICE_IDLE_HINT, '');
     }
+    clearPrepState(); // 重新选岗位/重新面试时清空准备状态
     setBusy(false);
   }
 
@@ -2196,6 +2597,7 @@
     }
 
     el('btn-retry').addEventListener('click', function () {
+      clearPrepState();
       if (state.jobId) {
         startInterview({ id: state.jobId, name: state.jobName });
       } else {
@@ -2205,6 +2607,16 @@
 
     el('btn-home').addEventListener('click', function () {
       showView('jobs');
+    });
+
+    // 面试准备（简历与岗位匹配）
+    el('btn-prep-sample').addEventListener('click', fillResumeSample);
+    el('btn-prep-plan').addEventListener('click', generatePrepPlan);
+    el('btn-prep-skip').addEventListener('click', skipPrep);
+    el('btn-prep-back').addEventListener('click', backFromPrep);
+    el('resume-input').addEventListener('input', function () {
+      state.resumeText = el('resume-input').value; // 只写内存，不持久化
+      updateResumeCount();
     });
 
     // 成长报告入口与导航
