@@ -1,0 +1,68 @@
+{
+  "说明": "第 5 步联调证据：在页面上下文中拦截 window.fetch，记录前端真实发出的 /api/report 请求体与后端真实响应体（等价于 F12 Network 的 Payload / Response）",
+  "抓取时间": "2026-12-18T17:49:58+08:00",
+  "report_request": {
+    "method": "POST",
+    "url": "/api/report",
+    "status": 200,
+    "payload": {
+      "job": "java",
+      "answers": [
+        {
+          "q": "讲讲 Java 中 == 和 equals 的区别？",
+          "a": "== 比较引用地址，基本类型比较值；equals 默认比较地址，String、Integer 重写后比较内容。重写 equals 必须同时重写 hashCode，否则放入 HashMap、HashSet 会出现重复。"
+        },
+        {
+          "q": "重载（Overload）和重写（Override）有什么区别？",
+          "a": "重载是同一个类里方法名一样但参数不一样，重写是子类重新实现父类的方法。"
+        }
+      ]
+    },
+    "response": {
+      "scores": { "technical": 50, "depth": 45, "logic": 53, "match": 50 },
+      "highlights": ["参与了完整的面试流程"],
+      "weaknesses": ["回答较少涉及核心技术细节", "知识深度有待加强"],
+      "suggestions": [
+        "围绕岗位核心技术栈系统复习",
+        "用 STAR 法则组织项目类回答",
+        "多结合实际项目讲清技术选型原因"
+      ],
+      "evidence": [
+        {
+          "question": "讲讲 Java 中 == 和 equals 的区别？",
+          "quote": "== 比较引用地址，基本类型比较值；equals 默认比较地…",
+          "reason": "涵盖了部分考点，可进一步深入",
+          "weakPoint": "基础语法 / 对象",
+          "knowledge": "== 比较引用地址，基本类型比较值；equals 默认比较地址，String、Integer 重写后比较内容。重写 equals 必须同时重写 hashCode，否则放入 HashMap、HashSet 会出现重复。"
+        },
+        {
+          "question": "重载（Overload）和重写（Override）有什么区别？",
+          "quote": "重载是同一个类里方法名一样但参数不一样，重写是子类重新实现父…",
+          "reason": "回答未覆盖核心考点",
+          "weakPoint": "相关基础知识",
+          "knowledge": "（无命中）"
+        }
+      ],
+      "mode": "demo",
+      "reportFile": "2026-12-18T17-49-58.json"
+    }
+  },
+  "字段比对结论": {
+    "前端 payload 字段": ["job", "answers[].q", "answers[].a"],
+    "后端期望字段（ReportRequest）": ["job", "answers[].q", "answers[].a"],
+    "字段名一致": true,
+    "响应必备 8 项": {
+      "mode": "demo",
+      "scores.technical/depth/logic/match": "50/45/53/50",
+      "highlights": "1 条",
+      "weaknesses": "2 条",
+      "suggestions": "3 条",
+      "evidence": "2 条，每条 5 行（question/quote/reason/weakPoint/knowledge）",
+      "reportFile": "2026-12-18T17-49-58.json"
+    }
+  },
+  "对比区块数据来源": {
+    "请求": "GET /api/reports/2026-12-18T17-43-33.json",
+    "说明": "按报告文件名倒序取上一份，与本次四维分数对比；上一份为 87/82/90/87，本次 50/45/53/50"
+  }
+}
