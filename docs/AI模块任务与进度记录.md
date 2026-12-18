@@ -38,11 +38,11 @@
 执行命令（项目根目录）：
 
 ```powershell
-.\\mvnw.cmd test
+.\mvnw.cmd test
 ```
 
 - 执行时间：2026-12-18 15:22:23 ～ 15:22:30（UTC+8）。
-- 测试类：`com.interview.ModelReportParserTest)（10 个用例）。
+- 测试类：`com.interview.ModelReportParserTest`（10 个用例）。
 - 执行结果：**Tests run: 10, Failures: 0, Errors: 0, Skipped: 0**。
 - Maven 构建结果：**BUILD SUCCESS**，Total time 3.893 s。
 - 结论：本次记录的 10 个解析器单元测试全部通过。
@@ -69,7 +69,7 @@
 - 模型：智谱 `glm-4-flash`。
 - 调用结果：**1/1 通过**，单次调用耗时约 22.7 秒，测试构建成功。
 - 返回模式：`mode=real`。
-- 四维分数：`technical=90`、`depth=80`、`logic=80`、`match=80)，均为 0～100 整数并通过校验。
+- 四维分数：`technical=90`、`depth=80`、`logic=80`、`match=80`，均为 0～100 整数并通过校验。
 - 逐题证据：生成 2 条 evidence，与本次题目数一致。
 - 知识库回填：命中并回填 `k-java-001`（与 equals 的区别）和 `k-java-005`（HashMap 的底层实现原理），来源标记为 `source=model`。
 - 异常处理：另以临时用例验证重试和 fallback 标记；兜底结果分数封顶 50，标记 `mode=fallback` 并带有 `scoreNote`，不冒充真实评分。
