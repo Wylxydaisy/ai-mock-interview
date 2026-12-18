@@ -896,6 +896,62 @@ body {
   outline-offset: 2px;
 }
 
+/* ===== 优秀回答范例（默认折叠） ===== */
+.reference-answer {
+  margin-top: 14px;
+  padding-top: 12px;
+  border-top: 1px dashed var(--border);
+}
+
+.reference-summary {
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--accent);
+  cursor: pointer;
+  list-style-position: inside;
+}
+
+.reference-summary:focus-visible {
+  outline: 3px solid rgba(51, 85, 209, 0.35);
+  outline-offset: 2px;
+  border-radius: 4px;
+}
+
+.reference-answer[open] .reference-summary {
+  margin-bottom: 8px;
+}
+
+.reference-body {
+  padding: 12px 14px;
+  background: var(--surface-alt);
+  border: 1px solid var(--border);
+  border-radius: 10px;
+}
+
+.reference-text,
+.reference-list {
+  margin: 0;
+  font-size: 14px;
+  line-height: 1.7;
+  color: var(--text);
+  word-break: break-word;
+  overflow-wrap: anywhere;
+}
+
+.reference-list {
+  padding-left: 20px;
+}
+
+.reference-list li {
+  margin-bottom: 6px;
+}
+
+.reference-tip {
+  margin: 10px 0 0;
+  font-size: 12px;
+  color: var(--text-muted);
+}
+
 /* ===== 打印 / 导出报告 ===== */
 @media print {
   body {
@@ -933,5 +989,15 @@ body {
   .score-card,
   .compare-item {
     background: #fff;
+  }
+
+  /* 打印时折叠区保持折叠态，只留 summary，避免报告被拉长 */
+  .reference-answer {
+    break-inside: avoid;
+    page-break-inside: avoid;
+  }
+
+  .reference-answer:not([open]) .reference-body {
+    display: none;
   }
 }

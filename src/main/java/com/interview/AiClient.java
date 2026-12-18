@@ -169,6 +169,7 @@ public class AiClient {
                     result.put("mode", "real"); // 只有真实模型返回且校验通过才标 real
                     ensureEvidence(result, answers); // 防御：保证每道题都有 evidence，缺失的本地补齐并标来源
                     fillKnowledge(result, job, answers); // 用知识库检索结果回填 knowledge（含补齐条目）
+                    fillReferenceAnswer(result, job, answers, bank); // 附标准解释，供前端展示参考答案
                     dropPlaceholders(result);
                     flagInjection(result, answers);
                     return result;
@@ -270,6 +271,38 @@ public class AiClient {
             String label = hits.isEmpty() ? "（无命中）" : hits.get(0).knowledge().label();
             ev.put("knowledge", label);
             log.info("[知识库检索] 题目《{}》→ 命中 {}", q, label);
+        }
+    }
+
+    /**
+     * 给最终 evidence 补 referenceAnswer（题库标准解释），只加这一个纯字符串字段。
+     * 优先按 answers 中对应位置的原始题干精确匹配（模型可能改写 evidence.question）；
+     * 条数与题目数不一致、或取不到时，再用 evidence.question 兜底。
+     * 匹配不到或 reference 为空则不写该字段，不覆盖 knowledge / weakPoint / reason / source。
+     */
+    @SuppressWarnings("unchecked")
+    private void fillReferenceAnswer(Map<String, Object> result, String job,
+                                     List<Map<String, String>> answers, QuestionBank bank) {
+        Object evObj = result.get("evidence");
+        if (!(evObj instanceof List<?> list) || list.isEmpty()) return;
+
+        boolean aligned = answers != null && answers.size() == list.size();
+        for (int i = 0; i < list.size(); i++) {
+            if (!(list.get(i) instanceof Map<?, ?> m)) continue;
+            Map<String, Object> ev = (Map<String, Object>) m;
+
+            String reference = "";
+            if (aligned) {
+                String q = answers.get(i).getOrDefault("q", "");
+                reference = bank.findByQuestion(job, q).map(Question::reference).orElse("");
+            }
+            if (reference.isBlank()) {
+                String evQuestion = Objects.toString(ev.get("question"), "");
+                reference = bank.findByQuestion(job, evQuestion).map(Question::reference).orElse("");
+            }
+            if (!reference.isBlank()) {
+                ev.put("referenceAnswer", reference);
+            }
         }
     }
 
@@ -438,6 +471,10 @@ public class AiClient {
                 ev.put("reason", blank ? "回答为空" : (hitCount == 0 ? "回答未覆盖核心考点" : "涵盖了部分考点，可进一步深入"));
                 ev.put("weakPoint", hits.isEmpty() ? "相关基础知识" : hits.get(0).point());
                 ev.put("knowledge", hits.isEmpty() ? "（无命中）" : hits.get(0).reference());
+                // 题库标准解释按题干精确匹配，匹配不到就不塞该字段
+                bank.findByQuestion(job, q).map(Question::reference)
+                        .filter(r -> !r.isBlank())
+                        .ifPresent(r -> ev.put("referenceAnswer", r));
                 evidence.add(ev);
             }
         }

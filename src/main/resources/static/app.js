@@ -1249,6 +1249,61 @@
     return '围绕该考点补充练习，并结合项目经验讲清关键点。';
   }
 
+  /**
+   * 优秀回答范例（参考要点）：默认折叠，仅报告页使用。
+   * 全文用 textContent 渲染，不拼 HTML；非字符串/空字符串时返回 null，整块不渲染。
+   */
+  function referenceAnswerBlock(value) {
+    if (typeof value !== 'string' || !value.trim()) {
+      return null;
+    }
+    var text = value.trim();
+
+    var details = document.createElement('details');
+    details.className = 'reference-answer';
+
+    var summary = document.createElement('summary');
+    summary.className = 'reference-summary';
+    summary.textContent = '查看优秀回答范例（参考要点）';
+    details.appendChild(summary);
+
+    var body = document.createElement('div');
+    body.className = 'reference-body';
+
+    // 优先按换行分段；只有一行且较长时，再按分号拆成条目
+    var lines = text.split(/\r?\n+/).map(function (s) { return s.trim(); }).filter(Boolean);
+    if (lines.length === 1) {
+      var parts = lines[0].split(/[；;]/).map(function (s) { return s.trim(); }).filter(Boolean);
+      if (parts.length > 1 && text.length > 60) {
+        lines = parts;
+      }
+    }
+
+    if (lines.length > 1) {
+      var ol = document.createElement('ol');
+      ol.className = 'reference-list';
+      lines.forEach(function (line) {
+        var li = document.createElement('li');
+        li.textContent = line;
+        ol.appendChild(li);
+      });
+      body.appendChild(ol);
+    } else {
+      var p = document.createElement('p');
+      p.className = 'reference-text';
+      p.textContent = lines[0] || text;
+      body.appendChild(p);
+    }
+
+    var tip = document.createElement('p');
+    tip.className = 'reference-tip';
+    tip.textContent = '仅供复盘学习，不计入本次评分';
+    body.appendChild(tip);
+
+    details.appendChild(body);
+    return details;
+  }
+
   function evidenceSection(evidence, generalSuggestions) {
     var items = Array.isArray(evidence)
       ? evidence.filter(function (item) { return item && typeof item === 'object'; })
@@ -1330,6 +1385,12 @@
         rowNode.appendChild(valueNode);
         card.appendChild(rowNode);
       });
+
+      // 优秀回答范例：仅在报告页、且后端返回了纯字符串 referenceAnswer 时才渲染
+      var referenceBlock = referenceAnswerBlock(item.referenceAnswer);
+      if (referenceBlock) {
+        card.appendChild(referenceBlock);
+      }
 
       list.appendChild(card);
     });
