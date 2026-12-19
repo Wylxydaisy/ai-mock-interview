@@ -1384,7 +1384,14 @@
     return turns;
   }
 
-  /** 报告里的 a：无追问时与旧逻辑完全一致；有追问时主回答 + 追问轮次 */
+  /** 纯主回答（首次提交，不拼追问）：报告页"你的回答"用它单独渲染，不展示拼接文本 */
+  function mainAnswerText(index) {
+    var main = typeof state.mainAnswers[index] === 'string' ? state.mainAnswers[index].trim() : '';
+    if (main) return main;
+    return typeof state.answers[index] === 'string' ? state.answers[index].trim() : '';
+  }
+
+  /** 报告里的 a：无追问时与旧逻辑完全一致；有追问时主回答 + 追问轮次。仅用于送模型评分，不作为展示数据源 */
   function buildAnswerText(index) {
     var legacy = typeof state.answers[index] === 'string' ? state.answers[index] : '';
     var turns = extractFollowUpTurns(state.threads[index]);
@@ -1392,10 +1399,7 @@
       return legacy; // 未发生追问：保持原有报告内容不变
     }
 
-    var main = typeof state.mainAnswers[index] === 'string' ? state.mainAnswers[index].trim() : '';
-    if (!main) {
-      main = legacy.trim();
-    }
+    var main = mainAnswerText(index);
 
     var parts = [];
     if (main) {
@@ -1421,9 +1425,14 @@
 
     var answers = state.questions
       .map(function (q, i) {
+        var turns = extractFollowUpTurns(state.threads[i]).map(function (t) {
+          return { q: t.question, a: t.answer };
+        });
         return {
           q: asText(q && q.question, ''),
-          a: buildAnswerText(i)
+          a: buildAnswerText(i),
+          turns: turns,
+          mainAnswer: mainAnswerText(i) // 纯主回答，单独落盘供报告页展示（a 仍只送模型）
         };
       })
       .filter(function (item) {
@@ -1506,6 +1515,14 @@
     var metaParts = [];
     if (fileName) {
       metaParts.push('报告文件：' + fileName);
+    }
+    // 评分口径标注：追问已计入评分，标明本次追问轮数，便于历史报告之间可比
+    var followUpRoundCount = 0;
+    (Array.isArray(report.evidence) ? report.evidence : []).forEach(function (e) {
+      if (e && Array.isArray(e.followUps)) followUpRoundCount += e.followUps.length;
+    });
+    if (followUpRoundCount) {
+      metaParts.push('本次含 ' + followUpRoundCount + ' 轮追问（已计入评分）');
     }
     if (info.source !== 'history') {
       if (state.jobName) {
@@ -1896,6 +1913,83 @@
     return details;
   }
 
+  /**
+   * 追问分析折叠块：每题证据卡下方，默认收起，点开显示每轮「追问 / 我的回答 / 点评」。
+   * 点评里的判定词（pass/partial/fail）用三色徽标醒目显示，复用主报告的 verdictInfo 配色。
+   * 后端没返回 followUps（无追问 / 老报告）时返回 null，不渲染，行为与原来一致。
+   */
+  function followUpBlock(followUps) {
+    var rounds = Array.isArray(followUps)
+      ? followUps.filter(function (r) { return r && typeof r === 'object'; })
+      : [];
+    if (!rounds.length) {
+      return null;
+    }
+
+    var details = document.createElement('details');
+    details.className = 'followup-details';
+
+    var summary = document.createElement('summary');
+    summary.className = 'followup-summary';
+    summary.textContent = '查看追问分析（本题 ' + rounds.length + ' 轮 · 已计入评分）';
+    details.appendChild(summary);
+
+    var body = document.createElement('div');
+    body.className = 'followup-body';
+
+    // 口径说明：追问已计入本次四维评分，判定词用于解释每一轮的表现，避免"答错但分数没变"的困惑
+    var note = document.createElement('p');
+    note.className = 'followup-note';
+    note.textContent = '本轮追问已计入本次评分；下方判定词用于说明这一轮的具体表现。';
+    body.appendChild(note);
+
+    rounds.forEach(function (round, i) {
+      var item = document.createElement('div');
+      item.className = 'followup-round';
+
+      var head = document.createElement('div');
+      head.className = 'followup-round-head';
+      head.textContent = '第 ' + (i + 1) + ' 轮追问';
+      var verdict = verdictInfo(round.verdict);
+      if (verdict) {
+        var badge = document.createElement('span');
+        badge.className = 'evidence-verdict evidence-verdict--' + verdict.key + ' followup-verdict';
+        badge.textContent = verdict.text;
+        head.appendChild(badge);
+      }
+      item.appendChild(head);
+
+      var qRow = document.createElement('p');
+      qRow.className = 'followup-line followup-line--q';
+      qRow.appendChild(strongLabel('面试官：'));
+      qRow.appendChild(document.createTextNode(asText(round.q, '（无追问问题）')));
+      item.appendChild(qRow);
+
+      var aRow = document.createElement('p');
+      aRow.className = 'followup-line followup-line--a';
+      aRow.appendChild(strongLabel('你的回答：'));
+      aRow.appendChild(document.createTextNode(asText(round.a, '（未作答）')));
+      item.appendChild(aRow);
+
+      var cRow = document.createElement('p');
+      cRow.className = 'followup-line followup-line--c';
+      cRow.appendChild(strongLabel('点评：'));
+      cRow.appendChild(document.createTextNode(asText(round.comment, '').trim() || '未生成点评'));
+      item.appendChild(cRow);
+
+      body.appendChild(item);
+    });
+
+    details.appendChild(body);
+    return details;
+  }
+
+  function strongLabel(text) {
+    var strong = document.createElement('strong');
+    strong.textContent = text;
+    return strong;
+  }
+
   function evidenceSection(evidence, generalSuggestions) {
     var items = Array.isArray(evidence)
       ? evidence.filter(function (item) { return item && typeof item === 'object'; })
@@ -1966,7 +2060,10 @@
       // 部分正确 / 答错时保持原来的 原话 → 扣分理由 → 薄弱点 → 命中知识 → 建议
       var rows = [];
       var rowNo = 1;
-      rows.push([(rowNo++) + ' 原话', asText(item.quote, '（未记录原话）'), 'quote']);
+      // 你的回答：新报告用落盘的纯主回答（mainAnswer），历史报告无该字段时回退到 quote。
+      // 绝不展示拼接后的 a，避免主回答与追问混成一坨。
+      var mainAnswer = asText(item.mainAnswer, '').trim();
+      rows.push([(rowNo++) + ' 你的回答', mainAnswer || asText(item.quote, '（未记录回答）'), 'quote']);
       rows.push([(rowNo++) + (isPass ? ' 得分依据' : ' 扣分理由'), asText(item.reason, '（未提供理由）'), 'reason']);
       if (isPass) {
         // 答对但模型仍指出具体薄弱点时如实展示，不隐藏
@@ -2005,6 +2102,12 @@
       var referenceBlock = referenceAnswerBlock(item.referenceAnswer);
       if (referenceBlock) {
         card.appendChild(referenceBlock);
+      }
+
+      // 追问分析：默认收起，点开看每轮问答与一句点评（判定词三色标亮）；无追问时不渲染
+      var fuBlock = followUpBlock(item.followUps);
+      if (fuBlock) {
+        card.appendChild(fuBlock);
       }
 
       list.appendChild(card);

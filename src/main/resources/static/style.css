@@ -1146,6 +1146,93 @@ body {
   color: var(--text-muted);
 }
 
+/* ===== 追问分析（默认收起，点开看每轮问答与点评） ===== */
+.followup-details {
+  margin-top: 12px;
+  border-top: 1px dashed var(--border);
+  padding-top: 10px;
+}
+
+.followup-summary {
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--accent);
+  cursor: pointer;
+  list-style-position: inside;
+}
+
+.followup-summary:focus-visible {
+  outline: 3px solid rgba(51, 85, 209, 0.35);
+  outline-offset: 2px;
+  border-radius: 4px;
+}
+
+.followup-body {
+  margin-top: 10px;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.followup-note {
+  margin: 0;
+  padding: 8px 10px;
+  font-size: 12px;
+  line-height: 1.5;
+  color: var(--accent);
+  background: var(--surface-alt);
+  border-left: 3px solid var(--accent);
+  border-radius: 6px;
+}
+
+.followup-round {
+  padding: 10px 12px;
+  background: var(--surface-alt);
+  border: 1px solid var(--border);
+  border-radius: 10px;
+}
+
+.followup-round-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 12px;
+  font-weight: 700;
+  color: var(--text-muted);
+  margin-bottom: 6px;
+}
+
+.followup-verdict {
+  font-size: 12px;
+  padding: 1px 9px;
+}
+
+.followup-line {
+  margin: 5px 0;
+  font-size: 13px;
+  line-height: 1.65;
+  color: var(--text);
+  word-break: break-word;
+  overflow-wrap: anywhere;
+}
+
+.followup-line strong {
+  font-weight: 700;
+}
+
+/* 标签用颜色区分：面试官=主色，你的回答=强调色，点评=墨绿 */
+.followup-line--q strong {
+  color: var(--accent);
+}
+
+.followup-line--a strong {
+  color: #b23a7b;
+}
+
+.followup-line--c strong {
+  color: var(--ok);
+}
+
 /* ===== 面试准备（简历与岗位匹配） ===== */
 .prep-tip {
   margin: 0 0 16px;

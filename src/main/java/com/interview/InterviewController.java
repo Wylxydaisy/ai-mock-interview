@@ -63,18 +63,100 @@ public class InterviewController {
         String job = req.job() == null ? "java" : req.job();
         // 把请求里的 Answer 对象逐个转成 Map（q=题目, a=回答），类型安全，不会强转崩掉
         List<Map<String, String>> answers = new ArrayList<>();
+        // 追问轮次扁平化：每轮带题号(qi)、轮号(ti)、追问(q)、回答(a)，供一次性汇总点评。
+        // 老前端不传 turns 时这里始终为空 → 不触发点评调用 → 行为与原来完全一致。
+        List<Map<String, Object>> followTurns = new ArrayList<>();
+        // 纯主回答单独落盘：报告页"你的回答"用它渲染，不展示拼接后的 a（a 只用于送模型评分）。
+        // 老前端不传 mainAnswer 时不落盘，前端回退到 quote，行为与原来完全一致。
+        Map<Integer, String> mainAnswers = new LinkedHashMap<>();
         if (req.answers() != null) {
+            int qi = 0;
             for (ReportRequest.Answer a : req.answers()) {
                 if (a == null) continue;
+                qi++;
                 Map<String, String> m = new LinkedHashMap<>();
                 m.put("q", a.q() == null ? "" : a.q());
                 m.put("a", a.a() == null ? "" : a.a());
                 answers.add(m);
+                if (a.mainAnswer() != null && !a.mainAnswer().isBlank()) {
+                    mainAnswers.put(qi, a.mainAnswer());
+                }
+                if (a.turns() != null) {
+                    int ti = 0;
+                    for (ReportRequest.Turn t : a.turns()) {
+                        if (t == null) continue;
+                        ti++;
+                        Map<String, Object> tm = new LinkedHashMap<>();
+                        tm.put("qi", qi);
+                        tm.put("ti", ti);
+                        tm.put("q", t.q() == null ? "" : t.q());
+                        tm.put("a", t.a() == null ? "" : t.a());
+                        followTurns.add(tm);
+                    }
+                }
             }
         }
+        // 主评分：完全沿用原链路，入参只含 q/a（C 已把追问拼进 a），不受 turns / mainAnswer 影响
         Map<String, Object> result = ai.report(job, answers, bank);
+        // 追问点评：独立一次调用；失败只在对应轮显示"未生成点评"，不改 mode / 四维分数
+        if (!followTurns.isEmpty()) {
+            Map<String, Map<String, String>> comments = ai.reviewFollowUps(followTurns);
+            attachFollowUps(result, followTurns, comments);
+        }
+        // 纯主回答挂到对应 evidence，随报告落盘；历史报告重开时 principal 仍在
+        if (!mainAnswers.isEmpty()) {
+            attachMainAnswers(result, mainAnswers);
+        }
         result.put("reportFile", store.save(result)); // 落盘，答辩可展示 data/reports/
         return result;
+    }
+
+    /** 把追问问答和逐轮点评挂到对应 evidence；任何结构异常都跳过，不影响主报告 */
+    @SuppressWarnings("unchecked")
+    private void attachFollowUps(Map<String, Object> result,
+                                 List<Map<String, Object>> followTurns,
+                                 Map<String, Map<String, String>> comments) {
+        Object evObj = result.get("evidence");
+        if (!(evObj instanceof List)) return;
+        List<Object> evidence = (List<Object>) evObj;
+        for (Map<String, Object> t : followTurns) {
+            int qi = ((Number) t.get("qi")).intValue();
+            if (qi < 1 || qi > evidence.size()) continue;
+            Object itemObj = evidence.get(qi - 1);
+            if (!(itemObj instanceof Map)) continue;
+            Map<String, Object> item = (Map<String, Object>) itemObj;
+            Object fuObj = item.get("followUps");
+            List<Map<String, Object>> fuList;
+            if (fuObj instanceof List) {
+                fuList = (List<Map<String, Object>>) fuObj;
+            } else {
+                fuList = new ArrayList<>();
+                item.put("followUps", fuList);
+            }
+            Map<String, Object> round = new LinkedHashMap<>();
+            round.put("q", t.get("q"));
+            round.put("a", t.get("a"));
+            Map<String, String> review = comments.get(qi + "-" + t.get("ti"));
+            round.put("verdict", review == null ? "" : review.get("verdict"));
+            round.put("comment", review == null || review.get("comment") == null || review.get("comment").isBlank()
+                    ? "未生成点评" : review.get("comment"));
+            fuList.add(round);
+        }
+    }
+
+    /** 把每道题的纯主回答挂到对应 evidence，供报告页单独渲染"你的回答"；结构异常一律跳过 */
+    @SuppressWarnings("unchecked")
+    private void attachMainAnswers(Map<String, Object> result, Map<Integer, String> mainAnswers) {
+        Object evObj = result.get("evidence");
+        if (!(evObj instanceof List)) return;
+        List<Object> evidence = (List<Object>) evObj;
+        for (Map.Entry<Integer, String> entry : mainAnswers.entrySet()) {
+            int qi = entry.getKey();
+            if (qi < 1 || qi > evidence.size()) continue;
+            Object itemObj = evidence.get(qi - 1);
+            if (!(itemObj instanceof Map)) continue;
+            ((Map<String, Object>) itemObj).put("mainAnswer", entry.getValue());
+        }
     }
 
     /** 6. 已落盘的报告列表（答辩演示"持久化"用） */
@@ -96,8 +178,9 @@ public class InterviewController {
         return Map.of("reply", ai.askAI(prompt));
     }
 
-    /** 请求体：报告接口用（job + answers 数组） */
+    /** 请求体：报告接口用（job + answers 数组）；turns / mainAnswer 均可选，老前端不传时完全兼容 */
     public record ReportRequest(String job, List<Answer> answers) {
-        public record Answer(String q, String a) {}
+        public record Answer(String q, String a, List<Turn> turns, String mainAnswer) {}
+        public record Turn(String q, String a) {}
     }
 }
