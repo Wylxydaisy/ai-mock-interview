@@ -806,6 +806,7 @@
     nextBtn.textContent = isLast ? '已到最后一题' : '下一题';
     nextBtn.title = isLast ? '这是最后一题，可直接点击「结束并生成报告」' : '';
 
+    updateAnswerPrompt();
     setBusy(false);
   }
 
@@ -815,12 +816,48 @@
     var msgs = state.threads[state.index] || [];
     if (!msgs.length) {
       box.hidden = true;
+      updateAnswerPrompt();
       return;
     }
     box.hidden = false;
     msgs.forEach(function (msg) {
       box.appendChild(bubbleNode(msg));
     });
+    updateAnswerPrompt();
+  }
+
+  /** 根据当前题是否还有未回答的追问，更新输入区标题、placeholder、提示条与「下一题」title */
+  function updateAnswerPrompt() {
+    var label = el('answer-label');
+    var input = el('answer-input');
+    var hint = el('followup-hint');
+    if (!label || !input || !hint) {
+      return;
+    }
+
+    var msgs = state.threads[state.index] || [];
+    var last = msgs.length ? msgs[msgs.length - 1] : null;
+    var pending = !!(last && last.role === 'ai' && asText(last.text, '').trim());
+
+    label.textContent = pending
+      ? '继续回答面试官追问（答完再点「下一题」）'
+      : '你的回答（提交后 AI 会追问，可继续作答）';
+    input.placeholder = pending
+      ? '可继续输入回答追问，或点「语音输入」；答完再次点「提交回答」'
+      : '输入你的回答，或点击「语音输入」说话';
+    hint.hidden = !pending;
+
+    var nextBtn = el('btn-next');
+    if (nextBtn) {
+      var isLast = state.index >= state.questions.length - 1;
+      if (isLast) {
+        nextBtn.title = '这是最后一题，可直接点击「结束并生成报告」';
+      } else if (pending) {
+        nextBtn.title = '面试官刚追问过，建议先继续回答并再次点「提交回答」，再进入下一题';
+      } else {
+        nextBtn.title = '';
+      }
+    }
   }
 
   function bubbleNode(msg) {

@@ -441,6 +441,28 @@ body {
   flex-wrap: wrap;
 }
 
+.followup-hint {
+  margin: 0 0 12px;
+  padding: 10px 14px;
+  font-size: 13px;
+  line-height: 1.7;
+  color: var(--accent);
+  background: var(--accent-soft);
+  border: 1px solid #d9e2ff;
+  border-radius: 10px;
+  word-break: break-word;
+  overflow-wrap: anywhere;
+}
+
+.answer-tip {
+  margin: 12px 0 0;
+  font-size: 12px;
+  line-height: 1.65;
+  color: var(--text-muted);
+  word-break: break-word;
+  overflow-wrap: anywhere;
+}
+
 .voice {
   display: flex;
   flex-direction: column;

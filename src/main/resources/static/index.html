@@ -125,8 +125,12 @@
 
       <div id="thread" class="thread" aria-live="polite" hidden></div>
 
+      <div id="followup-hint" class="followup-hint" hidden>
+        💡 面试官已追问：可直接在下方继续回答并再次点「提交回答」；追问答完后再点「下一题」。
+      </div>
+
       <div id="answer-box" class="card answer-box" hidden>
-        <label class="label" for="answer-input">你的回答</label>
+        <label id="answer-label" class="label" for="answer-input">你的回答（提交后 AI 会追问，可继续作答）</label>
         <textarea id="answer-input" rows="6" placeholder="输入你的回答，或点击「语音输入」说话"></textarea>
         <div class="answer-actions">
           <div class="voice">
@@ -139,6 +143,7 @@
             <button id="btn-submit" class="btn btn-primary" type="button">提交回答</button>
           </div>
         </div>
+        <p class="answer-tip">提交回答后 AI 会追问，可继续输入并再次提交；追问结束后再点「下一题」。</p>
       </div>
     </section>
 
