@@ -340,6 +340,11 @@ public class AiClient {
             List<KnowledgeBase.Hit> hits = knowledge.retrieve(job, question, cleanAnswer(Objects.toString(answer.get("a"), "")), 1);
             String label = hits.isEmpty() ? "（无命中）" : hits.get(0).knowledge().label();
             evidence.put("knowledge", label);
+            String oldSuggestion = Objects.toString(evidence.get("suggestion"), "");
+            if (oldSuggestion.contains("（待回填）")) {
+                evidence.put("suggestion", localSuggestion(
+                        Objects.toString(evidence.get("weakPoint"), "未评估"), label));
+            }
             log.info("[知识库检索] evidence 题目《{}》→ 命中 {}", question, label);
         }
     }
