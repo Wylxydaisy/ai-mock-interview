@@ -124,6 +124,10 @@
           <span id="progress" class="progress"></span>
         </div>
         <div class="bar-right">
+          <div class="mode-switch" role="group" aria-label="回答模式">
+            <button id="btn-mode-text" class="mode-btn is-active" type="button" aria-pressed="true">纯文字</button>
+            <button id="btn-mode-voice" class="mode-btn" type="button" aria-pressed="false">语音模式</button>
+          </div>
           <button id="btn-reselect" class="btn btn-ghost" type="button">重新选择岗位</button>
           <button id="btn-finish" class="btn btn-primary" type="button">结束并生成报告</button>
         </div>
@@ -148,7 +152,12 @@
         <div class="answer-actions">
           <div class="voice">
             <button id="btn-voice" class="btn btn-ghost" type="button">语音输入</button>
+            <div class="tts-actions">
+              <button id="btn-tts-stop" class="btn btn-ghost btn-sm" type="button" hidden>停止播报</button>
+              <button id="btn-tts-replay" class="btn btn-ghost btn-sm" type="button" hidden>重播题目</button>
+            </div>
             <span id="voice-status" class="voice-status" aria-live="polite"></span>
+            <span id="tts-status" class="voice-status" aria-live="polite"></span>
           </div>
           <div class="submit-group">
             <button id="btn-prev" class="btn btn-ghost" type="button">上一题</button>

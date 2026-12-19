@@ -76,6 +76,7 @@
     liveReport: null,               // 本次面试生成的报告
     growth: null,                   // 成长报告聚合结果缓存（前端缓存，刷新才重拉）
     voiceSupported: false,
+    voiceMode: false,               // false=纯文字，true=语音模式（仅内存，切题保留）
     listening: false,
     recognition: null,
     busy: false
@@ -768,6 +769,7 @@
   // options.questions：预置题目（专项复练用）；options.practicePoint：复练考点
   async function startInterview(job, options) {
     haltVoice(); // 进入新面试前先收口语音，避免上一轮识别残留
+    haltSpeech(); // 停止上一轮播报
     var opts = options || {};
     var preset = Array.isArray(opts.questions) && opts.questions.length ? opts.questions : null;
 
@@ -805,6 +807,7 @@
       setVoiceStatus(VOICE_IDLE_HINT, '');
     }
     setBusy(false);
+    updateVoiceModeUI();
 
     showView('interview');
 
@@ -880,6 +883,7 @@
 
   function renderQuestion() {
     haltVoice(); // 新题渲染时统一回到未聆听状态，不携带上一题的聆听提示或禁用态
+    haltSpeech(); // 切题时停止上一题的播报，避免旧声音串到新题
     var q = state.questions[state.index] || {};
     updateProgress();
 
@@ -909,6 +913,11 @@
 
     updateAnswerPrompt();
     setBusy(false);
+
+    // 语音模式下朗读当前题目（纯文字模式不发声）
+    if (state.voiceMode) {
+      speakCurrentQuestion();
+    }
   }
 
   function renderThread() {
@@ -1073,6 +1082,9 @@
       var data = await postJSON(ENDPOINTS.chat, payload);
       var followUp = data && typeof data.followUp === 'string' ? data.followUp.trim() : '';
       pushMessage('ai', followUp || '面试官没有额外追问，你可以补充要点，或进入下一题。');
+      if (state.voiceMode && followUp) {
+        speakText(followUp); // 语音模式下朗读追问，字幕仍保留在气泡里
+      }
     } catch (err) {
       var code = err && err.code ? '（' + err.code + '）' : '';
       pushMessage('error', 'AI 追问请求失败' + code + '：' + ((err && err.message) || '未知错误'));
@@ -1146,6 +1158,8 @@
       setVoiceStatus(VOICE_IDLE_HINT, '');
     }
     clearPrepState(); // 重新选岗位/重新面试时清空准备状态
+    setVoiceMode(false); // 重新选岗位后回到纯文字模式
+    haltSpeech();
     setBusy(false);
   }
 
@@ -1327,7 +1341,343 @@
     setVoiceStatus('', '');
   }
 
+  /* ===== 语音模式：题目/追问播报（浏览器原生 speechSynthesis） ===== */
+  var ttsSupported = typeof window !== 'undefined' && !!window.speechSynthesis &&
+    typeof window.SpeechSynthesisUtterance === 'function';
+  var ttsUtterance = null;
+  var ttsQueue = [];
+  var ttsCursor = 0;
+  var ttsSession = 0;      // 播报会话号：停止/切题后旧回调自动失效
+  var ttsVoices = [];
+  var ttsVoice = null;     // 当前选中的最佳中文音色
+  var ttsVoicesBound = false;
+
+  var TTS_NATURAL = ['natural', 'online', 'xiaoxiao', 'xiaoyi', 'yunxi', 'yunjian', 'xiaomeng', 'yunjia', 'yunyang', 'xiaohan'];
+  var TTS_WIN = ['huihui', 'yaoyao', 'kangkang'];
+  var TTS_AVOID = ['cantonese', 'hokkien', 'taiwanese', 'dialect', '方言', '粤语', '粤語', '台语', '閩南', '闽南', 'english', 'zira', 'david', 'mark'];
+
+  function voiceScore(voice) {
+    if (!voice) {
+      return -1;
+    }
+    var name = String(voice.name || '').toLowerCase();
+    var lang = String(voice.lang || '').toLowerCase();
+    if (lang.indexOf('zh') !== 0) {
+      return -1; // 只要中文音色，排除英文与其它语言
+    }
+    for (var i = 0; i < TTS_AVOID.length; i++) {
+      if (name.indexOf(TTS_AVOID[i]) >= 0) {
+        return -1; // 排除方言/低质音色
+      }
+    }
+
+    var score = 10;
+    var isCn = lang.indexOf('zh-cn') === 0 || lang.indexOf('zh_hans') === 0 || lang === 'zh';
+    var isTwHk = lang.indexOf('zh-tw') >= 0 || lang.indexOf('zh-hk') >= 0;
+    if (isCn) {
+      score += 30;
+    }
+    if (isTwHk) {
+      score -= 12;
+    }
+
+    var natural = false;
+    for (var j = 0; j < TTS_NATURAL.length; j++) {
+      if (name.indexOf(TTS_NATURAL[j]) >= 0) {
+        natural = true;
+        break;
+      }
+    }
+    if (natural) {
+      score += 70;
+    }
+    if (name.indexOf('natural') >= 0 && name.indexOf('online') >= 0) {
+      score += 10;
+    }
+    if (name.indexOf('google') >= 0) {
+      score += isCn ? 45 : 10;
+    }
+    for (var k = 0; k < TTS_WIN.length; k++) {
+      if (name.indexOf(TTS_WIN[k]) >= 0) {
+        score += 25;
+        break;
+      }
+    }
+    if (voice.localService === false) {
+      score += 3;
+    }
+    if (name.indexOf('microsoft') >= 0) {
+      score += 2;
+    }
+    return score;
+  }
+
+  /** 语音列表可能延迟加载：每次刷新都重新挑选最佳中文音色 */
+  function refreshTtsVoices() {
+    if (!ttsSupported) {
+      return;
+    }
+    try {
+      ttsVoices = window.speechSynthesis.getVoices() || [];
+    } catch (e) {
+      ttsVoices = [];
+    }
+    var best = null;
+    var bestScore = 0;
+    ttsVoices.forEach(function (voice) {
+      var score = voiceScore(voice);
+      if (score > bestScore) {
+        bestScore = score;
+        best = voice;
+      }
+    });
+    ttsVoice = best;
+  }
+
+  function initTtsVoices() {
+    if (!ttsSupported || ttsVoicesBound) {
+      return;
+    }
+    ttsVoicesBound = true;
+    refreshTtsVoices();
+    if (typeof window.speechSynthesis.addEventListener === 'function') {
+      window.speechSynthesis.addEventListener('voiceschanged', refreshTtsVoices);
+    } else {
+      window.speechSynthesis.onvoiceschanged = refreshTtsVoices;
+    }
+  }
+
+  function ttsVoiceLabel() {
+    return ttsVoice && ttsVoice.name ? ttsVoice.name : '系统默认音色';
+  }
+
+  function setTtsStatus(text, variant) {
+    var node = el('tts-status');
+    if (!node) {
+      return;
+    }
+    node.className = 'voice-status' + (variant ? ' voice-status--' + variant : '');
+    node.textContent = text || '';
+  }
+
+  function updateTtsControls() {
+    var stopBtn = el('btn-tts-stop');
+    var replayBtn = el('btn-tts-replay');
+    if (stopBtn) {
+      stopBtn.hidden = !state.voiceMode;
+      stopBtn.disabled = !ttsUtterance;
+    }
+    if (replayBtn) {
+      replayBtn.hidden = !state.voiceMode;
+    }
+
+    var textBtn = el('btn-mode-text');
+    var voiceBtn = el('btn-mode-voice');
+    if (textBtn) {
+      textBtn.classList.toggle('is-active', !state.voiceMode);
+      textBtn.setAttribute('aria-pressed', String(!state.voiceMode));
+    }
+    if (voiceBtn) {
+      voiceBtn.classList.toggle('is-active', state.voiceMode);
+      voiceBtn.setAttribute('aria-pressed', String(state.voiceMode));
+    }
+  }
+
+  function updateVoiceModeUI() {
+    updateTtsControls();
+    if (!state.voiceMode) {
+      setTtsStatus('', '');
+    }
+  }
+
+  /** 停止播报并清空队列（切题、重选岗位、切回纯文字时调用） */
+  function haltSpeech() {
+    ttsSession += 1;
+    ttsQueue = [];
+    ttsCursor = 0;
+    ttsUtterance = null;
+    if (ttsSupported) {
+      try {
+        window.speechSynthesis.cancel();
+      } catch (e) {
+        /* 忽略取消异常 */
+      }
+    }
+    updateTtsControls();
+  }
+
+  /**
+   * 按中文标点切分长文本（每段不超过约 100 字），保留标点与中英文原样，
+   * 避免长句吞字或截断；短句会合并，减少机械停顿。
+   */
+  function splitSpeechText(text) {
+    var src = asText(text, '');
+    if (!src) {
+      return [];
+    }
+    var chunks = [];
+    var buf = '';
+
+    for (var i = 0; i < src.length; i++) {
+      var ch = src.charAt(i);
+      buf += ch;
+      var hard = '。！？；!?;'.indexOf(ch) >= 0 || ch === '\n';
+      var soft = '，、,：:'.indexOf(ch) >= 0;
+
+      if (hard && buf.trim().length >= 8) {
+        chunks.push(buf);
+        buf = '';
+        continue;
+      }
+      if (soft && buf.trim().length >= 65) {
+        chunks.push(buf);
+        buf = '';
+        continue;
+      }
+      if (buf.length >= 100) {
+        var cut = buf.lastIndexOf(' ');
+        if (cut < 60) {
+          cut = buf.length - 1; // 中文没有空格时直接按长度切
+        }
+        chunks.push(buf.slice(0, cut + 1));
+        buf = buf.slice(cut + 1);
+      }
+    }
+    if (buf.trim()) {
+      chunks.push(buf);
+    }
+
+    var merged = [];
+    chunks.forEach(function (piece) {
+      if (!piece.trim()) {
+        return;
+      }
+      if (merged.length && piece.trim().length < 8) {
+        merged[merged.length - 1] += piece;
+      } else {
+        merged.push(piece);
+      }
+    });
+    return merged;
+  }
+
+  function speakNext(session) {
+    if (session !== ttsSession) {
+      return; // 已被停止或切题，旧队列作废
+    }
+    if (ttsCursor >= ttsQueue.length) {
+      ttsUtterance = null;
+      updateTtsControls();
+      return;
+    }
+
+    var piece = ttsQueue[ttsCursor++];
+    var utterance = new window.SpeechSynthesisUtterance(piece);
+    utterance.lang = 'zh-CN';
+    utterance.rate = 0.97;     // 稍慢一点，听感更稳
+    utterance.pitch = 1.03;    // 柔和，不尖
+    utterance.volume = 1;
+    if (ttsVoice) {
+      utterance.voice = ttsVoice;
+    }
+
+    utterance.onend = function () {
+      if (session !== ttsSession) {
+        return;
+      }
+      ttsUtterance = null;
+      speakNext(session);
+    };
+    utterance.onerror = function (event) {
+      if (session !== ttsSession) {
+        return;
+      }
+      ttsUtterance = null;
+      updateTtsControls();
+      if (event && event.error === 'not-allowed') {
+        setTtsStatus('浏览器阻止了自动播报，可点「重播题目」再试，或直接文字作答。', 'error');
+      }
+    };
+
+    ttsUtterance = utterance;
+    try {
+      window.speechSynthesis.speak(utterance);
+      var extra = ttsVoice ? '' : '（未检测到中文音色，建议使用 Edge）';
+      setTtsStatus('正在播报（' + ttsVoiceLabel() + '）' + extra + '…可随时点「停止播报」。', '');
+      updateTtsControls();
+    } catch (e) {
+      ttsUtterance = null;
+      updateTtsControls();
+      setTtsStatus('语音播报启动失败，可继续文字作答。', 'error');
+    }
+  }
+
+  function speakText(text) {
+    var content = asText(text, '').trim();
+    if (!state.voiceMode || !content) {
+      return;
+    }
+    if (!ttsSupported) {
+      setTtsStatus('当前浏览器不支持语音播报，题目与追问以文字显示，可直接文字作答。', 'error');
+      return;
+    }
+
+    initTtsVoices();
+    if (!ttsVoices.length) {
+      refreshTtsVoices();
+    }
+
+    haltSpeech();
+    ttsQueue = splitSpeechText(content);
+    ttsCursor = 0;
+    if (!ttsQueue.length) {
+      return;
+    }
+    speakNext(ttsSession);
+  }
+
+  function speakCurrentQuestion() {
+    if (!state.voiceMode) {
+      return;
+    }
+    var q = state.questions[state.index];
+    speakText(q && q.question);
+  }
+
+  function setVoiceMode(enabled) {
+    var next = !!enabled;
+    if (state.voiceMode === next) {
+      updateVoiceModeUI();
+      return;
+    }
+    state.voiceMode = next;
+
+    if (!next) {
+      haltSpeech();
+      setTtsStatus('', '');
+    } else {
+      if (!ttsSupported) {
+        setTtsStatus('当前浏览器不支持语音播报，可继续文字作答。', 'error');
+      } else {
+        initTtsVoices();
+        if (!ttsVoices.length) {
+          refreshTtsVoices();
+        }
+        if (!state.voiceSupported) {
+          setTtsStatus('当前浏览器不支持语音识别，可听题后用文字作答。', 'error');
+        } else if (!ttsVoice) {
+          setTtsStatus('未检测到中文音色，将使用系统默认音色，建议使用 Edge。', 'warn');
+        } else {
+          setTtsStatus('', '');
+        }
+      }
+      speakCurrentQuestion();
+    }
+    updateVoiceModeUI();
+  }
+
   function startVoice() {
+    haltSpeech(); // 开始识别前停止播报，避免把播报内容录进回答
     var Ctor = getRecognitionCtor();
     if (!Ctor) {
       return;
@@ -3027,6 +3377,7 @@
 
     el('btn-retry').addEventListener('click', function () {
       clearPrepState();
+      setVoiceMode(false); // 重新面试回到纯文字模式，保持既有自动化流程
       if (state.jobId) {
         startInterview({ id: state.jobId, name: state.jobName });
       } else {
@@ -3048,6 +3399,21 @@
       updateResumeCount();
     });
 
+    // 语音模式：纯文字 / 语音切换 + 播报控制
+    el('btn-mode-text').addEventListener('click', function () {
+      setVoiceMode(false);
+    });
+    el('btn-mode-voice').addEventListener('click', function () {
+      setVoiceMode(true);
+    });
+    el('btn-tts-stop').addEventListener('click', function () {
+      haltSpeech();
+      setTtsStatus('已停止播报。', '');
+    });
+    el('btn-tts-replay').addEventListener('click', function () {
+      speakCurrentQuestion();
+    });
+
     // 成长报告入口与导航
     el('btn-growth-jobs').addEventListener('click', function () {
       openGrowth(false);
@@ -3066,6 +3432,7 @@
     });
 
     setupVoice();
+    initTtsVoices();
     setBusy(false);
     loadJobs();
   }
