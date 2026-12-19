@@ -1696,16 +1696,19 @@
     return { text: text, ok: false };
   }
 
-  /** 单题建议：优先用后端返回的逐题建议，缺失时退到总体建议 */
-  function evidenceAdvice(item, general) {
+  /** 单题建议只使用本题字段；不再拿总体建议的第一条填充所有卡片 */
+  function evidenceAdvice(item) {
     var direct = asText(item.suggestion, '') || asText(item.advice, '') || asText(item.improvement, '');
-    if (direct) {
-      return direct;
+    if (direct) return direct;
+    var weak = asText(item.weakPoint, '');
+    var knowledge = asText(item.knowledge, '');
+    if (weak && weak !== '无' && weak !== '未评估') {
+      return '针对“' + weak + '”补充复习，并重新组织本题回答，结合一个实际例子说明。';
     }
-    if (Array.isArray(general) && general.length) {
-      return general[0];
+    if (knowledge && knowledge !== '（待回填）' && knowledge !== '（无命中）') {
+      return '围绕“' + knowledge + '”补充关键概念和应用场景，再用自己的话回答本题。';
     }
-    return '围绕该考点补充练习，并结合项目经验讲清关键点。';
+    return '本题暂缺独立建议：请结合题目要求补充关键概念，并用实际例子重新作答。';
   }
 
   /**
@@ -1825,7 +1828,7 @@
         ['2 扣分理由', asText(item.reason, '（未提供理由）'), 'reason'],
         ['3 薄弱点', weak.text, weak.ok ? 'ok' : 'weak'],
         ['4 命中知识', knowledge.text, knowledge.ok ? 'muted' : 'knowledge'],
-        ['5 建议', evidenceAdvice(item, general), 'advice']
+        ['5 建议', evidenceAdvice(item), 'advice']
       ];
 
       rows.forEach(function (row) {
