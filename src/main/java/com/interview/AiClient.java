@@ -152,6 +152,10 @@ public class AiClient {
             if (k.answer() != null && !k.answer().isBlank()) {
                 sb.append("；面试回答要点：").append(k.answer());
             }
+            String mistakes = k.mistakesText();
+            if (!mistakes.isEmpty()) {
+                sb.append("；常见错误说法（候选人这样说就是错的）：").append(mistakes);
+            }
             sb.append("\n");
         }
         if (history != null && !history.isBlank()) {
@@ -477,7 +481,12 @@ public class AiClient {
         for (KnowledgeBase.Hit h : hits) {
             KnowledgeBase.Knowledge k = h.knowledge();
             sb.append("知识条目 ").append(k.label()).append("：").append(k.content())
-              .append("；面试回答要点：").append(k.answer()).append("\n");
+              .append("；面试回答要点：").append(k.answer());
+            String mistakes = k.mistakesText();
+            if (!mistakes.isEmpty()) {
+                sb.append("；常见错误说法（候选人这样答要指出错误）：").append(mistakes);
+            }
+            sb.append("\n");
         }
         if (ref.isEmpty() && hits.isEmpty()) {
             sb.append("标准解释与知识条目：（本题没有）\n");
@@ -775,6 +784,18 @@ public class AiClient {
         sb.append("- logic 表达逻辑：条理是否清晰，是否先给结论再展开。\n");
         sb.append("- match 岗位匹配度：回答是否贴合").append(jobName).append("岗位的常见要求和实际应用。\n\n");
 
+        sb.append("【岗位评分侧重】\n");
+        if ("java".equals(job)) {
+            sb.append("- 技术正确性重点看：JVM 内存与 GC、并发与锁、集合底层原理、Spring 等工程实践是否准确，例如把 HashMap 说成线程安全、把 volatile 说成能保证原子性要按事实错误处理。\n");
+            sb.append("- 知识深度重点看：有没有讲到底层实现（数据结构、锁的实现、对象生命周期）与取舍，而不是只背结论。\n");
+            sb.append("- 岗位匹配度重点看：回答是否体现 Java 后端工程实践（线程池与连接池、慢 SQL 与索引、日志排查、接口设计）。\n");
+        } else {
+            sb.append("- 技术正确性重点看：浏览器机制（事件循环、原型链、this、闭包、渲染与重排重绘）、CSS 布局（盒模型、Flex、Grid、BFC）、HTTP 与安全（缓存、跨域、WebSocket）以及框架原理是否准确，例如把事件循环说成“setTimeout 每 0 秒执行一次”要按事实错误处理。\n");
+            sb.append("- 知识深度重点看：有没有讲到浏览器/运行时的工作机制和适用场景（例如微任务与宏任务顺序、Vue 响应式原理、虚拟 DOM diff 的 key 作用）。\n");
+            sb.append("- 岗位匹配度重点看：回答是否体现前端工程实践（性能优化、兼容性、组件拆分、联调与上线）。\n");
+        }
+        sb.append("\n");
+
         sb.append("【分数档位】\n");
         sb.append("- 90-100：准确完整，有原理和实践，几乎无遗漏\n");
         sb.append("- 75-89：基本准确，覆盖主要考点，有少量遗漏\n");
@@ -809,7 +830,12 @@ public class AiClient {
             for (KnowledgeBase.Hit h : hits) {
                 KnowledgeBase.Knowledge k = h.knowledge();
                 sb.append("知识条目 ").append(k.label()).append("：").append(k.content())
-                  .append("；面试回答要点：").append(k.answer()).append("\n");
+                  .append("；面试回答要点：").append(k.answer());
+                String mistakes = k.mistakesText();
+                if (!mistakes.isEmpty()) {
+                    sb.append("；常见错误说法（候选人这样答要指出错误）：").append(mistakes);
+                }
+                sb.append("\n");
             }
             if (ref.isEmpty() && hits.isEmpty()) {
                 sb.append("标准解释与知识条目：（本题没有）\n");

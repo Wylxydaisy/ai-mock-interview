@@ -14,7 +14,12 @@
       "任务队列"
     ],
     "content": "JavaScript 是单线程的，事件循环不断从任务队列取任务执行：执行完同步代码后，先清空微任务队列，再取一个宏任务，如此循环。",
-    "answer": "同步代码进入调用栈执行；异步任务（定时器、网络请求、事件回调）完成后，回调进入任务队列；微任务（Promise.then、queueMicrotask、MutationObserver）优先级高于宏任务（setTimeout、setInterval、I/O、UI 事件）；每执行完一个宏任务就清空全部微任务，再进行页面渲染和下一个宏任务；常见题：Promise.then 先于 setTimeout 输出。"
+    "answer": "同步代码进入调用栈执行；异步任务（定时器、网络请求、事件回调）完成后，回调进入任务队列；微任务（Promise.then、queueMicrotask、MutationObserver）优先级高于宏任务（setTimeout、setInterval、I/O、UI 事件）；每执行完一个宏任务就清空全部微任务，再进行页面渲染和下一个宏任务；常见题：Promise.then 先于 setTimeout 输出。",
+    "mistakes": [
+      "setTimeout 是每 0 秒执行一次",
+      "微任务排在宏任务后面执行",
+      "JavaScript 是多线程的，事件循环在多个线程跑"
+    ]
   },
   {
     "id": "k-web-002",
@@ -30,7 +35,12 @@
       "节流"
     ],
     "content": "闭包是函数与其词法作用域的组合：内部函数即使在外部函数执行结束后，仍然可以访问外部函数的变量。",
-    "answer": "原理：函数在定义时记住所在的词法作用域，被引用的变量不会被垃圾回收；作用：封装私有变量、保存状态（如计数器）、函数柯里化、防抖节流、模块模式；注意：滥用可能造成内存占用过多或泄漏，不用时要解除引用；经典问题：循环中用 var 配合 setTimeout 输出相同的值，可以用 let 或立即执行函数解决。"
+    "answer": "原理：函数在定义时记住所在的词法作用域，被引用的变量不会被垃圾回收；作用：封装私有变量、保存状态（如计数器）、函数柯里化、防抖节流、模块模式；注意：滥用可能造成内存占用过多或泄漏，不用时要解除引用；经典问题：循环中用 var 配合 setTimeout 输出相同的值，可以用 let 或立即执行函数解决。",
+    "mistakes": [
+      "闭包一定会造成内存泄漏",
+      "闭包就是函数里再定义函数",
+      "闭包不能访问外部函数的变量"
+    ]
   },
   {
     "id": "k-web-003",
@@ -46,7 +56,12 @@
       "instanceof"
     ],
     "content": "每个对象都有一个内部原型，属性查找沿着原型一路向上直到 null，这条链就是原型链；构造函数的 prototype 属性是它创建的实例的原型。",
-    "answer": "访问属性时，自身没有就沿原型链向上查找；new 做四件事：创建一个新对象；把新对象的原型指向构造函数的 prototype；以新对象作为 this 执行构造函数；如果构造函数返回对象则返回该对象，否则返回新对象；原型链是 JavaScript 实现继承的基础；ES6 的 class 是原型继承的语法糖；instanceof 就是沿原型链判断。"
+    "answer": "访问属性时，自身没有就沿原型链向上查找；new 做四件事：创建一个新对象；把新对象的原型指向构造函数的 prototype；以新对象作为 this 执行构造函数；如果构造函数返回对象则返回该对象，否则返回新对象；原型链是 JavaScript 实现继承的基础；ES6 的 class 是原型继承的语法糖；instanceof 就是沿原型链判断。",
+    "mistakes": [
+      "原型链会无限向上查找",
+      "new 操作符只做了一件事：创建对象",
+      "prototype 和 __proto__ 是同一个东西"
+    ]
   },
   {
     "id": "k-web-004",
@@ -62,7 +77,12 @@
       "new 绑定"
     ],
     "content": "普通函数的 this 由调用方式决定，箭头函数没有自己的 this，沿用定义时外层作用域的 this。",
-    "answer": "绑定规则优先级：new 绑定最高，其次是 call、apply、bind 的显式绑定，然后是作为对象方法调用的隐式绑定（this 为调用它的对象），最后是默认绑定（非严格模式指向全局对象，严格模式为 undefined）；箭头函数的 this 在定义时确定，不能被 call、apply、bind 改变，也不能用 new 调用，没有 arguments；对象方法里的回调丢失 this 是常见的坑。"
+    "answer": "绑定规则优先级：new 绑定最高，其次是 call、apply、bind 的显式绑定，然后是作为对象方法调用的隐式绑定（this 为调用它的对象），最后是默认绑定（非严格模式指向全局对象，严格模式为 undefined）；箭头函数的 this 在定义时确定，不能被 call、apply、bind 改变，也不能用 new 调用，没有 arguments；对象方法里的回调丢失 this 是常见的坑。",
+    "mistakes": [
+      "箭头函数的 this 指向调用它的对象",
+      "this 只由函数定义的位置决定",
+      "call/apply/bind 能改变箭头函数的 this"
+    ]
   },
   {
     "id": "k-web-005",
@@ -79,7 +99,12 @@
       "try catch"
     ],
     "content": "Promise 表示异步操作的最终结果，有 pending、fulfilled、rejected 三种状态；async/await 是 Promise 的语法糖，让异步代码以同步风格书写。",
-    "answer": "Promise：用 then 处理成功、catch 处理失败，可以链式调用，状态一旦改变不可逆；常用方法：Promise.all（全部成功才成功，任一失败即失败）、Promise.allSettled、Promise.race；async 函数总是返回 Promise，await 暂停等待结果；错误处理：Promise 链末尾加 catch，或在 async 函数中使用 try/catch；注意：多个 await 是串行的，没有依赖关系的请求应配合 Promise.all 并行；未处理的 rejected 会产生未捕获错误。"
+    "answer": "Promise：用 then 处理成功、catch 处理失败，可以链式调用，状态一旦改变不可逆；常用方法：Promise.all（全部成功才成功，任一失败即失败）、Promise.allSettled、Promise.race；async 函数总是返回 Promise，await 暂停等待结果；错误处理：Promise 链末尾加 catch，或在 async 函数中使用 try/catch；注意：多个 await 是串行的，没有依赖关系的请求应配合 Promise.all 并行；未处理的 rejected 会产生未捕获错误。",
+    "mistakes": [
+      "Promise 成功后还能再变成失败",
+      "async 函数不能返回 Promise",
+      "Promise.all 中有一个失败会返回全部结果"
+    ]
   },
   {
     "id": "k-web-006",
@@ -95,7 +120,12 @@
       "循环引用"
     ],
     "content": "浅拷贝只复制第一层，嵌套的引用类型仍与原对象共享；深拷贝递归复制所有层级，新旧对象互不影响。",
-    "answer": "浅拷贝：Object.assign、展开运算符、数组的 slice 和 concat；深拷贝：structuredClone（现代浏览器支持，可处理循环引用，但不能复制函数）、JSON.parse(JSON.stringify(obj))（会丢失函数、undefined、Symbol，Date 会变成字符串，无法处理循环引用）、手写递归（需处理循环引用，例如用 WeakMap 记录已拷贝的对象）、lodash 的 cloneDeep。"
+    "answer": "浅拷贝：Object.assign、展开运算符、数组的 slice 和 concat；深拷贝：structuredClone（现代浏览器支持，可处理循环引用，但不能复制函数）、JSON.parse(JSON.stringify(obj))（会丢失函数、undefined、Symbol，Date 会变成字符串，无法处理循环引用）、手写递归（需处理循环引用，例如用 WeakMap 记录已拷贝的对象）、lodash 的 cloneDeep。",
+    "mistakes": [
+      "Object.assign 是深拷贝",
+      "JSON.parse(JSON.stringify()) 能处理循环引用",
+      "浅拷贝后两个对象完全独立"
+    ]
   },
   {
     "id": "k-web-007",
@@ -111,7 +141,12 @@
       "border"
     ],
     "content": "CSS 盒模型由内容、内边距、边框、外边距组成；标准盒模型的 width 只包含内容区，IE 盒模型（border-box）的 width 包含内容、内边距和边框。",
-    "answer": "标准盒模型 box-sizing: content-box：元素占据的总宽度 = width + padding + border；IE 盒模型 box-sizing: border-box：width 已经包含 padding 和 border，设置的宽度就是实际占据的宽度，布局更好计算，常在全局统一设置；margin 不计入元素自身宽度；相邻块级元素的垂直 margin 可能发生合并。"
+    "answer": "标准盒模型 box-sizing: content-box：元素占据的总宽度 = width + padding + border；IE 盒模型 box-sizing: border-box：width 已经包含 padding 和 border，设置的宽度就是实际占据的宽度，布局更好计算，常在全局统一设置；margin 不计入元素自身宽度；相邻块级元素的垂直 margin 可能发生合并。",
+    "mistakes": [
+      "box-sizing: border-box 的 width 只含内容区",
+      "标准盒模型的 width 包含 padding 和 border",
+      "IE 盒模型的 width 包含 margin"
+    ]
   },
   {
     "id": "k-web-008",
@@ -126,7 +161,12 @@
       "float"
     ],
     "content": "BFC 是页面上一个独立的渲染区域，内部元素的布局不会影响外部，外部也不会影响内部。",
-    "answer": "触发条件：根元素、float 不为 none、position 为 absolute 或 fixed、display 为 inline-block、flex、grid 或 flow-root、overflow 不为 visible 等；解决的问题：清除浮动（父元素包含浮动子元素，防止高度塌陷）、防止相邻元素 margin 合并、阻止元素被浮动元素覆盖以实现两栏自适应布局；推荐使用 display: flow-root 触发。"
+    "answer": "触发条件：根元素、float 不为 none、position 为 absolute 或 fixed、display 为 inline-block、flex、grid 或 flow-root、overflow 不为 visible 等；解决的问题：清除浮动（父元素包含浮动子元素，防止高度塌陷）、防止相邻元素 margin 合并、阻止元素被浮动元素覆盖以实现两栏自适应布局；推荐使用 display: flow-root 触发。",
+    "mistakes": [
+      "BFC 就是块级元素自己独占一行",
+      "BFC 不能用来清除浮动",
+      "overflow: hidden 不能触发 BFC"
+    ]
   },
   {
     "id": "k-web-009",
@@ -142,7 +182,12 @@
       "行内样式"
     ],
     "content": "优先级由选择器权重决定：!important 最高，其次是行内样式，然后依次是 id 选择器、类/属性/伪类选择器、标签/伪元素选择器。",
-    "answer": "权重按（行内样式、id 数、类/属性/伪类数、标签/伪元素数）逐级比较，高位大者胜出，而不是简单相加成十进制数；通配符和组合符不增加权重；权重相同时，后定义的覆盖先定义的；继承来的样式优先级最低；尽量避免滥用 !important，保持选择器简单。"
+    "answer": "权重按（行内样式、id 数、类/属性/伪类数、标签/伪元素数）逐级比较，高位大者胜出，而不是简单相加成十进制数；通配符和组合符不增加权重；权重相同时，后定义的覆盖先定义的；继承来的样式优先级最低；尽量避免滥用 !important，保持选择器简单。",
+    "mistakes": [
+      "!important 可以被行内样式覆盖",
+      "class 选择器优先级高于 id 选择器",
+      "选择器优先级相同时看选择器长短"
+    ]
   },
   {
     "id": "k-web-010",
@@ -160,7 +205,12 @@
       "flex-basis"
     ],
     "content": "Flex 弹性布局通过容器和项目的属性，在一维方向上分配空间和对齐元素。",
-    "answer": "容器属性：display: flex、flex-direction（主轴方向）、flex-wrap（是否换行）、justify-content（主轴对齐）、align-items（交叉轴对齐）、align-content（多行对齐）、gap；项目属性：flex-grow（放大比例）、flex-shrink（缩小比例）、flex-basis（初始大小）、flex 简写、order、align-self；注意主轴和交叉轴会随 flex-direction 变化。"
+    "answer": "容器属性：display: flex、flex-direction（主轴方向）、flex-wrap（是否换行）、justify-content（主轴对齐）、align-items（交叉轴对齐）、align-content（多行对齐）、gap；项目属性：flex-grow（放大比例）、flex-shrink（缩小比例）、flex-basis（初始大小）、flex 简写、order、align-self；注意主轴和交叉轴会随 flex-direction 变化。",
+    "mistakes": [
+      "justify-content 控制交叉轴对齐",
+      "align-items 控制主轴对齐",
+      "Flex 是二维布局"
+    ]
   },
   {
     "id": "k-web-011",
@@ -177,7 +227,12 @@
       "弹性布局"
     ],
     "content": "响应式布局让同一个页面在不同尺寸的设备上自适应显示，核心手段是视口设置、媒体查询和弹性的布局单位。",
-    "answer": "实现方式：设置 viewport meta 标签；使用媒体查询 @media 针对不同屏幕宽度调整样式；使用相对单位（百分比、rem、vw/vh）；使用 Flex、Grid 等弹性布局；图片设置 max-width: 100%，或使用 srcset 提供不同分辨率；设计上常用移动优先，再逐步增强。"
+    "answer": "实现方式：设置 viewport meta 标签；使用媒体查询 @media 针对不同屏幕宽度调整样式；使用相对单位（百分比、rem、vw/vh）；使用 Flex、Grid 等弹性布局；图片设置 max-width: 100%，或使用 srcset 提供不同分辨率；设计上常用移动优先，再逐步增强。",
+    "mistakes": [
+      "响应式布局只能用媒体查询",
+      "不设置 viewport 也能自适应",
+      "响应式就是给不同设备写两套页面"
+    ]
   },
   {
     "id": "k-web-012",
@@ -194,7 +249,12 @@
       "Expires"
     ],
     "content": "HTTP 缓存分为强缓存和协商缓存：强缓存在有效期内直接使用本地副本，不发请求；协商缓存需要向服务器确认资源是否变化。",
-    "answer": "强缓存：由 Cache-Control: max-age（优先）或 Expires 控制，命中时不发请求，状态显示 200（from cache）；协商缓存：服务器通过 ETag 与 If-None-Match，或 Last-Modified 与 If-Modified-Since 判断，资源未变化返回 304，浏览器使用缓存；流程：先看强缓存，未命中再协商；实践：带 hash 的静态资源设置长期强缓存，HTML 使用协商缓存或不缓存；no-cache 表示每次使用前需验证，no-store 表示完全不缓存。"
+    "answer": "强缓存：由 Cache-Control: max-age（优先）或 Expires 控制，命中时不发请求，状态显示 200（from cache）；协商缓存：服务器通过 ETag 与 If-None-Match，或 Last-Modified 与 If-Modified-Since 判断，资源未变化返回 304，浏览器使用缓存；流程：先看强缓存，未命中再协商；实践：带 hash 的静态资源设置长期强缓存，HTML 使用协商缓存或不缓存；no-cache 表示每次使用前需验证，no-store 表示完全不缓存。",
+    "mistakes": [
+      "强缓存每次都要向服务器确认",
+      "协商缓存命中返回 200",
+      "ETag 属于强缓存"
+    ]
   },
   {
     "id": "k-web-013",
@@ -211,7 +271,12 @@
       "JSONP"
     ],
     "content": "同源策略要求协议、域名、端口都相同才允许脚本互相访问，不同源的请求就是跨域；CORS 是浏览器与服务器协商的跨域解决方案。",
-    "answer": "CORS：服务器通过 Access-Control-Allow-Origin 等响应头声明允许的来源；简单请求直接发送，非简单请求（如自定义请求头、PUT 或 DELETE 方法、Content-Type 为 application/json）先发送 OPTIONS 预检请求；携带 Cookie 需要设置 Access-Control-Allow-Credentials，且来源不能写成 *；其他方案：开发环境使用代理（如 Vite 或 webpack 的 devServer proxy）、生产环境使用 Nginx 反向代理、JSONP（只支持 GET，已较少使用）。"
+    "answer": "CORS：服务器通过 Access-Control-Allow-Origin 等响应头声明允许的来源；简单请求直接发送，非简单请求（如自定义请求头、PUT 或 DELETE 方法、Content-Type 为 application/json）先发送 OPTIONS 预检请求；携带 Cookie 需要设置 Access-Control-Allow-Credentials，且来源不能写成 *；其他方案：开发环境使用代理（如 Vite 或 webpack 的 devServer proxy）、生产环境使用 Nginx 反向代理、JSONP（只支持 GET，已较少使用）。",
+    "mistakes": [
+      "跨域是后端限制的，浏览器不限制",
+      "CORS 只需要前端加一个 header",
+      "同源策略只要求域名相同"
+    ]
   },
   {
     "id": "k-web-014",
@@ -226,7 +291,12 @@
       "重排重绘"
     ],
     "content": "虚拟 DOM 是用 JavaScript 对象描述真实 DOM 结构，状态变化时先生成新的虚拟树，通过 diff 算法找出差异，再批量更新真实 DOM。",
-    "answer": "作用：减少不必要的 DOM 操作，提升代码可维护性，并为跨平台渲染提供基础；它不一定比手动精细操作 DOM 更快；diff 策略：只比较同层节点，类型不同直接替换，类型相同则比较属性和子节点；列表通过 key 识别节点，应使用唯一且稳定的 key（不要用数组下标）以便复用节点；React 和 Vue 的具体 diff 实现并不相同。"
+    "answer": "作用：减少不必要的 DOM 操作，提升代码可维护性，并为跨平台渲染提供基础；它不一定比手动精细操作 DOM 更快；diff 策略：只比较同层节点，类型不同直接替换，类型相同则比较属性和子节点；列表通过 key 识别节点，应使用唯一且稳定的 key（不要用数组下标）以便复用节点；React 和 Vue 的具体 diff 实现并不相同。",
+    "mistakes": [
+      "虚拟 DOM 一定比直接操作真实 DOM 快",
+      "diff 算法不用 key 也没影响",
+      "虚拟 DOM 是真实 DOM 的副本"
+    ]
   },
   {
     "id": "k-web-015",
@@ -243,7 +313,12 @@
       "SPA"
     ],
     "content": "前端路由在不刷新页面的前提下，根据 URL 的变化切换视图，是单页应用（SPA）的基础，常见有 hash 和 history 两种模式。",
-    "answer": "hash 模式：URL 中 # 后面的内容变化不会向服务器发请求，通过监听 hashchange 事件切换视图，兼容性好，不需要服务器配置；history 模式：使用 pushState 和 replaceState 修改地址，监听 popstate 事件，URL 更美观，但刷新页面或直接访问子路径时，服务器会收到该路径的请求，需要配置回退到 index.html，否则返回 404；pushState 本身不会触发 popstate。"
+    "answer": "hash 模式：URL 中 # 后面的内容变化不会向服务器发请求，通过监听 hashchange 事件切换视图，兼容性好，不需要服务器配置；history 模式：使用 pushState 和 replaceState 修改地址，监听 popstate 事件，URL 更美观，但刷新页面或直接访问子路径时，服务器会收到该路径的请求，需要配置回退到 index.html，否则返回 404；pushState 本身不会触发 popstate。",
+    "mistakes": [
+      "history 模式刷新不会 404",
+      "hash 模式会整页刷新",
+      "前端路由就是服务端路由"
+    ]
   },
   {
     "id": "k-web-016",
@@ -255,7 +330,12 @@
       "HTML、CSS、JavaScript"
     ],
     "content": "HTML 定义页面结构（内容骨架），CSS 控制表现（样式与布局），JavaScript 负责行为（交互与逻辑）。三者分离、各司其职，共同构成网页。",
-    "answer": "HTML 用标签描述语义和结构；CSS 负责视觉样式、布局与响应式；JavaScript 操作 DOM、处理事件，实现交互与数据请求。代码上应做到结构、样式、行为分离：HTML 不写内联样式和 onclick，CSS 不依赖 DOM 结构，JS 通过选择器与事件绑定交互。"
+    "answer": "HTML 用标签描述语义和结构；CSS 负责视觉样式、布局与响应式；JavaScript 操作 DOM、处理事件，实现交互与数据请求。代码上应做到结构、样式、行为分离：HTML 不写内联样式和 onclick，CSS 不依赖 DOM 结构，JS 通过选择器与事件绑定交互。",
+    "mistakes": [
+      "HTML 负责行为、JavaScript 负责结构",
+      "CSS 负责页面结构",
+      "三者必须写在同一个文件里"
+    ]
   },
   {
     "id": "k-web-017",
@@ -269,7 +349,12 @@
       "浏览器对象模型"
     ],
     "content": "DOM（文档对象模型）把 HTML 映射成节点树，提供 document 相关的 API 操作页面内容；BOM（浏览器对象模型）以 window 为核心，操作浏览器窗口、地址栏、历史、屏幕、存储和定时器。DOM 有 W3C 规范，BOM 没有统一标准。",
-    "answer": "DOM 是文档对象模型，核心是 document，负责获取/修改页面元素、节点与事件；BOM 是浏览器对象模型，核心是 window，提供 location、history、navigator、screen、setTimeout、localStorage 等浏览器能力。关系：document 也是 window 的属性（window.document）；DOM 属于 BOM 运行环境的一部分。"
+    "answer": "DOM 是文档对象模型，核心是 document，负责获取/修改页面元素、节点与事件；BOM 是浏览器对象模型，核心是 window，提供 location、history、navigator、screen、setTimeout、localStorage 等浏览器能力。关系：document 也是 window 的属性（window.document）；DOM 属于 BOM 运行环境的一部分。",
+    "mistakes": [
+      "DOM 是 BOM 的一部分",
+      "BOM 有统一的标准规范",
+      "document 属于 BOM 而不是 DOM"
+    ]
   },
   {
     "id": "k-web-018",
@@ -290,7 +375,12 @@
       "alt"
     ],
     "content": "语义化是用有含义的标签表达页面结构（header、nav、main、article、section、aside、footer 等），而不是全部用 div 加 class。",
-    "answer": "好处：代码可读、便于团队维护、利于 SEO 收录、屏幕阅读器等无障碍工具能正确识别、移动端解析更友好。实践：页面主体用 header/nav/main/section/article/footer 等标签；表单用 label 与输入框关联；图片写 alt；标题按 h1 到 h6 层级使用不跳级；避免 div 堆砌和无意义 class。"
+    "answer": "好处：代码可读、便于团队维护、利于 SEO 收录、屏幕阅读器等无障碍工具能正确识别、移动端解析更友好。实践：页面主体用 header/nav/main/section/article/footer 等标签；表单用 label 与输入框关联；图片写 alt；标题按 h1 到 h6 层级使用不跳级；避免 div 堆砌和无意义 class。",
+    "mistakes": [
+      "语义化就是多用 div 加 class",
+      "语义化只对 SEO 有用",
+      "语义化标签只是样式不同"
+    ]
   },
   {
     "id": "k-web-019",
@@ -309,7 +399,12 @@
       "every"
     ],
     "content": "map 遍历并返回等长新数组；forEach 只遍历没有返回值，不能链式调用；filter 过滤；reduce 聚合；find/findIndex 查找；some/every 判断；slice 不改变原数组，splice 会修改原数组。",
-    "answer": "map 返回新数组可链式调用；forEach 无返回值，只用于副作用（打印、调接口）；filter 返回满足条件的元素；reduce 做累加、聚合或对象转换；find/findIndex 查找第一个匹配项；some/every 判断是否存在或是否全部满足；slice 截取返回新数组，splice 直接修改原数组；concat 合并；includes 判断是否包含。"
+    "answer": "map 返回新数组可链式调用；forEach 无返回值，只用于副作用（打印、调接口）；filter 返回满足条件的元素；reduce 做累加、聚合或对象转换；find/findIndex 查找第一个匹配项；some/every 判断是否存在或是否全部满足；slice 截取返回新数组，splice 直接修改原数组；concat 合并；includes 判断是否包含。",
+    "mistakes": [
+      "forEach 有返回值、可以链式调用",
+      "map 会改变原数组",
+      "splice 不改变原数组"
+    ]
   },
   {
     "id": "k-web-020",
@@ -324,7 +419,12 @@
       "轮询"
     ],
     "content": "HTTP 是请求-响应模式，服务端不能主动推送；WebSocket 通过一次 HTTP 握手升级（Upgrade）后建立全双工长连接，双方可随时主动发消息，开销小、延迟低。",
-    "answer": "区别：HTTP 短连接、无状态、请求-响应，必须由客户端发起；WebSocket 一次握手后保持长连接，支持双向通信，适合聊天、实时通知、协同编辑、行情推送。工程上要处理心跳保活与断线重连；简单单向推送可用 SSE 或轮询；WebSocket 需要服务端支持协议升级，跨域与鉴权也要单独处理。"
+    "answer": "区别：HTTP 短连接、无状态、请求-响应，必须由客户端发起；WebSocket 一次握手后保持长连接，支持双向通信，适合聊天、实时通知、协同编辑、行情推送。工程上要处理心跳保活与断线重连；简单单向推送可用 SSE 或轮询；WebSocket 需要服务端支持协议升级，跨域与鉴权也要单独处理。",
+    "mistakes": [
+      "WebSocket 是单向通信",
+      "WebSocket 不需要握手",
+      "WebSocket 不能由服务端主动推送"
+    ]
   },
   {
     "id": "k-web-021",
@@ -343,7 +443,12 @@
       "CDN"
     ],
     "content": "前端性能优化分网络、渲染、代码三层：减少请求、压缩资源、CDN、缓存；减少重排重绘、长列表虚拟化、骨架屏；代码分割、按需加载、防抖节流。",
-    "answer": "网络层：减少请求数、合并压缩资源、开启 gzip/brotli、用 CDN、加 HTTP 缓存、图片懒加载与 WebP。渲染层：减少重排重绘、长列表用虚拟滚动、加骨架屏、用 CSS 动画。代码层：路由懒加载、按需引入、Tree Shaking、防抖节流、避免不必要渲染。指标看 FCP、LCP、TTI，用 Lighthouse 与 Performance 面板先测量再优化。"
+    "answer": "网络层：减少请求数、合并压缩资源、开启 gzip/brotli、用 CDN、加 HTTP 缓存、图片懒加载与 WebP。渲染层：减少重排重绘、长列表用虚拟滚动、加骨架屏、用 CSS 动画。代码层：路由懒加载、按需引入、Tree Shaking、防抖节流、避免不必要渲染。指标看 FCP、LCP、TTI，用 Lighthouse 与 Performance 面板先测量再优化。",
+    "mistakes": [
+      "性能优化就是压缩代码",
+      "虚拟列表会降低性能",
+      "性能优化只和网络有关"
+    ]
   },
   {
     "id": "k-web-022",
@@ -359,7 +464,12 @@
       "404"
     ],
     "content": "白屏通常是 JS 报错中断渲染、资源加载失败或接口异常导致，先看控制台与 Network 面板定位。",
-    "answer": "先打开控制台看报错，再看 Network 面板确认资源 404、跨域或超时。常见原因：打包 publicPath 配错、CDN 域名或证书异常、低版本浏览器不支持新语法、history 路由刷新时服务端缺 fallback、异步组件加载失败、接口挂了导致首屏无数据。用 sourcemap 还原报错堆栈，接入 window.onerror / unhandledrejection 与监控平台收集日志，补错误兜底与降级页面。"
+    "answer": "先打开控制台看报错，再看 Network 面板确认资源 404、跨域或超时。常见原因：打包 publicPath 配错、CDN 域名或证书异常、低版本浏览器不支持新语法、history 路由刷新时服务端缺 fallback、异步组件加载失败、接口挂了导致首屏无数据。用 sourcemap 还原报错堆栈，接入 window.onerror / unhandledrejection 与监控平台收集日志，补错误兜底与降级页面。",
+    "mistakes": [
+      "白屏一定是后端接口挂了",
+      "白屏只能重启服务解决",
+      "白屏与 JS 报错无关"
+    ]
   },
   {
     "id": "k-web-023",
@@ -375,7 +485,12 @@
       "双向绑定"
     ],
     "content": "Vue2 用 Object.defineProperty 劫持属性的 getter/setter 做依赖收集；Vue3 改用 Proxy 代理整个对象；React 以不可变数据为前提，通过 setState 触发重新渲染，再用虚拟 DOM diff 更新视图。",
-    "answer": "Vue2：Object.defineProperty 递归劫持 data，依赖收集 + Watcher 自动更新，缺点是无法监听新增/删除属性和数组下标，需要 Vue.set。Vue3：Proxy 代理整个对象，能监听增删和数组操作，通过 Track/Trigger 收集与触发依赖。React：单向数据流，setState/useState 标记组件需要更新，重新执行函数组件生成新的虚拟 DOM 树，再 diff 后提交真实 DOM；靠 memo/useMemo/shouldComponentUpdate 避免多余渲染。"
+    "answer": "Vue2：Object.defineProperty 递归劫持 data，依赖收集 + Watcher 自动更新，缺点是无法监听新增/删除属性和数组下标，需要 Vue.set。Vue3：Proxy 代理整个对象，能监听增删和数组操作，通过 Track/Trigger 收集与触发依赖。React：单向数据流，setState/useState 标记组件需要更新，重新执行函数组件生成新的虚拟 DOM 树，再 diff 后提交真实 DOM；靠 memo/useMemo/shouldComponentUpdate 避免多余渲染。",
+    "mistakes": [
+      "Vue3 仍用 Object.defineProperty 做响应式",
+      "React 直接修改 state 也会更新视图",
+      "Vue 的响应式靠虚拟 DOM diff 触发"
+    ]
   },
   {
     "id": "k-web-024",
@@ -396,7 +511,12 @@
       "Redux"
     ],
     "content": "Vue：父传子 props，子传父 emit 自定义事件，跨层级 provide/inject，全局状态用 Vuex/Pinia；React：父传子 props，子传父靠回调，兄弟组件状态提升，跨层用 Context，全局用 Redux/Zustand。",
-    "answer": "Vue：父→子 props；子→父 $emit 自定义事件（v-model 双向绑定）；跨层级用 provide/inject；兄弟组件可通过父组件中转或全局状态（Vuex/Pinia），事件总线简单但要记得销毁监听。React：父→子 props；子→父靠父组件传回调；兄弟组件把共享状态提升到共同父级（lifting state up）；跨层级用 Context；大型项目用 Redux/Zustand 管理状态。"
+    "answer": "Vue：父→子 props；子→父 $emit 自定义事件（v-model 双向绑定）；跨层级用 provide/inject；兄弟组件可通过父组件中转或全局状态（Vuex/Pinia），事件总线简单但要记得销毁监听。React：父→子 props；子→父靠父组件传回调；兄弟组件把共享状态提升到共同父级（lifting state up）；跨层级用 Context；大型项目用 Redux/Zustand 管理状态。",
+    "mistakes": [
+      "子组件可以直接修改 props",
+      "Vue 没有跨层级通信方式",
+      "React 的兄弟组件之间不能通信"
+    ]
   },
   {
     "id": "k-web-025",
@@ -410,6 +530,76 @@
       "grid-template"
     ],
     "content": "Flex 是一维布局（沿主轴排布一行或一列），适合组件内部对齐与自适应分配；Grid 是二维布局（行和列同时控制），适合整体页面骨架与卡片网格。",
-    "answer": "Flex：display:flex；flex-direction 定主轴；justify-content 主轴对齐；align-items 交叉轴对齐；flex-wrap 换行；flex-grow/shrink/basis 控制伸缩；适合导航栏、工具栏、居中。Grid：display:grid；grid-template-columns / grid-template-rows 定义行列；gap 设间隔；grid-template-areas 命名区域；fr 单位分配剩余空间；repeat/auto-fit/minmax 做响应式网格。区别：Flex 一维、内容驱动；Grid 二维、布局先行；实际常组合：Grid 搭骨架，Flex 排内部。"
+    "answer": "Flex：display:flex；flex-direction 定主轴；justify-content 主轴对齐；align-items 交叉轴对齐；flex-wrap 换行；flex-grow/shrink/basis 控制伸缩；适合导航栏、工具栏、居中。Grid：display:grid；grid-template-columns / grid-template-rows 定义行列；gap 设间隔；grid-template-areas 命名区域；fr 单位分配剩余空间；repeat/auto-fit/minmax 做响应式网格。区别：Flex 一维、内容驱动；Grid 二维、布局先行；实际常组合：Grid 搭骨架，Flex 排内部。",
+    "mistakes": [
+      "Flex 是二维布局",
+      "Grid 是一维布局",
+      "Grid 不能同时控制行和列"
+    ]
+  },
+  {
+    "id": "k-web-026",
+    "topic": "项目",
+    "title": "前端项目经历的表达方法",
+    "keywords": [
+      "前端项目",
+      "做过",
+      "负责的模块",
+      "难点",
+      "首屏",
+      "兼容",
+      "联调"
+    ],
+    "content": "项目题按背景、目标、技术栈、个人职责、成果讲，重点说自己负责的模块和难点（性能、首屏、兼容、复杂交互），用 STAR 并尽量量化。",
+    "answer": "先讲项目背景和用户场景，再说技术栈（Vue/React、构建工具）与个人负责的页面或组件；选一个难点按 STAR 讲清怎么定位和解决；最后给结果数据，如首屏从 4 秒降到 1.5 秒，避免只罗列名词。",
+    "mistakes": [
+      "只罗列技术名词",
+      "说不清自己负责哪部分",
+      "难点没有解决过程或结果"
+    ]
+  },
+  {
+    "id": "k-web-027",
+    "topic": "场景",
+    "title": "实时搜索框的防抖与竞态处理",
+    "keywords": [
+      "搜索框",
+      "实时请求",
+      "搜索",
+      "防抖",
+      "debounce",
+      "竞态",
+      "AbortController",
+      "输入法"
+    ],
+    "content": "实时搜索要先防抖（停止输入约 300ms 再请求），再处理竞态：用 AbortController 取消上一次请求或递增标记只渲染最后一次结果；同时考虑缓存、loading/空状态、键盘操作和中文输入法 composition。",
+    "answer": "防抖 debounce 300ms；用 AbortController 取消旧请求，或用序号标记丢弃过期响应；结果可缓存；补 loading 和空状态、上下键与回车选择；中文输入法 compositionstart/compositionend 期间不触发搜索。",
+    "mistakes": [
+      "每输入一个字符就发请求",
+      "不处理竞态，旧响应覆盖新结果",
+      "中文输入法拼写阶段就触发搜索"
+    ]
+  },
+  {
+    "id": "k-web-028",
+    "topic": "行为",
+    "title": "临时加需求的沟通与优先级处理",
+    "keywords": [
+      "产品经理",
+      "临时加需求",
+      "临时",
+      "优先级",
+      "上线",
+      "工作量",
+      "风险",
+      "排期"
+    ],
+    "content": "先确认需求背景和目标，判断是否必须本次上线，评估工作量与风险；拆成核心与可延后部分，及时同步风险，必要时与产品、测试一起排优先级。",
+    "answer": "先问清背景和价值，判断能否放到下个迭代；评估工作量和风险，拆出最小可交付范围优先保主流程；同步风险给产品和测试，一起排优先级；确实做不完就记录技术债并复盘排期流程。",
+    "mistakes": [
+      "不评估工作量直接答应",
+      "默默硬扛不向上同步风险",
+      "直接拒绝不讨论替代方案"
+    ]
   }
 ]

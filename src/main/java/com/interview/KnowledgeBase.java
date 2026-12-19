@@ -27,12 +27,18 @@ public class KnowledgeBase {
     private static final int ANSWER_WEIGHT = 1;
     private static final int MIN_SCORE = 2;
 
-    /** 一条知识：编号、主题、标题、关键词、要点说明、面试标准回答要点 */
+    /** 一条知识：编号、主题、标题、关键词、要点说明、面试标准回答要点、常见错误说法 */
     public record Knowledge(String id, String topic, String title,
-                            List<String> keywords, String content, String answer) {
+                            List<String> keywords, String content, String answer,
+                            List<String> mistakes) {
         /** 展示用的短名称，例如“k-java-001 == 与 equals 的区别” */
         public String label() {
             return id + " " + title;
+        }
+
+        /** 常见错误说法合并成一句，供 Prompt 展示 */
+        public String mistakesText() {
+            return mistakes == null || mistakes.isEmpty() ? "" : String.join("；", mistakes);
         }
     }
 
@@ -60,9 +66,17 @@ public class KnowledgeBase {
                             if (kwNode != null && kwNode.isArray()) {
                                 for (JsonNode k : kwNode) keywords.add(k.asText());
                             }
+                            List<String> mistakes = new ArrayList<>();
+                            JsonNode mkNode = n.get("mistakes");
+                            if (mkNode != null && mkNode.isArray()) {
+                                for (JsonNode mk : mkNode) {
+                                    String m = mk.asText("").trim();
+                                    if (!m.isEmpty()) mistakes.add(m);
+                                }
+                            }
                             list.add(new Knowledge(
                                     text(n, "id"), text(n, "topic"), text(n, "title"),
-                                    keywords, text(n, "content"), text(n, "answer")));
+                                    keywords, text(n, "content"), text(n, "answer"), mistakes));
                         }
                     }
                 } catch (IOException e) {
