@@ -140,6 +140,7 @@ public class InterviewController {
             round.put("verdict", review == null ? "" : review.get("verdict"));
             round.put("comment", review == null || review.get("comment") == null || review.get("comment").isBlank()
                     ? "未生成点评" : review.get("comment"));
+            round.put("correct", review == null || review.get("correct") == null ? "" : review.get("correct"));
             fuList.add(round);
         }
     }

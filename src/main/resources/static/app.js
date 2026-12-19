@@ -2791,8 +2791,8 @@
   }
 
   /**
-   * 追问分析折叠块：每题证据卡下方，默认收起，点开显示每轮「追问 / 我的回答 / 点评」。
-   * 点评里的判定词（pass/partial/fail）用三色徽标醒目显示，复用主报告的 verdictInfo 配色。
+   * 追问分析折叠块：每题证据卡下方，默认收起，点开显示每轮「追问 / 我的回答 / 复盘提示 / 参考回答要点」。
+   * 未作答由程序确定性判定（灰色徽标）；作答轮次的判定/点评/要点均为 AI 生成，明确标注来源与局限。
    * 后端没返回 followUps（无追问 / 老报告）时返回 null，不渲染，行为与原来一致。
    */
   function followUpBlock(followUps) {
@@ -2819,12 +2819,12 @@
     var body = document.createElement('div');
     body.className = 'followup-body';
 
-    // 口径说明：全未作答时不计入评分；否则说明已计入，判定词仅解释每轮表现
+    // 口径说明：全未作答时不计入评分；否则说明已计入，判定/点评/参考要点均为 AI 生成、仅供参考
     var note = document.createElement('p');
     note.className = 'followup-note';
     note.textContent = allUnanswered
       ? '本题追问未作答，未计入评分。'
-      : '本轮追问已计入本次评分；下方判定词用于说明这一轮的具体表现。';
+      : '本轮追问已计入本次评分；下方判定与点评由 AI 生成，仅供学习参考、可能有误。';
     body.appendChild(note);
 
     rounds.forEach(function (round, i) {
@@ -2834,12 +2834,18 @@
       var head = document.createElement('div');
       head.className = 'followup-round-head';
       head.textContent = '第 ' + (i + 1) + ' 轮追问';
+      var v = asText(round.verdict, '').trim().toLowerCase();
+      // 未作答由程序确定性判定，显示灰色徽章；作答轮次显示 AI 判定徽章并标注来源
       var verdict = verdictInfo(round.verdict);
       if (verdict) {
         var badge = document.createElement('span');
         badge.className = 'evidence-verdict evidence-verdict--' + verdict.key + ' followup-verdict';
         badge.textContent = verdict.text;
         head.appendChild(badge);
+        var vHint = document.createElement('span');
+        vHint.className = 'followup-ref-hint';
+        vHint.textContent = v === 'unanswered' ? '（程序判定）' : '（AI 判定）';
+        head.appendChild(vHint);
       }
       item.appendChild(head);
 
@@ -2857,9 +2863,30 @@
 
       var cRow = document.createElement('p');
       cRow.className = 'followup-line followup-line--c';
-      cRow.appendChild(strongLabel('点评：'));
-      cRow.appendChild(document.createTextNode(asText(round.comment, '').trim() || '未生成点评'));
+      cRow.appendChild(strongLabel('复盘提示：'));
+      cRow.appendChild(document.createTextNode(asText(round.comment, '').trim() || '未生成复盘提示'));
+      if (v !== 'unanswered') {
+        // 未作答的点评是程序写死的"本题未作答"，不是 AI 生成，无需标注
+        var cHint = document.createElement('span');
+        cHint.className = 'followup-ref-hint';
+        cHint.textContent = '（AI 生成，仅供复盘，可能有误）';
+        cRow.appendChild(cHint);
+      }
       item.appendChild(cRow);
+
+      // 参考回答要点：所有轮次都显示（含未作答），标注 AI 生成、非标准答案；为空则不渲染
+      var correct = asText(round.correct, '').trim();
+      if (correct) {
+        var rRow = document.createElement('p');
+        rRow.className = 'followup-line followup-line--r';
+        rRow.appendChild(strongLabel('参考回答要点：'));
+        rRow.appendChild(document.createTextNode(correct));
+        var rHint = document.createElement('span');
+        rHint.className = 'followup-ref-hint';
+        rHint.textContent = '（AI 生成，供学习参考，非标准答案）';
+        rRow.appendChild(rHint);
+        item.appendChild(rRow);
+      }
 
       body.appendChild(item);
     });
@@ -2988,7 +3015,7 @@
         card.appendChild(referenceBlock);
       }
 
-      // 追问分析：默认收起，点开看每轮问答与一句点评（判定词三色标亮）；无追问时不渲染
+      // 追问分析：默认收起，点开看每轮问答与一句 AI 复盘提示；无追问时不渲染
       var fuBlock = followUpBlock(item.followUps);
       if (fuBlock) {
         card.appendChild(fuBlock);

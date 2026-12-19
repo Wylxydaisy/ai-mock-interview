@@ -1240,6 +1240,25 @@ body {
   color: var(--ok);
 }
 
+/* AI 复盘提示 / 参考要点的免责标注：中性灰，弱化显示 */
+.followup-ref-hint {
+  margin-left: 6px;
+  font-size: 12px;
+  color: var(--text-muted);
+}
+
+/* 参考回答要点：浅底色块，与点评区分 */
+.followup-line--r {
+  margin-top: 8px;
+  padding: 8px 12px;
+  background: var(--accent-soft);
+  border-radius: 8px;
+}
+
+.followup-line--r strong {
+  color: var(--accent);
+}
+
 /* ===== 面试准备（简历与岗位匹配） ===== */
 .prep-tip {
   margin: 0 0 16px;
