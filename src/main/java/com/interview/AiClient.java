@@ -217,24 +217,35 @@ public class AiClient {
 
     /**
      * 追问点评：与生成四维分数完全隔离的独立一次调用。
-     * 把所有题的所有追问轮次汇总成一个 Prompt，一次请求，每轮输出一句点评（≤40 字）
+     * 把有作答的追问轮次汇总成一个 Prompt，一次请求，每轮输出一句点评（≤40 字）
      * 和一个展示用 verdict（pass/partial/fail，仅供前端标亮）。
+     * 未作答是客观事实（trim 后为空），由程序本地判定为 unanswered，不送模型、不占用正向证据。
      * 不写回 scores/highlights/weaknesses，因此四维分数口径不变。
      * 失败隔离：超时/异常/解析失败一律保留"未生成点评"，绝不抛异常影响主报告（mode 仍为 real）。
      */
     public Map<String, Map<String, String>> reviewFollowUps(List<Map<String, Object>> turns) {
         Map<String, Map<String, String>> result = new LinkedHashMap<>();
+        List<Map<String, Object>> answerable = new ArrayList<>();
         for (Map<String, Object> t : turns) {
-            Map<String, String> safe = new LinkedHashMap<>();
-            safe.put("verdict", "");
-            safe.put("comment", "未生成点评");
-            result.put(turnKey(t), safe);
+            Map<String, String> item = new LinkedHashMap<>();
+            String answer = Objects.toString(t.get("a"), "");
+            if (answer.trim().isEmpty()) {
+                // 未作答：客观事实，本地确定性判定，不送模型、不产生“未解释 X”这类编造点评
+                item.put("verdict", "unanswered");
+                item.put("comment", "本题未作答");
+            } else {
+                // 有作答：交给模型点评；失败时保留“未生成点评”
+                item.put("verdict", "");
+                item.put("comment", "未生成点评");
+                answerable.add(t);
+            }
+            result.put(turnKey(t), item);
         }
-        if (turns.isEmpty() || config.isDemoMode()) {
+        if (turns.isEmpty() || config.isDemoMode() || answerable.isEmpty()) {
             return result;
         }
         try {
-            String prompt = buildFollowUpReviewPrompt(turns);
+            String prompt = buildFollowUpReviewPrompt(answerable);
             String content = callModel(prompt);
             log.debug("[追问点评] 模型原始 JSON={}", content);
             JsonNode root = mapper.readTree(stripCodeFence(content));
@@ -246,6 +257,10 @@ public class AiClient {
                     String c = node.path("comment").asText("").trim();
                     if (!k.isEmpty() && result.containsKey(k) && !c.isEmpty()) {
                         Map<String, String> item = result.get(k);
+                        // 兜底：未作答轮次不接受任何模型结果，强制保持“本题未作答”
+                        if ("unanswered".equals(item.get("verdict"))) {
+                            continue;
+                        }
                         item.put("comment", clipComment(c));
                         if (verdict.equals("pass") || verdict.equals("partial") || verdict.equals("fail")) {
                             item.put("verdict", verdict);
@@ -253,7 +268,8 @@ public class AiClient {
                     }
                 }
             }
-            log.info("[追问点评] 完成：共 {} 轮，成功点评 {} 轮", turns.size(),
+            log.info("[追问点评] 完成：共 {} 轮（未作答 {} 轮，未送模型），成功点评 {} 轮", turns.size(),
+                    turns.size() - answerable.size(),
                     result.values().stream().filter(v -> !"未生成点评".equals(v.get("comment"))).count());
         } catch (Exception e) {
             log.warn("[追问点评] 调用或解析失败，按“未生成点评”处理，不影响主报告：{}", e.getMessage());

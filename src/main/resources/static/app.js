@@ -1615,13 +1615,20 @@
     if (fileName) {
       metaParts.push('报告文件：' + fileName);
     }
-    // 评分口径标注：追问已计入评分，标明本次追问轮数，便于历史报告之间可比
+    // 评分口径标注：标明本次追问轮数；若全部未作答则如实标注“未计入”，否则为“已计入评分”
     var followUpRoundCount = 0;
+    var unansweredRoundCount = 0;
     (Array.isArray(report.evidence) ? report.evidence : []).forEach(function (e) {
-      if (e && Array.isArray(e.followUps)) followUpRoundCount += e.followUps.length;
+      if (e && Array.isArray(e.followUps)) {
+        followUpRoundCount += e.followUps.length;
+        e.followUps.forEach(function (r) {
+          if (r && asText(r.verdict, '').trim().toLowerCase() === 'unanswered') unansweredRoundCount++;
+        });
+      }
     });
     if (followUpRoundCount) {
-      metaParts.push('本次含 ' + followUpRoundCount + ' 轮追问（已计入评分）');
+      var allUnanswered = unansweredRoundCount === followUpRoundCount;
+      metaParts.push('本次含 ' + followUpRoundCount + ' 轮追问（' + (allUnanswered ? '未作答，未计入评分' : '已计入评分') + '）');
     }
     if (info.source !== 'history') {
       if (state.jobName) {
@@ -1933,12 +1940,13 @@
     return { text: text, ok: false };
   }
 
-  /** 单题结论徽标：pass 答对 / partial 部分正确 / fail 答错或未答；无结论（旧报告、本地补齐）不显示 */
+  /** 单题结论徽标：pass 答对 / partial 部分正确 / fail 答错 / unanswered 未作答；无结论（旧报告、本地补齐）不显示 */
   function verdictInfo(value) {
     var v = asText(value, '').trim().toLowerCase();
     if (v === 'pass') return { key: 'pass', text: '回答正确', pass: true };
     if (v === 'partial') return { key: 'partial', text: '部分正确', pass: false };
     if (v === 'fail') return { key: 'fail', text: '答错 / 未答', pass: false };
+    if (v === 'unanswered') return { key: 'unanswered', text: '未作答', pass: false };
     return null;
   }
 
@@ -2028,18 +2036,25 @@
     var details = document.createElement('details');
     details.className = 'followup-details';
 
+    // 整题追问全未作答时如实标注，避免"已计入评分"的误导
+    var allUnanswered = rounds.every(function (r) {
+      return asText(r.verdict, '').trim().toLowerCase() === 'unanswered';
+    });
+
     var summary = document.createElement('summary');
     summary.className = 'followup-summary';
-    summary.textContent = '查看追问分析（本题 ' + rounds.length + ' 轮 · 已计入评分）';
+    summary.textContent = '查看追问分析（本题 ' + rounds.length + ' 轮 · ' + (allUnanswered ? '未作答' : '已计入评分') + '）';
     details.appendChild(summary);
 
     var body = document.createElement('div');
     body.className = 'followup-body';
 
-    // 口径说明：追问已计入本次四维评分，判定词用于解释每一轮的表现，避免"答错但分数没变"的困惑
+    // 口径说明：全未作答时不计入评分；否则说明已计入，判定词仅解释每轮表现
     var note = document.createElement('p');
     note.className = 'followup-note';
-    note.textContent = '本轮追问已计入本次评分；下方判定词用于说明这一轮的具体表现。';
+    note.textContent = allUnanswered
+      ? '本题追问未作答，未计入评分。'
+      : '本轮追问已计入本次评分；下方判定词用于说明这一轮的具体表现。';
     body.appendChild(note);
 
     rounds.forEach(function (round, i) {

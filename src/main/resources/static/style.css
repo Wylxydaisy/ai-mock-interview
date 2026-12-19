@@ -728,6 +728,13 @@ body {
   background: var(--danger-soft);
 }
 
+/* 未作答：中性灰，与对错三色区分，避免被当成答对或答错 */
+.evidence-verdict--unanswered {
+  color: var(--text-muted);
+  background: var(--surface-alt);
+  border: 1px solid var(--border);
+}
+
 .evidence-row {
   display: grid;
   grid-template-columns: 110px 1fr;
