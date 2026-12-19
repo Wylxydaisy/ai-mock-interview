@@ -14,7 +14,7 @@ public final class ModelReportParser {
     private static final List<String> SCORE_FIELDS = List.of("technical", "depth", "logic", "match");
     private static final List<String> TEXT_LIST_FIELDS = List.of("highlights", "weaknesses", "suggestions");
     private static final List<String> EVIDENCE_TEXT_FIELDS =
-            List.of("question", "quote", "reason", "weakPoint", "knowledge");
+            List.of("question", "quote", "reason", "weakPoint", "knowledge", "suggestion");
 
     private ModelReportParser() {}
 
