@@ -112,6 +112,24 @@ class ModelReportParserTest {
         assertFalse(item.containsKey("reason"));
     }
     @Test
+    void localEvidenceSuggestionsAreSpecificToEachQuestion() {
+        String first = AiClient.localSuggestion(
+                "HashMap 的底层实现是什么？", "数组加链表", "未评估", "（待回填）");
+        String second = AiClient.localSuggestion(
+                "String 为什么设计成不可变？", "方便共享", "未评估", "（无命中）");
+        String third = AiClient.localSuggestion(
+                "线程池的核心参数有哪些？", "核心线程数和最大线程数", "未评估", "（待回填）");
+
+        assertNotEquals(first, second);
+        assertNotEquals(first, third);
+        assertNotEquals(second, third);
+        assertTrue(first.contains("HashMap"));
+        assertTrue(second.contains("String"));
+        assertTrue(third.contains("线程池"));
+        assertFalse(first.contains("复习“未评估”"));
+    }
+
+    @Test
     void rejectsNonPositiveEvidenceQuestionIndex() {
         String json = VALID_JSON.replace("\"question\": \"HashMap 的底层实现是什么？\"",
                 "\"questionIndex\": 0, \"question\": \"HashMap 的底层实现是什么？\"");
