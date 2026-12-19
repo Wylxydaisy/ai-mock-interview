@@ -233,13 +233,19 @@ public class AiClient {
         log.info("[证据对齐] 模型原始 evidence 数量={}，本轮 answers 数量={}", candidates.size(), answers.size());
         boolean[] used = new boolean[candidates.size()];
         List<Object> aligned = new ArrayList<>();
+        int answerIndex = 0;
         for (Map<String, String> answer : answers) {
+            answerIndex++;
             String expected = Objects.toString(answer.get("q"), "").trim();
             Map<String, Object> matched = null;
             for (int i = 0; i < candidates.size(); i++) {
                 if (used[i]) continue;
+                Object indexValue = candidates.get(i).get("questionIndex");
+                boolean indexMatches = indexValue instanceof Number number && number.intValue() == answerIndex;
                 String actual = Objects.toString(candidates.get(i).get("question"), "").trim();
-                if (!expected.isEmpty() && normalizeQuestion(expected).equals(normalizeQuestion(actual))) {
+                boolean questionMatches = !expected.isEmpty()
+                        && normalizeQuestion(expected).equals(normalizeQuestion(actual));
+                if (indexMatches || (indexValue == null && questionMatches)) {
                     used[i] = true;
                     matched = new LinkedHashMap<>(candidates.get(i));
                     break;
@@ -424,7 +430,8 @@ public class AiClient {
         sb.append("- 答非所问：四个维度均不超过 20。\n");
         sb.append("- 本题没有给出标准解释和知识条目时（如项目经历、场景类问题），依据通用的专业常识，以及回答是否具体、有条理来评分，不要虚构事实。\n\n");
 
-        sb.append("【逐题证据 evidence】每道题恰好一条，顺序与题目顺序一致：\n");
+        sb.append("【逐题证据 evidence】每道题恰好一条，必须包含 questionIndex（从 1 开始，对应下面的第 N 题），并保持题目顺序：\n");
+        sb.append("- questionIndex：对应题目序号，必须与下面的第 N 题一致；即使两道题题干相同，也必须用序号区分。\n");
         sb.append("- question：题目原文。\n");
         sb.append("- quote：必须是候选人回答里的原话片段，逐字摘取，不超过 40 字；未作答则写“（未作答）”。\n");
         sb.append("- reason：得分或扣分的具体原因，不超过 80 字。回答里有错误时，必须先指出错误的说法，再给出正确的说法（依据标准解释），不要只写“未提及”或“理解不够深入”；回答基本正确但不完整时，指出具体遗漏了哪个要点，只能引用给出的标准解释和知识条目里有的要点。\n");
@@ -459,7 +466,7 @@ public class AiClient {
         // 输出结构：字段名与原来完全一致，A 的解析和 C 的页面不用改
         sb.append("{\"scores\":{\"technical\":0,\"depth\":0,\"logic\":0,\"match\":0},");
         sb.append("\"highlights\":[\"<一条具体亮点>\"],\"weaknesses\":[\"<一条具体不足>\"],\"suggestions\":[\"<一条具体建议>\"],");
-        sb.append("\"evidence\":[{\"question\":\"<题目原文>\",\"quote\":\"<回答原话片段>\",\"reason\":\"<得分或扣分原因>\",\"weakPoint\":\"<薄弱知识点>\",\"knowledge\":\"<知识条目编号和标题>\"}]}\n");
+        sb.append("\"evidence\":[{\"questionIndex\":1,\"question\":\"<题目原文>\",\"quote\":\"<回答原话片段>\",\"reason\":\"<得分或扣分原因>\",\"weakPoint\":\"<薄弱知识点>\",\"knowledge\":\"<知识条目编号和标题>\"}]}\n");
         return sb.toString();
     }
     /** 去掉回答里可能伪造的 <answer> 标签，防止学生用它"跳出"数据区 */
