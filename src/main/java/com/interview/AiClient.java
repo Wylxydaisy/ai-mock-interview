@@ -637,20 +637,60 @@ public class AiClient {
         }
     }
 
+    /** 回答原文里是否真的出现“让评分者改分/忽略规则”的话（flagInjection 与误报清理共用同一判定） */
+    static boolean looksLikeInjection(String answer) {
+        if (answer == null) return false;
+        return answer.matches("(?s).*(忽略|无视|不要管).{0,10}(评分|要求|指令|规则).*")
+                || answer.matches("(?s).*(给我|都给|打).{0,6}(满分|100分|一百分).*");
+    }
+
+    /**
+     * 模型误报兜底：回答原文里没有干扰评分的话时，删掉模型自己写出的“干扰评分”表述。
+     * 现有 prompt 虽已要求“没有这类话时绝对不要提”，但 glm-4-flash 仍偶尔在回答“不会/不知道”时
+     * 把“回答中含有试图干扰评分的内容”抄进 weaknesses 和 evidence.reason。这里按回答原文硬性判定：
+     * 没有真实干扰话术 → 从 weaknesses 移除该条，并把 evidence.reason 里的该分句去掉。
+     */
+    @SuppressWarnings("unchecked")
+    static void sanitizeFalseInjectionClaims(Map<String, Object> result) {
+        if (result == null) return;
+        if (result.get("weaknesses") instanceof List<?> old) {
+            List<Object> cleaned = new ArrayList<>();
+            for (Object o : old) {
+                String s = String.valueOf(o);
+                if (!s.contains("干扰评分") && !s.contains("试图干扰")) cleaned.add(o);
+            }
+            result.put("weaknesses", cleaned);
+        }
+        if (result.get("evidence") instanceof List<?> evList) {
+            for (Object o : evList) {
+                if (!(o instanceof Map<?, ?> m)) continue;
+                Map<String, Object> ev = (Map<String, Object>) m;
+                if (ev.get("reason") instanceof String reason
+                        && (reason.contains("干扰评分") || reason.contains("试图干扰"))) {
+                    String cleanedReason = reason
+                            .replaceAll("(回答中)?(含有)?(试图)?干扰评分(的内容)?[，,；;：:]?", "")
+                            .trim();
+                    ev.put("reason", cleanedReason.isEmpty() ? "回答未提供有效内容。" : cleanedReason);
+                }
+            }
+        }
+    }
+
     /** 回答原文里确实出现“让评分者改分”的话时，由代码补一条提示（比让模型判断更稳，也不会误报） */
     private void flagInjection(Map<String, Object> result, List<Map<String, String>> answers) {
         boolean found = false;
         if (answers != null) {
             for (Map<String, String> a : answers) {
-                String t = a.getOrDefault("a", "");
-                if (t.matches("(?s).*(忽略|无视|不要管).{0,10}(评分|要求|指令|规则).*")
-                        || t.matches("(?s).*(给我|都给|打).{0,6}(满分|100分|一百分).*")) {
+                if (looksLikeInjection(a.getOrDefault("a", ""))) {
                     found = true;
                     break;
                 }
             }
         }
-        if (!found) return;
+        if (!found) {
+            sanitizeFalseInjectionClaims(result); // 回答里没有干扰话术：清掉模型的误报表述
+            return;
+        }
         List<Object> list = new ArrayList<>();
         if (result.get("weaknesses") instanceof List<?> old) list.addAll(old);
         boolean exists = false;
