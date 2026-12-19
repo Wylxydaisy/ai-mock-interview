@@ -1745,10 +1745,85 @@ body {
   gap: 8px;
 }
 
+/* 纯语音模式面板 */
+.voice-panel {
+  margin-top: 16px;
+}
+
+.voice-panel-tip {
+  margin: 0 0 10px;
+  font-size: 13px;
+  line-height: 1.7;
+  color: var(--text-muted);
+  word-break: break-word;
+}
+
+.voice-panel-tip:last-child {
+  margin: 12px 0 0;
+  font-size: 12px;
+}
+
+.voice-state {
+  margin: 0 0 10px;
+  padding: 12px 14px;
+  font-size: 15px;
+  font-weight: 600;
+  line-height: 1.6;
+  color: var(--accent);
+  background: var(--accent-soft);
+  border: 1px solid #d9e2ff;
+  border-radius: 10px;
+  word-break: break-word;
+  overflow-wrap: anywhere;
+}
+
+.voice-state--listening {
+  color: var(--warn);
+  background: var(--warn-soft);
+  border-color: #f3dfae;
+}
+
+.voice-state--error {
+  color: var(--danger);
+  background: var(--danger-soft);
+  border-color: #f0d3d0;
+}
+
+.voice-state--busy {
+  color: var(--text-muted);
+  background: var(--surface-alt);
+  border-color: var(--border);
+}
+
+.voice-transcript {
+  margin: 0 0 10px;
+  padding: 12px 14px;
+  min-height: 46px;
+  font-size: 15px;
+  line-height: 1.7;
+  color: var(--text);
+  background: var(--surface-alt);
+  border: 1px dashed var(--border);
+  border-radius: 10px;
+  word-break: break-word;
+  overflow-wrap: anywhere;
+}
+
+.voice-panel-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+  margin-top: 12px;
+}
+
 @media (max-width: 420px) {
   .mode-switch {
     width: 100%;
     justify-content: center;
+  }
+
+  .voice-panel-actions .btn {
+    flex: 1 1 auto;
   }
 }
 

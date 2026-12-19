@@ -76,7 +76,8 @@
     liveReport: null,               // 本次面试生成的报告
     growth: null,                   // 成长报告聚合结果缓存（前端缓存，刷新才重拉）
     voiceSupported: false,
-    voiceMode: false,               // false=纯文字，true=语音模式（仅内存，切题保留）
+    voiceMode: false,               // false=纯文字，true=纯语音（仅内存，切题保留）
+    voiceSubmitting: false,         // 语音回答自动提交中
     listening: false,
     recognition: null,
     busy: false
@@ -883,7 +884,9 @@
 
   function renderQuestion() {
     haltVoice(); // 新题渲染时统一回到未聆听状态，不携带上一题的聆听提示或禁用态
+    haltVoiceAnswer(); // 停止上一题的语音回答识别
     haltSpeech(); // 切题时停止上一题的播报，避免旧声音串到新题
+    hideVoiceTranscript();
     var q = state.questions[state.index] || {};
     updateProgress();
 
@@ -912,10 +915,15 @@
     nextBtn.title = isLast ? '这是最后一题，可直接点击「结束并生成报告」' : '';
 
     updateAnswerPrompt();
+    applyModeUI();
     setBusy(false);
 
     // 语音模式下朗读当前题目（纯文字模式不发声）
     if (state.voiceMode) {
+      setVoiceState(
+        state.voiceSupported ? 'AI 正在提问…' : '当前浏览器不支持语音识别，请切换到纯文字模式作答。',
+        state.voiceSupported ? '' : 'error'
+      );
       speakCurrentQuestion();
     }
   }
@@ -937,6 +945,13 @@
   }
 
   /** 根据当前题是否还有未回答的追问，更新输入区标题、placeholder、提示条与「下一题」title */
+  /** 当前题最后一条是否为尚未回答的 AI 追问 */
+  function hasPendingFollowUp() {
+    var msgs = state.threads[state.index] || [];
+    var last = msgs.length ? msgs[msgs.length - 1] : null;
+    return !!(last && last.role === 'ai' && asText(last.text, '').trim());
+  }
+
   function updateAnswerPrompt() {
     var label = el('answer-label');
     var input = el('answer-input');
@@ -945,17 +960,16 @@
       return;
     }
 
-    var msgs = state.threads[state.index] || [];
-    var last = msgs.length ? msgs[msgs.length - 1] : null;
-    var pending = !!(last && last.role === 'ai' && asText(last.text, '').trim());
+    var pending = hasPendingFollowUp();
 
-    label.textContent = pending
-      ? '继续回答面试官追问（答完再点「下一题」）'
-      : '你的回答（提交后 AI 会追问，可继续作答）';
-    input.placeholder = pending
-      ? '可继续输入回答追问，或点「语音输入」；答完再次点「提交回答」'
-      : '输入你的回答，或点击「语音输入」说话';
+    label.textContent = pending ? '继续回答面试官追问' : '你的回答';
+    input.placeholder = pending ? '可继续输入回答追问' : '输入你的回答';
     hint.hidden = !pending;
+
+    var submitBtn = el('btn-submit');
+    if (submitBtn && !state.busy) {
+      submitBtn.textContent = pending ? '继续追问' : '提交回答';
+    }
 
     var nextBtn = el('btn-next');
     if (nextBtn) {
@@ -963,7 +977,7 @@
       if (isLast) {
         nextBtn.title = '这是最后一题，可直接点击「结束并生成报告」';
       } else if (pending) {
-        nextBtn.title = '面试官刚追问过，建议先继续回答并再次点「提交回答」，再进入下一题';
+        nextBtn.title = '面试官刚追问过，建议先继续回答并点「继续追问」，再进入下一题';
       } else {
         nextBtn.title = '';
       }
@@ -1043,17 +1057,28 @@
     if (state.busy) {
       return;
     }
-    var q = state.questions[state.index];
-    if (!q) {
-      return;
-    }
-
     var input = el('answer-input');
     var answer = input.value.trim();
     if (!answer) {
-      showToast('请先输入你的回答，或使用语音输入。');
+      showToast('请先输入你的回答，或切换到语音模式作答。');
       input.focus();
       return;
+    }
+    await sendAnswer(answer, { clearInput: true });
+  }
+
+  /**
+   * 文本模式与纯语音模式共用的提交逻辑。
+   * 保持 /api/chat 的 history、mainAnswers 与追问行为不变。
+   */
+  async function sendAnswer(answer, options) {
+    var opts = options || {};
+    if (state.busy) {
+      return false;
+    }
+    var q = state.questions[state.index];
+    if (!q) {
+      return false;
     }
 
     // 先取历史（此时 threads 还没写入本次回答），再渲染本次气泡
@@ -1065,10 +1090,14 @@
     if (!(typeof existingMain === 'string' && existingMain.trim())) {
       state.mainAnswers[state.index] = answer; // 首次提交作为主回答，后续追问不覆盖
     }
-    input.value = '';
-    state.drafts[state.index] = '';      // 已提交，清掉本题草稿，避免切回来重复出现
+    if (opts.clearInput) {
+      el('answer-input').value = '';
+      state.drafts[state.index] = '';    // 已提交，清掉本题草稿，避免切回来重复出现
+    }
     updateProgress();
     setBusy(true);
+    state.voiceSubmitting = true;
+    updateVoiceAnswerButton();
 
     try {
       var payload = {
@@ -1082,14 +1111,27 @@
       var data = await postJSON(ENDPOINTS.chat, payload);
       var followUp = data && typeof data.followUp === 'string' ? data.followUp.trim() : '';
       pushMessage('ai', followUp || '面试官没有额外追问，你可以补充要点，或进入下一题。');
-      if (state.voiceMode && followUp) {
-        speakText(followUp); // 语音模式下朗读追问，字幕仍保留在气泡里
+
+      if (state.voiceMode) {
+        if (followUp) {
+          setVoiceState('AI 正在追问…', 'busy');
+          speakText(followUp); // 语音模式下朗读追问，字幕仍保留在气泡里
+        } else {
+          setVoiceState('AI 没有额外追问，可点「下一题」继续。', '');
+        }
       }
+      return true;
     } catch (err) {
       var code = err && err.code ? '（' + err.code + '）' : '';
       pushMessage('error', 'AI 追问请求失败' + code + '：' + ((err && err.message) || '未知错误'));
+      if (state.voiceMode) {
+        setVoiceState('提交失败，可重试或切换到纯文字模式。', 'error');
+      }
+      return false;
     } finally {
       setBusy(false);
+      state.voiceSubmitting = false;
+      updateVoiceAnswerButton();
     }
   }
 
@@ -1160,6 +1202,8 @@
     clearPrepState(); // 重新选岗位/重新面试时清空准备状态
     setVoiceMode(false); // 重新选岗位后回到纯文字模式
     haltSpeech();
+    haltVoiceAnswer();
+    haltVoice();
     setBusy(false);
   }
 
@@ -1256,7 +1300,9 @@
     var isLast = state.index >= state.questions.length - 1;
 
     el('btn-submit').disabled = value;
-    el('btn-submit').textContent = value ? '提交中…' : '提交回答';
+    el('btn-submit').textContent = value
+      ? '提交中…'
+      : (hasPendingFollowUp() ? '继续追问' : '提交回答');
     el('btn-finish').disabled = value;
     el('btn-next').disabled = value || isLast;
     el('btn-prev').disabled = value || state.index <= 0;
@@ -1568,6 +1614,9 @@
     if (ttsCursor >= ttsQueue.length) {
       ttsUtterance = null;
       updateTtsControls();
+      if (state.voiceMode && state.voiceSupported) {
+        setVoiceState('朗读完毕，可点「开始语音回答」。', '');
+      }
       return;
     }
 
@@ -1644,9 +1693,222 @@
     speakText(q && q.question);
   }
 
+  /* ===== 纯语音模式：只读字幕 + 识别后自动提交 ===== */
+  var voiceAnswerSession = 0;
+  var voiceAnswerRec = null;
+
+  function setVoiceState(text, variant) {
+    var node = el('voice-state');
+    if (!node) {
+      return;
+    }
+    node.className = 'voice-state' + (variant ? ' voice-state--' + variant : '');
+    node.textContent = text || '';
+  }
+
+  function setVoiceTranscript(text) {
+    var box = el('voice-transcript');
+    if (!box) {
+      return;
+    }
+    var value = asText(text, '').trim();
+    box.textContent = value || '（正在识别…）';
+    box.hidden = false;
+  }
+
+  function hideVoiceTranscript() {
+    var box = el('voice-transcript');
+    if (box) {
+      box.hidden = true;
+      box.textContent = '';
+    }
+  }
+
+  function updateVoiceAnswerButton() {
+    var btn = el('btn-voice-answer');
+    if (!btn) {
+      return;
+    }
+    btn.textContent = state.listening ? '停止回答' : '开始语音回答';
+    btn.disabled = !!state.voiceSubmitting || !state.voiceMode;
+  }
+
+  /** 文本模式 ↔ 纯语音模式的显隐切换 */
+  function applyModeUI() {
+    var voice = !!state.voiceMode;
+    var label = el('answer-label');
+    var input = el('answer-input');
+    var voiceWrap = el('btn-voice') ? el('btn-voice').parentNode : null;
+    var submitBtn = el('btn-submit');
+    var textTip = document.querySelector('#answer-box .answer-tip');
+    var panel = el('voice-panel');
+
+    if (label) {
+      label.hidden = voice;
+    }
+    if (input) {
+      input.hidden = voice;
+    }
+    if (voiceWrap) {
+      voiceWrap.hidden = true; // 文本模式的语音输入按钮与状态不再展示
+    }
+    if (submitBtn) {
+      submitBtn.hidden = voice;
+    }
+    if (textTip) {
+      textTip.hidden = voice;
+    }
+    if (panel) {
+      panel.hidden = !voice;
+    }
+    updateVoiceAnswerButton();
+  }
+
+  /** 停止语音回答的识别，并让旧回调失效 */
+  function haltVoiceAnswer() {
+    voiceAnswerSession += 1;
+    if (voiceAnswerRec) {
+      try {
+        voiceAnswerRec.abort();
+      } catch (e) {
+        /* 忽略中止异常 */
+      }
+    }
+    voiceAnswerRec = null;
+    state.listening = false;
+    updateVoiceAnswerButton();
+  }
+
+  function toggleVoiceAnswer() {
+    if (state.voiceSubmitting) {
+      return;
+    }
+    if (state.listening && voiceAnswerRec) {
+      try {
+        voiceAnswerRec.stop(); // 主动结束，仍走 onend 自动提交
+      } catch (e) {
+        /* 忽略停止异常 */
+      }
+      return;
+    }
+    startVoiceAnswer();
+  }
+
+  function startVoiceAnswer() {
+    if (!state.voiceMode || state.voiceSubmitting) {
+      return;
+    }
+    var Ctor = getRecognitionCtor();
+    if (!Ctor) {
+      setVoiceState('当前浏览器不支持语音识别，请切换到纯文字模式作答。', 'error');
+      return;
+    }
+
+    haltSpeech(); // 先停播报，避免把播报内容录进回答
+    haltVoice();  // 清掉可能残留的文本识别
+    haltVoiceAnswer();
+
+    var session = voiceAnswerSession;
+    var rec;
+    try {
+      rec = new Ctor();
+    } catch (e) {
+      setVoiceState('语音识别初始化失败，请重试或切换到纯文字模式。', 'error');
+      return;
+    }
+
+    voiceAnswerRec = rec;
+    var finalText = '';
+    var hadError = false;
+
+    rec.lang = 'zh-CN';
+    rec.continuous = false;
+    rec.interimResults = true;
+    rec.maxAlternatives = 1;
+
+    rec.onstart = function () {
+      if (session !== voiceAnswerSession) {
+        return;
+      }
+      state.listening = true;
+      updateVoiceAnswerButton();
+      setVoiceState('正在聆听，请回答…', 'listening');
+      setVoiceTranscript('');
+    };
+
+    rec.onresult = function (event) {
+      if (session !== voiceAnswerSession) {
+        return; // 已切题/已停止，旧识别不得写入新题
+      }
+      var interim = '';
+      for (var i = event.resultIndex; i < event.results.length; i++) {
+        var result = event.results[i];
+        var piece = result && result[0] ? result[0].transcript || '' : '';
+        if (result.isFinal) {
+          finalText += piece;
+        } else {
+          interim += piece;
+        }
+      }
+      setVoiceTranscript((finalText + interim).trim());
+    };
+
+    rec.onerror = function (event) {
+      if (session !== voiceAnswerSession) {
+        return;
+      }
+      hadError = true;
+      var code = (event && event.error) || '';
+      if (code === 'not-allowed' || code === 'service-not-allowed') {
+        setVoiceState('麦克风权限被拒绝，请允许后重试，或切换到纯文字模式。', 'error');
+      } else if (code === 'audio-capture') {
+        setVoiceState('未检测到麦克风，请检查设备，或切换到纯文字模式。', 'error');
+      } else if (code === 'no-speech') {
+        setVoiceState('未检测到语音，请重试。', 'error');
+      } else if (code === 'aborted') {
+        /* 主动停止或切题，忽略 */
+      } else {
+        setVoiceState('语音识别失败（' + (code || '未知错误') + '），请重试或切换到纯文字模式。', 'error');
+      }
+    };
+
+    rec.onend = function () {
+      if (session !== voiceAnswerSession) {
+        return;
+      }
+      state.listening = false;
+      voiceAnswerRec = null;
+      updateVoiceAnswerButton();
+      if (hadError) {
+        return;
+      }
+      var text = finalText.trim();
+      if (!text) {
+        setVoiceState('未检测到语音，请重试。', 'error');
+        return;
+      }
+      setVoiceState('正在提交…', 'busy');
+      sendAnswer(text); // 自动提交，answer 使用识别文本
+    };
+
+    try {
+      rec.start();
+      setVoiceState('正在聆听，请回答…', 'listening');
+      setVoiceTranscript('');
+      updateVoiceAnswerButton();
+    } catch (e) {
+      hadError = true;
+      voiceAnswerRec = null;
+      state.listening = false;
+      updateVoiceAnswerButton();
+      setVoiceState('语音识别启动失败，请重试或切换到纯文字模式。', 'error');
+    }
+  }
+
   function setVoiceMode(enabled) {
     var next = !!enabled;
     if (state.voiceMode === next) {
+      applyModeUI();
       updateVoiceModeUI();
       return;
     }
@@ -1654,22 +1916,42 @@
 
     if (!next) {
       haltSpeech();
+      haltVoiceAnswer();
+      haltVoice();
+      setVoiceState('', '');
       setTtsStatus('', '');
+      applyModeUI();
+      var input = el('answer-input');
+      if (input) {
+        input.value = state.drafts[state.index] || ''; // 恢复纯文字草稿
+      }
     } else {
+      saveCurrentQuestionState(); // 先保存草稿
+      var textInput = el('answer-input');
+      if (textInput) {
+        textInput.value = ''; // 隐藏的文本不混入语音回答
+      }
+      hideVoiceTranscript();
+      applyModeUI();
+
       if (!ttsSupported) {
-        setTtsStatus('当前浏览器不支持语音播报，可继续文字作答。', 'error');
+        setTtsStatus('当前浏览器不支持语音播报，题目将以文字显示。', 'error');
       } else {
         initTtsVoices();
         if (!ttsVoices.length) {
           refreshTtsVoices();
         }
-        if (!state.voiceSupported) {
-          setTtsStatus('当前浏览器不支持语音识别，可听题后用文字作答。', 'error');
-        } else if (!ttsVoice) {
+        if (!ttsVoice) {
           setTtsStatus('未检测到中文音色，将使用系统默认音色，建议使用 Edge。', 'warn');
         } else {
           setTtsStatus('', '');
         }
+      }
+
+      if (!state.voiceSupported) {
+        setVoiceState('当前浏览器不支持语音识别，请切换到纯文字模式作答。', 'error');
+      } else {
+        setVoiceState('AI 正在提问…', '');
       }
       speakCurrentQuestion();
     }
@@ -1870,6 +2152,9 @@
     if (state.busy) {
       return;
     }
+    haltSpeech();      // 结束前停止播报
+    haltVoiceAnswer(); // 结束前停止语音回答识别
+    haltVoice();
     keepTypedAnswer();
 
     var answers = state.questions
@@ -3405,6 +3690,10 @@
     });
     el('btn-mode-voice').addEventListener('click', function () {
       setVoiceMode(true);
+    });
+    el('btn-voice-answer').addEventListener('click', toggleVoiceAnswer);
+    el('btn-voice-fallback').addEventListener('click', function () {
+      setVoiceMode(false);
     });
     el('btn-tts-stop').addEventListener('click', function () {
       haltSpeech();
