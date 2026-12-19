@@ -147,11 +147,13 @@ public final class ModelReportParser {
             if (!item.isObject()) {
                 throw new IllegalArgumentException("evidence[" + i + "] 必须是 JSON 对象");
             }
+            // 单条 evidence 的文本字段允许缺失或为空，由 AiClient 逐题补齐；
+            // 但字段一旦出现，类型必须是字符串，避免把结构错误静默吞掉。
             for (String field : EVIDENCE_TEXT_FIELDS) {
                 JsonNode value = item.get(field);
-                if (value == null || !value.isTextual() || value.asText().isBlank()) {
+                if (value != null && !value.isNull() && !value.isTextual()) {
                     throw new IllegalArgumentException(
-                            "evidence[" + i + "]." + field + " 必须是非空字符串");
+                            "evidence[" + i + "]." + field + " 必须是字符串");
                 }
             }
             JsonNode source = item.get("source");
