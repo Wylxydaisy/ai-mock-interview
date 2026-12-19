@@ -111,4 +111,11 @@ class ModelReportParserTest {
         Map<?, ?> item = (Map<?, ?>) evidence.get(0);
         assertFalse(item.containsKey("reason"));
     }
+    @Test
+    void rejectsNonPositiveEvidenceQuestionIndex() {
+        String json = VALID_JSON.replace("\"question\": \"HashMap 的底层实现是什么？\"",
+                "\"questionIndex\": 0, \"question\": \"HashMap 的底层实现是什么？\"");
+        assertThrows(IllegalArgumentException.class,
+                () -> ModelReportParser.parseAndValidate(json, mapper));
+    }
 }
