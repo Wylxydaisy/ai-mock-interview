@@ -1696,6 +1696,15 @@
     return { text: text, ok: false };
   }
 
+  /** 单题结论徽标：pass 答对 / partial 部分正确 / fail 答错或未答；无结论（旧报告、本地补齐）不显示 */
+  function verdictInfo(value) {
+    var v = asText(value, '').trim().toLowerCase();
+    if (v === 'pass') return { key: 'pass', text: '回答正确', pass: true };
+    if (v === 'partial') return { key: 'partial', text: '部分正确', pass: false };
+    if (v === 'fail') return { key: 'fail', text: '答错 / 未答', pass: false };
+    return null;
+  }
+
   /** 单题建议只使用本题字段；不再拿总体建议的第一条填充所有卡片 */
   function evidenceAdvice(item) {
     var direct = asText(item.suggestion, '') || asText(item.advice, '') || asText(item.improvement, '');
@@ -1785,8 +1794,10 @@
     list.className = 'evidence-list';
 
     items.forEach(function (item, index) {
+      var verdict = verdictInfo(item.verdict);
+      var isPass = !!(verdict && verdict.pass);
       var card = document.createElement('article');
-      card.className = 'evidence-card';
+      card.className = 'evidence-card' + (isPass ? ' evidence-card--pass' : '');
 
       var headRow = document.createElement('div');
       headRow.className = 'evidence-head';
@@ -1798,6 +1809,14 @@
 
       var weak = weakPointInfo(item.weakPoint);
       var knowledge = knowledgeInfo(item.knowledge);
+
+      // 结论徽标：让“答对”和“答错”一眼可分，答对的题不再显示扣分理由/薄弱点/建议
+      if (verdict) {
+        var verdictNode = document.createElement('span');
+        verdictNode.className = 'evidence-verdict evidence-verdict--' + verdict.key;
+        verdictNode.textContent = verdict.text;
+        headRow.appendChild(verdictNode);
+      }
 
       // 专项复练：优先按薄弱点（即 point）筛同类题；薄弱点为“无”时退回到本题考点
       var practiceBtn = document.createElement('button');
@@ -1822,14 +1841,27 @@
       headRow.appendChild(practiceBtn);
       card.appendChild(headRow);
 
-      // 证据链：原话 → 扣分理由 → 薄弱点 → 命中知识 → 建议
-      var rows = [
-        ['1 原话', asText(item.quote, '（未记录原话）'), 'quote'],
-        ['2 扣分理由', asText(item.reason, '（未提供理由）'), 'reason'],
-        ['3 薄弱点', weak.text, weak.ok ? 'ok' : 'weak'],
-        ['4 命中知识', knowledge.text, knowledge.ok ? 'muted' : 'knowledge'],
-        ['5 建议', evidenceAdvice(item), 'advice']
-      ];
+      // 证据链：答对时是 原话 → 得分依据 →（确有薄弱点才展示）→ 命中知识，不再出现“扣分理由”和“补充复习建议”；
+      // 部分正确 / 答错时保持原来的 原话 → 扣分理由 → 薄弱点 → 命中知识 → 建议
+      var rows = [];
+      var rowNo = 1;
+      rows.push([(rowNo++) + ' 原话', asText(item.quote, '（未记录原话）'), 'quote']);
+      rows.push([(rowNo++) + (isPass ? ' 得分依据' : ' 扣分理由'), asText(item.reason, '（未提供理由）'), 'reason']);
+      if (isPass) {
+        // 答对但模型仍指出具体薄弱点时如实展示，不隐藏
+        if (weak.point) rows.push([(rowNo++) + ' 薄弱点', weak.text, 'weak']);
+      } else {
+        rows.push([(rowNo++) + ' 薄弱点', weak.text, weak.ok ? 'ok' : 'weak']);
+      }
+      rows.push([(rowNo++) + ' 命中知识', knowledge.text, knowledge.ok ? 'muted' : 'knowledge']);
+      if (isPass) {
+        var passAdvice = asText(item.suggestion, '').trim();
+        if (passAdvice && passAdvice !== '无' && passAdvice !== '无。' && passAdvice !== '暂无') {
+          rows.push([(rowNo++) + ' 建议', passAdvice, 'advice']);
+        }
+      } else {
+        rows.push([(rowNo++) + ' 建议', evidenceAdvice(item), 'advice']);
+      }
 
       rows.forEach(function (row) {
         var rowNode = document.createElement('div');

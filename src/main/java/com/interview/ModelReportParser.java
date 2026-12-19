@@ -14,7 +14,7 @@ public final class ModelReportParser {
     private static final List<String> SCORE_FIELDS = List.of("technical", "depth", "logic", "match");
     private static final List<String> TEXT_LIST_FIELDS = List.of("highlights", "weaknesses", "suggestions");
     private static final List<String> EVIDENCE_TEXT_FIELDS =
-            List.of("question", "quote", "reason", "weakPoint", "knowledge", "suggestion");
+            List.of("question", "quote", "verdict", "reason", "weakPoint", "knowledge", "suggestion");
 
     private ModelReportParser() {}
 
@@ -165,5 +165,38 @@ public final class ModelReportParser {
                 throw new IllegalArgumentException("evidence[" + i + "].source 必须是字符串");
             }
         }
+    }
+
+    /**
+     * 解析模型对“单道题”返回的 evidence JSON 对象（逐题调用用）。
+     * 字段允许缺失（由 AiClient 补齐），但一旦出现类型必须正确。
+     */
+    public static Map<String, Object> parseEvidenceItem(String content, ObjectMapper mapper) {
+        if (content == null || content.isBlank()) {
+            throw new IllegalArgumentException("模型返回内容为空");
+        }
+        if (mapper == null) {
+            throw new IllegalArgumentException("ObjectMapper 不能为空");
+        }
+        final JsonNode root;
+        try {
+            root = mapper.readTree(extractJson(content));
+        } catch (JsonProcessingException e) {
+            throw new IllegalArgumentException("模型返回不是合法 JSON: " + e.getOriginalMessage(), e);
+        }
+        if (root == null || !root.isObject()) {
+            throw new IllegalArgumentException("单题 evidence 的根节点必须是 JSON 对象");
+        }
+        for (String field : EVIDENCE_TEXT_FIELDS) {
+            JsonNode value = root.get(field);
+            if (value != null && !value.isNull() && !value.isTextual()) {
+                throw new IllegalArgumentException("evidence." + field + " 必须是字符串");
+            }
+        }
+        JsonNode questionIndex = root.get("questionIndex");
+        if (questionIndex != null && (!questionIndex.isIntegralNumber() || questionIndex.intValue() < 1)) {
+            throw new IllegalArgumentException("evidence.questionIndex 必须是正整数");
+        }
+        return mapper.convertValue(root, new TypeReference<LinkedHashMap<String, Object>>() {});
     }
 }

@@ -677,6 +677,35 @@ body {
   margin-bottom: 12px;
 }
 
+/* 答对的题：卡片左侧改绿色，与答错（默认强调色/红色薄弱点）区分 */
+.evidence-card--pass {
+  border-left-color: var(--ok);
+}
+
+.evidence-verdict {
+  flex-shrink: 0;
+  padding: 2px 10px;
+  font-size: 13px;
+  font-weight: 600;
+  border-radius: 999px;
+  white-space: nowrap;
+}
+
+.evidence-verdict--pass {
+  color: var(--ok);
+  background: #e8f5ef;
+}
+
+.evidence-verdict--partial {
+  color: var(--warn);
+  background: var(--warn-soft);
+}
+
+.evidence-verdict--fail {
+  color: var(--danger);
+  background: var(--danger-soft);
+}
+
 .evidence-row {
   display: grid;
   grid-template-columns: 110px 1fr;

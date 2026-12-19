@@ -136,4 +136,61 @@ class ModelReportParserTest {
         assertThrows(IllegalArgumentException.class,
                 () -> ModelReportParser.parseAndValidate(json, mapper));
     }
+
+    @Test
+    void parsesSingleQuestionEvidenceItem() {
+        String json = "{\"questionIndex\":2,\"question\":\"String 为什么不可变？\",\"quote\":\"final 修饰\","
+                + "\"reason\":\"未提到常量池\",\"weakPoint\":\"常量池\",\"knowledge\":\"k-java-003 String 为什么不可变\","
+                + "\"suggestion\":\"补充常量池复用的好处\"}";
+        Map<String, Object> item = ModelReportParser.parseEvidenceItem(json, mapper);
+        assertEquals(2, ((Number) item.get("questionIndex")).intValue());
+        assertEquals("未提到常量池", item.get("reason"));
+        assertEquals("补充常量池复用的好处", item.get("suggestion"));
+    }
+
+    @Test
+    void rejectsNonObjectSingleEvidenceItem() {
+        assertThrows(IllegalArgumentException.class,
+                () -> ModelReportParser.parseEvidenceItem("[{\"reason\":\"x\"}]", mapper));
+    }
+
+    @Test
+    void rejectsNonStringFieldInSingleEvidenceItem() {
+        assertThrows(IllegalArgumentException.class,
+                () -> ModelReportParser.parseEvidenceItem("{\"reason\": 123}", mapper));
+    }
+
+    @Test
+    void parsesSingleEvidenceVerdict() {
+        String json = "{\"questionIndex\":1,\"question\":\"HashMap 的底层实现是什么？\",\"quote\":\"数组加链表\","
+                + "\"verdict\":\"pass\",\"reason\":\"答出了数组加链表和红黑树转换\",\"weakPoint\":\"无\","
+                + "\"knowledge\":\"k-java-005 HashMap\",\"suggestion\":\"无\"}";
+        Map<String, Object> item = ModelReportParser.parseEvidenceItem(json, mapper);
+        assertEquals("pass", item.get("verdict"));
+        assertEquals("无", item.get("weakPoint"));
+    }
+
+    @Test
+    void rejectsNonStringVerdict() {
+        assertThrows(IllegalArgumentException.class,
+                () -> ModelReportParser.parseEvidenceItem("{\"verdict\": 1}", mapper));
+    }
+
+    @Test
+    void normalizesVerdictForCorrectAndIncorrectAnswers() {
+        // 模型明确给出 pass，且 weakPoint/suggestion 为“无” → 保持 pass
+        assertEquals("pass", AiClient.normalizeVerdict("pass", "无", "无", "数组加链表加红黑树"));
+        // 模型用中文同义写法 → 仍识别为 pass
+        assertEquals("pass", AiClient.normalizeVerdict("正确", "无", "无", "回答内容"));
+        // 模型说 pass 但 weakPoint 仍有具体薄弱点 → 降级为 partial，避免“答对”却带扣分词
+        assertEquals("partial", AiClient.normalizeVerdict("pass", "常量池复用", "无", "回答内容"));
+        // 模型没给 verdict，但 weakPoint 和 suggestion 都是“无” → 推断为 pass
+        assertEquals("pass", AiClient.normalizeVerdict("", "无", "无", "回答内容"));
+        // 模型没给 verdict，weakPoint 有内容 → partial
+        assertEquals("partial", AiClient.normalizeVerdict("", "常量池", "无", "回答内容"));
+        // 空白回答 → fail
+        assertEquals("fail", AiClient.normalizeVerdict("", "未评估", "补充复习", "   "));
+        // 模型明确判错 → 保留 fail
+        assertEquals("fail", AiClient.normalizeVerdict("fail", "无", "无", "HashMap 是数组"));
+    }
 }

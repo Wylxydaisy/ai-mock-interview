@@ -244,5 +244,172 @@
     ],
     "content": "前端路由在不刷新页面的前提下，根据 URL 的变化切换视图，是单页应用（SPA）的基础，常见有 hash 和 history 两种模式。",
     "answer": "hash 模式：URL 中 # 后面的内容变化不会向服务器发请求，通过监听 hashchange 事件切换视图，兼容性好，不需要服务器配置；history 模式：使用 pushState 和 replaceState 修改地址，监听 popstate 事件，URL 更美观，但刷新页面或直接访问子路径时，服务器会收到该路径的请求，需要配置回退到 index.html，否则返回 404；pushState 本身不会触发 popstate。"
+  },
+  {
+    "id": "k-web-016",
+    "topic": "HTML",
+    "title": "HTML、CSS、JavaScript 的分工",
+    "keywords": [
+      "各自的作用",
+      "结构、表现、行为",
+      "HTML、CSS、JavaScript"
+    ],
+    "content": "HTML 定义页面结构（内容骨架），CSS 控制表现（样式与布局），JavaScript 负责行为（交互与逻辑）。三者分离、各司其职，共同构成网页。",
+    "answer": "HTML 用标签描述语义和结构；CSS 负责视觉样式、布局与响应式；JavaScript 操作 DOM、处理事件，实现交互与数据请求。代码上应做到结构、样式、行为分离：HTML 不写内联样式和 onclick，CSS 不依赖 DOM 结构，JS 通过选择器与事件绑定交互。"
+  },
+  {
+    "id": "k-web-017",
+    "topic": "浏览器",
+    "title": "DOM 与 BOM 的区别",
+    "keywords": [
+      "DOM 和 BOM",
+      "DOM与BOM",
+      "BOM",
+      "文档对象模型",
+      "浏览器对象模型"
+    ],
+    "content": "DOM（文档对象模型）把 HTML 映射成节点树，提供 document 相关的 API 操作页面内容；BOM（浏览器对象模型）以 window 为核心，操作浏览器窗口、地址栏、历史、屏幕、存储和定时器。DOM 有 W3C 规范，BOM 没有统一标准。",
+    "answer": "DOM 是文档对象模型，核心是 document，负责获取/修改页面元素、节点与事件；BOM 是浏览器对象模型，核心是 window，提供 location、history、navigator、screen、setTimeout、localStorage 等浏览器能力。关系：document 也是 window 的属性（window.document）；DOM 属于 BOM 运行环境的一部分。"
+  },
+  {
+    "id": "k-web-018",
+    "topic": "HTML",
+    "title": "HTML 语义化",
+    "keywords": [
+      "语义化",
+      "header",
+      "nav",
+      "main",
+      "footer",
+      "article",
+      "section",
+      "aside",
+      "SEO",
+      "无障碍",
+      "label",
+      "alt"
+    ],
+    "content": "语义化是用有含义的标签表达页面结构（header、nav、main、article、section、aside、footer 等），而不是全部用 div 加 class。",
+    "answer": "好处：代码可读、便于团队维护、利于 SEO 收录、屏幕阅读器等无障碍工具能正确识别、移动端解析更友好。实践：页面主体用 header/nav/main/section/article/footer 等标签；表单用 label 与输入框关联；图片写 alt；标题按 h1 到 h6 层级使用不跳级；避免 div 堆砌和无意义 class。"
+  },
+  {
+    "id": "k-web-019",
+    "topic": "JavaScript",
+    "title": "常用数组方法与 map/forEach 的区别",
+    "keywords": [
+      "数组方法",
+      "map",
+      "forEach",
+      "filter",
+      "reduce",
+      "find",
+      "slice",
+      "splice",
+      "some",
+      "every"
+    ],
+    "content": "map 遍历并返回等长新数组；forEach 只遍历没有返回值，不能链式调用；filter 过滤；reduce 聚合；find/findIndex 查找；some/every 判断；slice 不改变原数组，splice 会修改原数组。",
+    "answer": "map 返回新数组可链式调用；forEach 无返回值，只用于副作用（打印、调接口）；filter 返回满足条件的元素；reduce 做累加、聚合或对象转换；find/findIndex 查找第一个匹配项；some/every 判断是否存在或是否全部满足；slice 截取返回新数组，splice 直接修改原数组；concat 合并；includes 判断是否包含。"
+  },
+  {
+    "id": "k-web-020",
+    "topic": "网络",
+    "title": "WebSocket 与 HTTP 的区别",
+    "keywords": [
+      "WebSocket",
+      "长连接",
+      "全双工",
+      "心跳",
+      "SSE",
+      "轮询"
+    ],
+    "content": "HTTP 是请求-响应模式，服务端不能主动推送；WebSocket 通过一次 HTTP 握手升级（Upgrade）后建立全双工长连接，双方可随时主动发消息，开销小、延迟低。",
+    "answer": "区别：HTTP 短连接、无状态、请求-响应，必须由客户端发起；WebSocket 一次握手后保持长连接，支持双向通信，适合聊天、实时通知、协同编辑、行情推送。工程上要处理心跳保活与断线重连；简单单向推送可用 SSE 或轮询；WebSocket 需要服务端支持协议升级，跨域与鉴权也要单独处理。"
+  },
+  {
+    "id": "k-web-021",
+    "topic": "工程化",
+    "title": "前端性能优化的常见手段",
+    "keywords": [
+      "性能优化",
+      "首屏",
+      "FCP",
+      "LCP",
+      "懒加载",
+      "虚拟列表",
+      "骨架屏",
+      "防抖节流",
+      "代码分割",
+      "CDN"
+    ],
+    "content": "前端性能优化分网络、渲染、代码三层：减少请求、压缩资源、CDN、缓存；减少重排重绘、长列表虚拟化、骨架屏；代码分割、按需加载、防抖节流。",
+    "answer": "网络层：减少请求数、合并压缩资源、开启 gzip/brotli、用 CDN、加 HTTP 缓存、图片懒加载与 WebP。渲染层：减少重排重绘、长列表用虚拟滚动、加骨架屏、用 CSS 动画。代码层：路由懒加载、按需引入、Tree Shaking、防抖节流、避免不必要渲染。指标看 FCP、LCP、TTI，用 Lighthouse 与 Performance 面板先测量再优化。"
+  },
+  {
+    "id": "k-web-022",
+    "topic": "工程化",
+    "title": "线上白屏的排查思路",
+    "keywords": [
+      "白屏",
+      "排查",
+      "控制台",
+      "Network",
+      "sourcemap",
+      "publicPath",
+      "404"
+    ],
+    "content": "白屏通常是 JS 报错中断渲染、资源加载失败或接口异常导致，先看控制台与 Network 面板定位。",
+    "answer": "先打开控制台看报错，再看 Network 面板确认资源 404、跨域或超时。常见原因：打包 publicPath 配错、CDN 域名或证书异常、低版本浏览器不支持新语法、history 路由刷新时服务端缺 fallback、异步组件加载失败、接口挂了导致首屏无数据。用 sourcemap 还原报错堆栈，接入 window.onerror / unhandledrejection 与监控平台收集日志，补错误兜底与降级页面。"
+  },
+  {
+    "id": "k-web-023",
+    "topic": "框架",
+    "title": "Vue 与 React 的响应式原理区别",
+    "keywords": [
+      "响应式原理",
+      "响应式",
+      "Object.defineProperty",
+      "Proxy",
+      "setState",
+      "数据劫持",
+      "双向绑定"
+    ],
+    "content": "Vue2 用 Object.defineProperty 劫持属性的 getter/setter 做依赖收集；Vue3 改用 Proxy 代理整个对象；React 以不可变数据为前提，通过 setState 触发重新渲染，再用虚拟 DOM diff 更新视图。",
+    "answer": "Vue2：Object.defineProperty 递归劫持 data，依赖收集 + Watcher 自动更新，缺点是无法监听新增/删除属性和数组下标，需要 Vue.set。Vue3：Proxy 代理整个对象，能监听增删和数组操作，通过 Track/Trigger 收集与触发依赖。React：单向数据流，setState/useState 标记组件需要更新，重新执行函数组件生成新的虚拟 DOM 树，再 diff 后提交真实 DOM；靠 memo/useMemo/shouldComponentUpdate 避免多余渲染。"
+  },
+  {
+    "id": "k-web-024",
+    "topic": "框架",
+    "title": "Vue 与 React 的组件通信方式",
+    "keywords": [
+      "组件通信",
+      "父子组件",
+      "兄弟组件",
+      "props",
+      "emit",
+      "provide",
+      "inject",
+      "Context",
+      "状态提升",
+      "Vuex",
+      "Pinia",
+      "Redux"
+    ],
+    "content": "Vue：父传子 props，子传父 emit 自定义事件，跨层级 provide/inject，全局状态用 Vuex/Pinia；React：父传子 props，子传父靠回调，兄弟组件状态提升，跨层用 Context，全局用 Redux/Zustand。",
+    "answer": "Vue：父→子 props；子→父 $emit 自定义事件（v-model 双向绑定）；跨层级用 provide/inject；兄弟组件可通过父组件中转或全局状态（Vuex/Pinia），事件总线简单但要记得销毁监听。React：父→子 props；子→父靠父组件传回调；兄弟组件把共享状态提升到共同父级（lifting state up）；跨层级用 Context；大型项目用 Redux/Zustand 管理状态。"
+  },
+  {
+    "id": "k-web-025",
+    "topic": "CSS",
+    "title": "Grid 与 Flex 布局的区别",
+    "keywords": [
+      "Grid",
+      "Grid 布局",
+      "Grid 常用属性",
+      "二维布局",
+      "grid-template"
+    ],
+    "content": "Flex 是一维布局（沿主轴排布一行或一列），适合组件内部对齐与自适应分配；Grid 是二维布局（行和列同时控制），适合整体页面骨架与卡片网格。",
+    "answer": "Flex：display:flex；flex-direction 定主轴；justify-content 主轴对齐；align-items 交叉轴对齐；flex-wrap 换行；flex-grow/shrink/basis 控制伸缩；适合导航栏、工具栏、居中。Grid：display:grid；grid-template-columns / grid-template-rows 定义行列；gap 设间隔；grid-template-areas 命名区域；fr 单位分配剩余空间；repeat/auto-fit/minmax 做响应式网格。区别：Flex 一维、内容驱动；Grid 二维、布局先行；实际常组合：Grid 搭骨架，Flex 排内部。"
   }
 ]
