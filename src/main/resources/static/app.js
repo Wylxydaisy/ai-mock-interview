@@ -286,6 +286,9 @@
 
   /* ===== 视图一点五：面试准备（简历与岗位匹配，轻量版） ===== */
   var RESUME_LIMIT = 1200;
+  var RESUME_WINDOW = 10; // 关键词前后各取约 10 个字符判断否定/熟练度
+  var RESUME_NEGATIONS = ['不会', '没有', '无', '未', '不熟悉', '不了解', '没用过', '没做过', '缺乏', '零基础', '暂无', '无经验', '未接触'];
+  var RESUME_EXPERIENCE = ['精通', '熟练', '掌握', '熟悉', '了解', '接触过', '项目', '实习', '负责', '主导', '使用', '开发'];
   var PREP_SAMPLES = {
     java: '负责公司订单系统的后端开发：使用 Spring Boot 编写 REST 接口，用 MyBatis 操作 MySQL，做过慢查询与索引优化，并用 Redis 缓存热点数据；用线程池处理批量任务，排查过一次 JVM 频繁 GC 的问题，最终通过调整堆参数和对象复用解决。',
     web: '负责后台管理系统的前端开发：使用 Vue 3 + Vue Router + Pinia 搭建页面，封装通用表格与表单组件；做过长列表虚拟滚动首屏优化，处理过跨域与白屏排查，熟悉 Flex 布局、响应式适配和组件通信。'
@@ -350,33 +353,114 @@
     return 'none';
   }
 
-  /** 只按简历关键词标注信息量，不下能力结论 */
+  function hasAnyWord(text, words) {
+    for (var i = 0; i < words.length; i++) {
+      if (words[i] && text.indexOf(words[i]) >= 0) {
+        return true;
+      }
+    }
+    return false;
+  }
+
+  var RESUME_BREAKS = /[，。；、！？,.;!?\n\r]/;
+
+  /** 取关键词前后约 10 字上下文，遇到标点即停，避免把下一句的否定词算进来 */
+  function contextWindow(text, at, length) {
+    var start = at;
+    var left = 0;
+    while (start > 0 && left < RESUME_WINDOW) {
+      if (RESUME_BREAKS.test(text.charAt(start - 1))) {
+        break;
+      }
+      start -= 1;
+      left += 1;
+    }
+    var end = at + length;
+    var right = 0;
+    while (end < text.length && right < RESUME_WINDOW) {
+      if (RESUME_BREAKS.test(text.charAt(end))) {
+        break;
+      }
+      end += 1;
+      right += 1;
+    }
+    return text.slice(start, end);
+  }
+
+  /**
+   * 只按简历关键词标注信息量，不下能力结论。
+   * 每个关键词的出现位置取前后约 10 字窗口：窗口内有否定词则不计为肯定命中，
+   * 并单独记录，避免「不会 MySQL」被算成证据。
+   */
   function analyzeResume(jobId, text) {
     var model = JOB_MODELS[jobId];
     if (!model || !Array.isArray(model.dimensions)) {
       return [];
     }
     var lower = String(text || '').toLowerCase();
+
     return model.dimensions.map(function (dim, index) {
       var keywords = Array.isArray(dim[2]) ? dim[2] : [];
-      var hits = [];
+      var positive = [];   // 肯定命中的关键词（去重）
+      var negated = [];    // 命中但被否定的关键词（去重）
+      var experienced = []; // 邻近熟练度/项目经验词的肯定关键词（去重）
+
       keywords.forEach(function (kw) {
         var word = String(kw || '').toLowerCase();
-        if (word && lower.indexOf(word) >= 0 && hits.indexOf(kw) === -1) {
-          hits.push(kw);
+        if (!word) {
+          return;
+        }
+        var from = 0;
+        while (true) {
+          var at = lower.indexOf(word, from);
+          if (at < 0) {
+            break;
+          }
+          from = at + word.length;
+
+          var windowText = contextWindow(lower, at, word.length);
+
+          if (hasAnyWord(windowText, RESUME_NEGATIONS)) {
+            if (negated.indexOf(kw) === -1) {
+              negated.push(kw);
+            }
+            continue; // 该次出现不计入肯定命中
+          }
+          if (positive.indexOf(kw) === -1) {
+            positive.push(kw);
+          }
+          if (hasAnyWord(windowText, RESUME_EXPERIENCE) && experienced.indexOf(kw) === -1) {
+            experienced.push(kw);
+          }
         }
       });
+
       var status;
-      if (hits.length >= 3) {
-        status = '已有证据';
-      } else if (hits.length === 2) {
-        status = '证据不足';
-      } else if (hits.length === 1) {
-        status = '需要验证';
+      if (!negated.length) {
+        // 无否定：沿用原阈值；熟练度/项目经验词可在 2 个关键词时加强为已有证据
+        if (positive.length >= 3 || (positive.length >= 2 && experienced.length >= 2)) {
+          status = '已有证据';
+        } else if (positive.length === 2) {
+          status = '证据不足';
+        } else if (positive.length === 1) {
+          status = '需要验证';
+        } else {
+          status = '暂未提及';
+        }
+      } else if (positive.length >= 2) {
+        status = '证据不足'; // 存在否定表述，最高只能到证据不足
       } else {
-        status = '暂未提及';
+        status = '需要验证';
       }
-      return { key: String(index), name: dim[0], status: status, hits: hits };
+
+      return {
+        key: String(index),
+        name: dim[0],
+        status: status,
+        hits: positive,
+        negated: negated,
+        experienced: experienced
+      };
     });
   }
 
@@ -471,6 +555,21 @@
         ? ('命中关键词：' + hits.join('、'))
         : '简历中未出现该维度的关键词';
       li.appendChild(detail);
+
+      var negatedRaw = Array.isArray(m.negated) ? m.negated : [];
+      // 展示时去掉被更长关键词包含的项（如 MySQL 已包含 SQL），避免重复噪音
+      var negated = negatedRaw.filter(function (word) {
+        return !negatedRaw.some(function (other) {
+          return other !== word && String(other).toLowerCase().indexOf(String(word).toLowerCase()) >= 0;
+        });
+      });
+      if (negated.length) {
+        var warning = document.createElement('p');
+        warning.className = 'prep-negation';
+        warning.textContent = '否定/待验证：' + negated.join('、') +
+          ' —— 简历存在否定或缺乏经验表述，建议面试验证。';
+        li.appendChild(warning);
+      }
 
       list.appendChild(li);
     });

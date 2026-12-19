@@ -1343,6 +1343,19 @@ body {
   word-break: break-word;
 }
 
+.prep-negation {
+  margin: 6px 0 0;
+  padding: 6px 10px;
+  font-size: 12px;
+  line-height: 1.6;
+  color: var(--warn);
+  background: var(--warn-soft);
+  border: 1px solid #f3dfae;
+  border-radius: 8px;
+  word-break: break-word;
+  overflow-wrap: anywhere;
+}
+
 .prep-plan-list {
   margin: 0 0 12px;
   padding-left: 20px;
