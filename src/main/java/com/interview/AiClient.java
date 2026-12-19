@@ -165,11 +165,13 @@ public class AiClient {
                 try {
                     String content = callModel(prompt);
                     rawForLog = content;
+                    log.info("[AI评分] 模型原始 JSON（截断）={}", clip(content));
                     Map<String, Object> result = ModelReportParser.parseAndValidate(content, mapper);
                     result.put("mode", "real"); // 只有真实模型返回且校验通过才标 real
-                    ensureEvidence(result, answers); // 防御：保证每道题都有 evidence，缺失的本地补齐并标来源
-                    fillKnowledge(result, job, answers); // 用知识库检索结果回填 knowledge（含补齐条目）
-                    fillReferenceAnswer(result, job, answers, bank); // 附标准解释，供前端展示参考答案
+                    ensureEvidence(result, answers); // 按题干逐题对齐；缺失题目/字段本地补齐并标来源
+                    fillKnowledge(result, job, answers); // 通过 evidence.question 找对应回答后检索
+                    fillReferenceAnswer(result, job, answers, bank); // 按 evidence.question 附标准解释
+                    log.info("[AI评分] 后端对齐后的 evidence={}", mapper.writeValueAsString(result.get("evidence")));
                     dropPlaceholders(result);
                     flagInjection(result, answers);
                     return result;
