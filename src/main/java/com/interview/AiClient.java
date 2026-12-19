@@ -216,96 +216,126 @@ public class AiClient {
     }
 
     /**
-     * 证据补齐（逐题证据是本项目卖点）：模型偶尔漏返回某些题的 evidence
-     * （如发 2 题只回 1 条），演示时"另外几题的证据呢"会当场露馅。
-     * 这里保证每道题恰好有一条 evidence，数量与题目一致、顺序对应；
-     * 模型返回的标 source=model，本地补齐的标 source=local（来源透明，答辩可主动讲这层防御）。
-     * 补齐条目的 knowledge 留空占位，交给紧随其后的 fillKnowledge 用知识库检索回填真实条目名。
+     * 将模型 evidence 与本轮 answers 按题干逐题对齐。
+     * 不使用数组位置猜测身份：未知题目、重复多余项会被丢弃；缺失题目由本地单独补齐。
+     * 同题干出现多次时，按出现次数依次匹配；如需区分同题不同轮次，应让模型返回 questionIndex。
      */
     @SuppressWarnings("unchecked")
     private void ensureEvidence(Map<String, Object> result, List<Map<String, String>> answers) {
-        if (answers == null) return;
-        Object evObj = result.get("evidence");
-        List<Object> evList = new ArrayList<>();
-        if (evObj instanceof List<?> list) {
-            for (Object o : list) if (o instanceof Map<?, ?>) evList.add(o);
+        if (answers == null) { result.put("evidence", new ArrayList<>()); return; }
+        Object raw = result.get("evidence");
+        List<Map<String, Object>> candidates = new ArrayList<>();
+        if (raw instanceof List<?> list) {
+            for (Object item : list) if (item instanceof Map<?, ?> map) candidates.add((Map<String, Object>) map);
         }
-        // 模型返回的每条标注来源 model（已有 source 的不覆盖，保持幂等）
-        for (Object o : evList) {
-            Map<String, Object> ev = (Map<String, Object>) o;
-            if (ev.get("source") == null) ev.put("source", "model");
+        log.info("[证据对齐] 模型原始 evidence 数量={}，本轮 answers 数量={}", candidates.size(), answers.size());
+        boolean[] used = new boolean[candidates.size()];
+        List<Object> aligned = new ArrayList<>();
+        for (Map<String, String> answer : answers) {
+            String expected = Objects.toString(answer.get("q"), "").trim();
+            Map<String, Object> matched = null;
+            for (int i = 0; i < candidates.size(); i++) {
+                if (used[i]) continue;
+                String actual = Objects.toString(candidates.get(i).get("question"), "").trim();
+                if (!expected.isEmpty() && normalizeQuestion(expected).equals(normalizeQuestion(actual))) {
+                    used[i] = true;
+                    matched = new LinkedHashMap<>(candidates.get(i));
+                    break;
+                }
+            }
+            if (matched == null) {
+                aligned.add(localEvidence(answer, "模型未返回本题评价，本条由后端补齐（source=local，非模型生成）"));
+                log.warn("[证据对齐] 本题未匹配到模型 evidence，已本地补齐：{}", expected);
+                continue;
+            }
+            matched.put("question", expected);
+            boolean completed = completeEvidenceFields(matched, answer);
+            if (completed) matched.put("source", "local");
+            else if (matched.get("source") == null) matched.put("source", "model");
+            aligned.add(matched);
         }
-        // 缺失的按题目顺序补齐，字段与模型结构一致，前端零改动
-        int need = answers.size() - evList.size();
-        if (need > 0) {
-            log.warn("[证据补齐] 模型返回 {} 条 evidence，题目 {} 道，本地补齐 {} 条并标 source=local",
-                    evList.size(), answers.size(), need);
-        }
-        for (int i = evList.size(); i < answers.size(); i++) {
-            Map<String, String> a = answers.get(i);
-            Map<String, Object> ev = new LinkedHashMap<>();
-            ev.put("question", a.getOrDefault("q", ""));
-            String ans = cleanAnswer(a.getOrDefault("a", ""));
-            ev.put("quote", ans.isBlank() ? "（未作答）" : (ans.length() > 40 ? ans.substring(0, 40) + "…" : ans));
-            ev.put("reason", "模型未返回本题评价，本条由后端补齐（来源 local，非模型生成）");
-            ev.put("weakPoint", "未评估");
-            ev.put("knowledge", "（待回填）");
-            ev.put("source", "local");
-            evList.add(ev);
-        }
-        result.put("evidence", evList);
+        int discarded = 0;
+        for (boolean consumed : used) if (!consumed) discarded++;
+        if (discarded > 0) log.warn("[证据对齐] 丢弃 {} 条无法对应本轮题目的多余/重复 evidence", discarded);
+        result.put("evidence", aligned);
+        log.info("[证据对齐] 完成：目标题目={}，最终 evidence={}", answers.size(), aligned.size());
     }
 
-    /** 按题目顺序，用知识库检索命中的条目回填 evidence.knowledge，保证"命中知识条目"来自知识库 */
+    private static String normalizeQuestion(String question) {
+        return question == null ? "" : question.replaceAll("\\s+", "").replace("？", "?").toLowerCase(Locale.ROOT);
+    }
+
+    private Map<String, Object> localEvidence(Map<String, String> answer, String reason) {
+        Map<String, Object> evidence = new LinkedHashMap<>();
+        String text = cleanAnswer(Objects.toString(answer.get("a"), ""));
+        evidence.put("question", Objects.toString(answer.get("q"), ""));
+        evidence.put("quote", text.isBlank() ? "（未作答）" : (text.length() > 40 ? text.substring(0, 40) + "…" : text));
+        evidence.put("reason", reason);
+        evidence.put("weakPoint", "未评估");
+        evidence.put("knowledge", "（待回填）");
+        evidence.put("source", "local");
+        return evidence;
+    }
+
+    /** 只补缺失/空白字段，不覆盖模型已经提供的有效评价。 */
+    private boolean completeEvidenceFields(Map<String, Object> evidence, Map<String, String> answer) {
+        boolean completed = false;
+        String text = cleanAnswer(Objects.toString(answer.get("a"), ""));
+        if (isBlankValue(evidence.get("quote"))) {
+            evidence.put("quote", text.isBlank() ? "（未作答）" : (text.length() > 40 ? text.substring(0, 40) + "…" : text));
+            completed = true;
+        }
+        if (isBlankValue(evidence.get("reason"))) { evidence.put("reason", "模型未提供本题评价原因，后端未生成模型结论（source=local）"); completed = true; }
+        if (isBlankValue(evidence.get("weakPoint"))) { evidence.put("weakPoint", "未评估"); completed = true; }
+        if (isBlankValue(evidence.get("knowledge"))) { evidence.put("knowledge", "（待回填）"); completed = true; }
+        return completed;
+    }
+
+    private static boolean isBlankValue(Object value) { return value == null || value.toString().isBlank(); }
+
+    /** 通过 evidence.question 对应 answers，再检索知识；不再盲目按数组下标回填。 */
     @SuppressWarnings("unchecked")
     private void fillKnowledge(Map<String, Object> result, String job, List<Map<String, String>> answers) {
         Object evObj = result.get("evidence");
         if (!(evObj instanceof List<?> list) || answers == null) return;
-        int n = Math.min(list.size(), answers.size());
-        for (int i = 0; i < n; i++) {
-            if (!(list.get(i) instanceof Map<?, ?> m)) continue;
-            Map<String, Object> ev = (Map<String, Object>) m;
-            Map<String, String> a = answers.get(i);
-            String q = a.getOrDefault("q", "");
-            List<KnowledgeBase.Hit> hits = knowledge.retrieve(job, q, cleanAnswer(a.getOrDefault("a", "")), 1);
+        Map<String, Deque<Map<String, String>>> byQuestion = new LinkedHashMap<>();
+        for (Map<String, String> answer : answers) {
+            String key = normalizeQuestion(Objects.toString(answer.get("q"), ""));
+            byQuestion.computeIfAbsent(key, ignored -> new ArrayDeque<>()).addLast(answer);
+        }
+        for (Object item : list) {
+            if (!(item instanceof Map<?, ?> rawMap)) continue;
+            Map<String, Object> evidence = (Map<String, Object>) rawMap;
+            String question = Objects.toString(evidence.get("question"), "");
+            Deque<Map<String, String>> matches = byQuestion.get(normalizeQuestion(question));
+            if (matches == null || matches.isEmpty()) {
+                evidence.put("knowledge", "（无对应回答，未检索）");
+                log.warn("[知识库检索] evidence 题目无法匹配本轮 answers，跳过检索：{}", question);
+                continue;
+            }
+            Map<String, String> answer = matches.removeFirst();
+            List<KnowledgeBase.Hit> hits = knowledge.retrieve(job, question, cleanAnswer(Objects.toString(answer.get("a"), "")), 1);
             String label = hits.isEmpty() ? "（无命中）" : hits.get(0).knowledge().label();
-            ev.put("knowledge", label);
-            log.info("[知识库检索] 题目《{}》→ 命中 {}", q, label);
+            evidence.put("knowledge", label);
+            log.info("[知识库检索] evidence 题目《{}》→ 命中 {}", question, label);
         }
     }
 
-    /**
-     * 给最终 evidence 补 referenceAnswer（题库标准解释），只加这一个纯字符串字段。
-     * 优先按 answers 中对应位置的原始题干精确匹配（模型可能改写 evidence.question）；
-     * 条数与题目数不一致、或取不到时，再用 evidence.question 兜底。
-     * 匹配不到或 reference 为空则不写该字段，不覆盖 knowledge / weakPoint / reason / source。
-     */
+    /** referenceAnswer 直接依据 evidence.question 查题库，不通过数组下标推断题目身份。 */
     @SuppressWarnings("unchecked")
     private void fillReferenceAnswer(Map<String, Object> result, String job,
                                      List<Map<String, String>> answers, QuestionBank bank) {
         Object evObj = result.get("evidence");
-        if (!(evObj instanceof List<?> list) || list.isEmpty()) return;
-
-        boolean aligned = answers != null && answers.size() == list.size();
-        for (int i = 0; i < list.size(); i++) {
-            if (!(list.get(i) instanceof Map<?, ?> m)) continue;
-            Map<String, Object> ev = (Map<String, Object>) m;
-
-            String reference = "";
-            if (aligned) {
-                String q = answers.get(i).getOrDefault("q", "");
-                reference = bank.findByQuestion(job, q).map(Question::reference).orElse("");
-            }
-            if (reference.isBlank()) {
-                String evQuestion = Objects.toString(ev.get("question"), "");
-                reference = bank.findByQuestion(job, evQuestion).map(Question::reference).orElse("");
-            }
-            if (!reference.isBlank()) {
-                ev.put("referenceAnswer", reference);
-            }
+        if (!(evObj instanceof List<?> list)) return;
+        for (Object item : list) {
+            if (!(item instanceof Map<?, ?> rawMap)) continue;
+            Map<String, Object> evidence = (Map<String, Object>) rawMap;
+            String question = Objects.toString(evidence.get("question"), "");
+            bank.findByQuestion(job, question).map(Question::reference)
+                    .filter(reference -> !reference.isBlank())
+                    .ifPresent(reference -> evidence.put("referenceAnswer", reference));
         }
     }
-
     /** 模型偶尔会把示例里的占位词或“无”当内容输出，这里过滤掉，页面会显示“暂无内容” */
     private void dropPlaceholders(Map<String, Object> result) {
         Set<String> empty = Set.of("亮点", "不足", "建议", "无", "无。", "暂无", "暂无内容",
