@@ -1644,7 +1644,7 @@
       ttsUtterance = null;
       updateTtsControls();
       if (event && event.error === 'not-allowed') {
-        setTtsStatus('浏览器阻止了自动播报，可点「重播题目」再试，或直接文字作答。', 'error');
+        setTtsStatus('浏览器阻止了自动播报，可点「重播当前提问」再试，或直接文字作答。', 'error');
       }
     };
 
@@ -1652,7 +1652,8 @@
     try {
       window.speechSynthesis.speak(utterance);
       var extra = ttsVoice ? '' : '（未检测到中文音色，建议使用 Edge）';
-      setTtsStatus('正在播报（' + ttsVoiceLabel() + '）' + extra + '…可随时点「停止播报」。', '');
+      var preview = piece.length > 24 ? piece.slice(0, 24) + '…' : piece;
+      setTtsStatus('正在播报（' + ttsVoiceLabel() + '）' + extra + '：' + preview, '');
       updateTtsControls();
     } catch (e) {
       ttsUtterance = null;
@@ -1691,6 +1692,26 @@
     }
     var q = state.questions[state.index];
     speakText(q && q.question);
+  }
+
+  /** 重播文本：优先当前题最后一条非空 AI 追问，没有追问才回退主题目 */
+  function getReplayText() {
+    var q = state.questions[state.index];
+    var questionText = asText(q && q.question, '');
+    var msgs = state.threads[state.index];
+    if (!Array.isArray(msgs)) {
+      return questionText;
+    }
+    for (var i = msgs.length - 1; i >= 0; i--) {
+      var msg = msgs[i];
+      if (msg && msg.role === 'ai') {
+        var text = asText(msg.text, '').trim();
+        if (text) {
+          return text;
+        }
+      }
+    }
+    return questionText;
   }
 
   /* ===== 纯语音模式：只读字幕 + 识别后自动提交 ===== */
@@ -3700,7 +3721,8 @@
       setTtsStatus('已停止播报。', '');
     });
     el('btn-tts-replay').addEventListener('click', function () {
-      speakCurrentQuestion();
+      haltSpeech(); // 先停止当前播报并清空旧队列
+      speakText(getReplayText()); // 有追问重播追问，否则重播主题目
     });
 
     // 成长报告入口与导航
