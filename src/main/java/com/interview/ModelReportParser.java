@@ -156,6 +156,10 @@ public final class ModelReportParser {
                             "evidence[" + i + "]." + field + " 必须是字符串");
                 }
             }
+            JsonNode questionIndex = item.get("questionIndex");
+            if (questionIndex != null && (!questionIndex.isIntegralNumber() || questionIndex.intValue() < 1)) {
+                throw new IllegalArgumentException("evidence[" + i + "].questionIndex 必须是正整数");
+            }
             JsonNode source = item.get("source");
             if (source != null && !source.isTextual()) {
                 throw new IllegalArgumentException("evidence[" + i + "].source 必须是字符串");
