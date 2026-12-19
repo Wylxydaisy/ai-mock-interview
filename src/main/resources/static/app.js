@@ -65,7 +65,8 @@
     questions: [],
     index: 0,
     threads: Object.create(null),   // 题号 -> 聊天记录
-    answers: Object.create(null),   // 题号 -> 最终回答
+    answers: Object.create(null),   // 题号 -> 最终回答（含后续追问回答）
+    mainAnswers: Object.create(null), // 题号 -> 首次主回答（不追问覆盖）
     drafts: Object.create(null),    // 题号 -> textarea 草稿
     practicePoint: '',              // 专项复练的考点（空表示完整面试）
     resumeText: '',                 // 面试准备：简历/项目文本（仅本地，不持久化）
@@ -677,6 +678,7 @@
     state.index = 0;
     state.threads = Object.create(null);
     state.answers = Object.create(null);
+    state.mainAnswers = Object.create(null);
     state.drafts = Object.create(null);
     state.practicePoint = preset ? asText(opts.practicePoint, '') : '';
     state.focusPlan = Array.isArray(opts.focusPlan) && opts.focusPlan.length ? opts.focusPlan : null;
@@ -950,7 +952,11 @@
     var history = buildChatHistory(state.threads[state.index]);
 
     pushMessage('user', answer);
-    state.answers[state.index] = answer; // 记录本题最新一次回答作为最终回答
+    state.answers[state.index] = answer; // 记录本题最新一次回答（含追问回答）
+    var existingMain = state.mainAnswers[state.index];
+    if (!(typeof existingMain === 'string' && existingMain.trim())) {
+      state.mainAnswers[state.index] = answer; // 首次提交作为主回答，后续追问不覆盖
+    }
     input.value = '';
     state.drafts[state.index] = '';      // 已提交，清掉本题草稿，避免切回来重复出现
     updateProgress();
@@ -1021,6 +1027,7 @@
     state.index = 0;
     state.threads = Object.create(null);
     state.answers = Object.create(null);
+    state.mainAnswers = Object.create(null);
     state.drafts = Object.create(null);
     state.practicePoint = '';
     state.liveReport = null;
@@ -1329,6 +1336,83 @@
   }
 
   /* ===== 视图三：评估报告 ===== */
+  /**
+   * 从本题 threads 中按顺序提取追问轮次（面试官追问 + 我的回答）。
+   * 文本去重，空文本跳过；不含参考要点等任何隐藏字段。
+   */
+  function extractFollowUpTurns(msgs) {
+    var list = Array.isArray(msgs) ? msgs : [];
+    var turns = [];
+    var seen = Object.create(null);
+
+    function take(text) {
+      var value = asText(text, '').trim();
+      if (!value || seen[value]) {
+        return '';
+      }
+      seen[value] = true;
+      return value;
+    }
+
+    for (var i = 0; i < list.length; i++) {
+      var msg = list[i];
+      if (!msg || msg.role !== 'ai') {
+        continue;
+      }
+      var question = take(msg.text);
+      var reply = '';
+      for (var j = i + 1; j < list.length; j++) {
+        var next = list[j];
+        if (!next) {
+          continue;
+        }
+        if (next.role === 'ai') {
+          break;
+        }
+        if (next.role === 'user') {
+          reply = take(next.text);
+          if (reply) {
+            i = j; // 已配对，跳过这条回答，避免下一轮重复配对
+          }
+          break;
+        }
+      }
+      if (question || reply) {
+        turns.push({ question: question, answer: reply });
+      }
+    }
+    return turns;
+  }
+
+  /** 报告里的 a：无追问时与旧逻辑完全一致；有追问时主回答 + 追问轮次 */
+  function buildAnswerText(index) {
+    var legacy = typeof state.answers[index] === 'string' ? state.answers[index] : '';
+    var turns = extractFollowUpTurns(state.threads[index]);
+    if (!turns.length) {
+      return legacy; // 未发生追问：保持原有报告内容不变
+    }
+
+    var main = typeof state.mainAnswers[index] === 'string' ? state.mainAnswers[index].trim() : '';
+    if (!main) {
+      main = legacy.trim();
+    }
+
+    var parts = [];
+    if (main) {
+      parts.push('【主回答】' + main);
+    }
+    turns.forEach(function (turn, i) {
+      var no = i + 1;
+      if (turn.question) {
+        parts.push('【追问' + no + '】' + turn.question);
+      }
+      if (turn.answer) {
+        parts.push('【追问回答' + no + '】' + turn.answer);
+      }
+    });
+    return parts.join('\n');
+  }
+
   async function finishInterview() {
     if (state.busy) {
       return;
@@ -1339,7 +1423,7 @@
       .map(function (q, i) {
         return {
           q: asText(q && q.question, ''),
-          a: typeof state.answers[i] === 'string' ? state.answers[i] : ''
+          a: buildAnswerText(i)
         };
       })
       .filter(function (item) {
