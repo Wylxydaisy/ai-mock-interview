@@ -165,7 +165,9 @@ public class AiClient {
                 try {
                     String content = callModel(prompt);
                     rawForLog = content;
-                    log.info("[AI评分] 模型原始 JSON（截断）={}", clip(content));
+                    // 完整原文仅在 DEBUG 级别记录，避免默认日志泄露候选人回答；INFO 保留短片段便于定位。
+                    log.debug("[AI评分] 模型原始 JSON={}", content);
+                    log.info("[AI评分] 模型原始 JSON 片段={}", clip(content));
                     Map<String, Object> result = ModelReportParser.parseAndValidate(content, mapper);
                     result.put("mode", "real"); // 只有真实模型返回且校验通过才标 real
                     ensureEvidence(result, answers); // 按题干逐题对齐；缺失题目/字段本地补齐并标来源
