@@ -283,7 +283,9 @@ public class AiClient {
         evidence.put("reason", reason);
         evidence.put("weakPoint", "未评估");
         evidence.put("knowledge", "（待回填）");
-        evidence.put("suggestion", localSuggestion("未评估", "（待回填）"));
+        evidence.put("suggestion", localSuggestion(
+                Objects.toString(answer.get("q"), ""), text, "未评估", "（待回填）"));
+        evidence.put("suggestionSource", "local");
         evidence.put("source", "local");
         return evidence;
     }
@@ -301,18 +303,42 @@ public class AiClient {
         if (isBlankValue(evidence.get("knowledge"))) { evidence.put("knowledge", "（待回填）"); completed = true; }
         if (isBlankValue(evidence.get("suggestion"))) {
             evidence.put("suggestion", localSuggestion(
+                    Objects.toString(answer.get("q"), ""), text,
                     Objects.toString(evidence.get("weakPoint"), "未评估"),
                     Objects.toString(evidence.get("knowledge"), "（待回填）")));
+            evidence.put("suggestionSource", "local");
             completed = true;
         }
         return completed;
     }
 
-    private static String localSuggestion(String weakPoint, String knowledge) {
-        String point = weakPoint == null || weakPoint.isBlank() || "无".equals(weakPoint) ? "本题考点" : weakPoint;
-        String topic = knowledge == null || knowledge.isBlank() || "（待回填）".equals(knowledge)
-                ? point : knowledge;
-        return "针对“" + point + "”补充复习“" + topic + "”，再用自己的话回答本题，并结合实际例子说明。";
+    /**
+     * 本地建议必须带上当前题目，不能只依赖“未评估”等通用占位字段。
+     * 即使知识库没有命中，不同题目也会得到可区分、明确标注为本地生成的建议。
+     */
+    static String localSuggestion(String question, String answer, String weakPoint, String knowledge) {
+        String q = question == null || question.isBlank() ? "当前面试题" : question.trim();
+        if (q.length() > 48) q = q.substring(0, 48) + "…";
+        String point = weakPoint == null || weakPoint.isBlank() || "无".equals(weakPoint)
+                || "未评估".equals(weakPoint) ? "" : weakPoint.trim();
+        String topic = knowledge == null || knowledge.isBlank()
+                || "（待回填）".equals(knowledge) || "（无命中）".equals(knowledge)
+                ? "" : knowledge.trim();
+
+        StringBuilder advice = new StringBuilder("本题「").append(q).append("」：");
+        if (!topic.isEmpty()) {
+            advice.append("围绕知识点「").append(topic).append("」梳理定义、核心原理和应用场景");
+        } else if (!point.isEmpty()) {
+            advice.append("重点补齐「").append(point).append("」的定义、原理和应用场景");
+        } else {
+            advice.append("先根据题目要求梳理核心概念、实现原理和适用场景");
+        }
+        if (answer == null || answer.isBlank()) {
+            advice.append("，再组织一段完整回答，并举一个实际例子。");
+        } else {
+            advice.append("；对照你本题的回答检查遗漏，补充关键步骤或例子后重新作答。");
+        }
+        return advice.toString();
     }
     private static boolean isBlankValue(Object value) { return value == null || value.toString().isBlank(); }
 
@@ -340,9 +366,9 @@ public class AiClient {
             List<KnowledgeBase.Hit> hits = knowledge.retrieve(job, question, cleanAnswer(Objects.toString(answer.get("a"), "")), 1);
             String label = hits.isEmpty() ? "（无命中）" : hits.get(0).knowledge().label();
             evidence.put("knowledge", label);
-            String oldSuggestion = Objects.toString(evidence.get("suggestion"), "");
-            if (oldSuggestion.contains("（待回填）")) {
+            if ("local".equals(evidence.get("suggestionSource"))) {
                 evidence.put("suggestion", localSuggestion(
+                        question, cleanAnswer(Objects.toString(answer.get("a"), "")),
                         Objects.toString(evidence.get("weakPoint"), "未评估"), label));
             }
             log.info("[知识库检索] evidence 题目《{}》→ 命中 {}", question, label);
