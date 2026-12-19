@@ -487,7 +487,7 @@ public class AiClient {
         // 输出结构：字段名与原来完全一致，A 的解析和 C 的页面不用改
         sb.append("{\"scores\":{\"technical\":0,\"depth\":0,\"logic\":0,\"match\":0},");
         sb.append("\"highlights\":[\"<一条具体亮点>\"],\"weaknesses\":[\"<一条具体不足>\"],\"suggestions\":[\"<一条具体建议>\"],");
-        sb.append("\"evidence\":[{\"questionIndex\":1,\"question\":\"<题目原文>\",\"quote\":\"<回答原话片段>\",\"reason\":\"<得分或扣分原因>\",\"weakPoint\":\"<薄弱知识点>\",\"knowledge\":\"<知识条目编号和标题>\"}]}\n");
+        sb.append("\"evidence\":[{\"questionIndex\":1,\"question\":\"<题目原文>\",\"quote\":\"<回答原话片段>\",\"reason\":\"<得分或扣分原因>\",\"weakPoint\":\"<薄弱知识点>\",\"knowledge\":\"<知识条目编号和标题>\",\"suggestion\":\"<本题独立改进建议>\"}]}\n");
         return sb.toString();
     }
     /** 去掉回答里可能伪造的 <answer> 标签，防止学生用它"跳出"数据区 */
