@@ -103,4 +103,12 @@ class ModelReportParserTest {
         assertThrows(IllegalArgumentException.class,
                 () -> ModelReportParser.parseAndValidate("  ", mapper));
     }
+    @Test
+    void allowsMissingFieldsInsideEvidenceForBackendCompletion() {
+        String json = VALID_JSON.replace("\"reason\": \"没有说明哈希冲突处理\",", "");
+        Map<String, Object> result = ModelReportParser.parseAndValidate(json, mapper);
+        List<?> evidence = (List<?>) result.get("evidence");
+        Map<?, ?> item = (Map<?, ?>) evidence.get(0);
+        assertFalse(item.containsKey("reason"));
+    }
 }
