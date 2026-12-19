@@ -283,6 +283,7 @@ public class AiClient {
         evidence.put("reason", reason);
         evidence.put("weakPoint", "未评估");
         evidence.put("knowledge", "（待回填）");
+        evidence.put("suggestion", localSuggestion("未评估", "（待回填）"));
         evidence.put("source", "local");
         return evidence;
     }
@@ -298,9 +299,21 @@ public class AiClient {
         if (isBlankValue(evidence.get("reason"))) { evidence.put("reason", "模型未提供本题评价原因，后端未生成模型结论（source=local）"); completed = true; }
         if (isBlankValue(evidence.get("weakPoint"))) { evidence.put("weakPoint", "未评估"); completed = true; }
         if (isBlankValue(evidence.get("knowledge"))) { evidence.put("knowledge", "（待回填）"); completed = true; }
+        if (isBlankValue(evidence.get("suggestion"))) {
+            evidence.put("suggestion", localSuggestion(
+                    Objects.toString(evidence.get("weakPoint"), "未评估"),
+                    Objects.toString(evidence.get("knowledge"), "（待回填）")));
+            completed = true;
+        }
         return completed;
     }
 
+    private static String localSuggestion(String weakPoint, String knowledge) {
+        String point = weakPoint == null || weakPoint.isBlank() || "无".equals(weakPoint) ? "本题考点" : weakPoint;
+        String topic = knowledge == null || knowledge.isBlank() || "（待回填）".equals(knowledge)
+                ? point : knowledge;
+        return "针对“" + point + "”补充复习“" + topic + "”，再用自己的话回答本题，并结合实际例子说明。";
+    }
     private static boolean isBlankValue(Object value) { return value == null || value.toString().isBlank(); }
 
     /** 通过 evidence.question 对应 answers，再检索知识；不再盲目按数组下标回填。 */
@@ -438,6 +451,7 @@ public class AiClient {
         sb.append("- quote：必须是候选人回答里的原话片段，逐字摘取，不超过 40 字；未作答则写“（未作答）”。\n");
         sb.append("- reason：得分或扣分的具体原因，不超过 80 字。回答里有错误时，必须先指出错误的说法，再给出正确的说法（依据标准解释），不要只写“未提及”或“理解不够深入”；回答基本正确但不完整时，指出具体遗漏了哪个要点，只能引用给出的标准解释和知识条目里有的要点。\n");
         sb.append("- weakPoint：最薄弱的知识点，不超过 15 字；没有明显薄弱点时写“无”。\n");
+        sb.append("- suggestion：针对本题回答和薄弱点给出一条独立、可执行的改进建议，不得复用总体 suggestions，也不得与其他题目共用同一句；不超过 60 字。\n");
         sb.append("- knowledge：填写下面第一个知识条目的编号和标题；没有知识条目则填“（无命中）”。\n\n");
 
         sb.append("【题目、标准解释、知识条目与候选人回答】\n");
