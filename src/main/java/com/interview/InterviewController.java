@@ -52,7 +52,8 @@ public class InterviewController {
         String job = req.getOrDefault("job", "java");
         String question = req.getOrDefault("question", "");
         String answer = req.getOrDefault("answer", "");
-        String followUp = ai.followUp(job, question, answer);
+        String history = req.getOrDefault("history", "");
+        String followUp = ai.followUp(job, question, answer, history);
         return Map.of("followUp", followUp);
     }
 
