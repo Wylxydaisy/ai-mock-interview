@@ -14,7 +14,7 @@
 
   var JOB_NAME_FALLBACK = { java: 'Java 后端', web: 'Web 前端' };
 
-  var VOICE_IDLE_HINT = '语音输入使用浏览器识别（zh-CN），首次使用需允许麦克风权限。';
+  var VOICE_IDLE_HINT = '语音识别使用浏览器能力（zh-CN），首次使用需允许麦克风权限。';
 
   var DIMENSIONS = [
     ['technical', '技术正确性'],
@@ -1309,7 +1309,7 @@
     el('btn-reselect').disabled = value;
   }
 
-  /* ===== 语音输入（浏览器原生 SpeechRecognition） ===== */
+  /* ===== 语音识别（浏览器原生 SpeechRecognition，纯语音模式使用） ===== */
   // 语音会话号：每次启动或中止都自增，旧识别残留的回调凭它自动失效
   var voiceSession = 0;
 
@@ -1319,18 +1319,24 @@
 
   function setVoiceStatus(text, variant) {
     var node = el('voice-status');
+    if (!node) {
+      return; // 旧的文本语音入口已移除，语音状态改由语音模式面板展示
+    }
     node.textContent = text || '';
     node.className = 'voice-status' + (variant ? ' voice-status--' + variant : '');
   }
 
   function updateVoiceUI(listening) {
     var btn = el('btn-voice');
+    if (!btn) {
+      return;
+    }
     if (!state.voiceSupported) {
       btn.disabled = true;
       return;
     }
     btn.disabled = false;
-    btn.textContent = listening ? '结束语音输入' : '语音输入';
+    btn.textContent = listening ? '结束语音识别' : '语音识别';
     btn.classList.toggle('btn--recording', !!listening);
   }
 
@@ -1338,12 +1344,17 @@
     var btn = el('btn-voice');
     if (!getRecognitionCtor()) {
       state.voiceSupported = false;
-      btn.disabled = true;
-      btn.title = '当前浏览器不支持语音识别';
-      setVoiceStatus('当前浏览器不支持语音输入，请使用 Chrome / Edge，或直接使用文本输入。', 'warn');
+      if (btn) {
+        btn.disabled = true;
+        btn.title = '当前浏览器不支持语音识别';
+      }
+      setVoiceStatus('当前浏览器不支持语音识别，请使用 Chrome / Edge，或直接使用文本输入。', 'warn');
       return;
     }
     state.voiceSupported = true;
+    if (!btn) {
+      return; // 文本入口已移除，仅保留语音模式面板
+    }
     btn.addEventListener('click', toggleVoice);
     setVoiceStatus(VOICE_IDLE_HINT, '');
   }
@@ -1717,6 +1728,16 @@
   /* ===== 纯语音模式：只读字幕 + 识别后自动提交 ===== */
   var voiceAnswerSession = 0;
   var voiceAnswerRec = null;
+  var voiceRestartTimer = null;
+  var voiceUserStopped = false;
+  var voiceSubmitPending = null; // 自动重启间隙内用户点「停止回答」时的提交入口
+
+  function clearVoiceRestartTimer() {
+    if (voiceRestartTimer) {
+      clearTimeout(voiceRestartTimer);
+      voiceRestartTimer = null;
+    }
+  }
 
   function setVoiceState(text, variant) {
     var node = el('voice-state');
@@ -1771,7 +1792,7 @@
       input.hidden = voice;
     }
     if (voiceWrap) {
-      voiceWrap.hidden = true; // 文本模式的语音输入按钮与状态不再展示
+      voiceWrap.hidden = true; // 旧的文本语音入口已移除
     }
     if (submitBtn) {
       submitBtn.hidden = voice;
@@ -1788,6 +1809,9 @@
   /** 停止语音回答的识别，并让旧回调失效 */
   function haltVoiceAnswer() {
     voiceAnswerSession += 1;
+    clearVoiceRestartTimer();
+    voiceUserStopped = false;
+    voiceSubmitPending = null;
     if (voiceAnswerRec) {
       try {
         voiceAnswerRec.abort();
@@ -1804,11 +1828,17 @@
     if (state.voiceSubmitting) {
       return;
     }
-    if (state.listening && voiceAnswerRec) {
-      try {
-        voiceAnswerRec.stop(); // 主动结束，仍走 onend 自动提交
-      } catch (e) {
-        /* 忽略停止异常 */
+    if (state.listening) {
+      voiceUserStopped = true; // 用户主动停止：识别结束后自动提交
+      clearVoiceRestartTimer();
+      if (voiceAnswerRec) {
+        try {
+          voiceAnswerRec.stop();
+        } catch (e) {
+          /* 忽略停止异常 */
+        }
+      } else if (voiceSubmitPending) {
+        voiceSubmitPending(); // 自动重启间隙：直接提交已累计文本
       }
       return;
     }
@@ -1830,100 +1860,183 @@
     haltVoiceAnswer();
 
     var session = voiceAnswerSession;
-    var rec;
-    try {
-      rec = new Ctor();
-    } catch (e) {
-      setVoiceState('语音识别初始化失败，请重试或切换到纯文字模式。', 'error');
-      return;
+    var voiceFinalText = '';
+    var voiceInterimText = '';
+    var hadError = false;
+    var emptyRounds = 0;
+    voiceUserStopped = false;
+
+    function renderVoiceTranscript() {
+      setVoiceTranscript((voiceFinalText + voiceInterimText).trim());
     }
 
-    voiceAnswerRec = rec;
-    var finalText = '';
-    var hadError = false;
-
-    rec.lang = 'zh-CN';
-    rec.continuous = false;
-    rec.interimResults = true;
-    rec.maxAlternatives = 1;
-
-    rec.onstart = function () {
+    function submitAccumulated() {
       if (session !== voiceAnswerSession) {
         return;
       }
-      state.listening = true;
-      updateVoiceAnswerButton();
-      setVoiceState('正在聆听，请回答…', 'listening');
-      setVoiceTranscript('');
-    };
-
-    rec.onresult = function (event) {
-      if (session !== voiceAnswerSession) {
-        return; // 已切题/已停止，旧识别不得写入新题
-      }
-      var interim = '';
-      for (var i = event.resultIndex; i < event.results.length; i++) {
-        var result = event.results[i];
-        var piece = result && result[0] ? result[0].transcript || '' : '';
-        if (result.isFinal) {
-          finalText += piece;
-        } else {
-          interim += piece;
-        }
-      }
-      setVoiceTranscript((finalText + interim).trim());
-    };
-
-    rec.onerror = function (event) {
-      if (session !== voiceAnswerSession) {
-        return;
-      }
-      hadError = true;
-      var code = (event && event.error) || '';
-      if (code === 'not-allowed' || code === 'service-not-allowed') {
-        setVoiceState('麦克风权限被拒绝，请允许后重试，或切换到纯文字模式。', 'error');
-      } else if (code === 'audio-capture') {
-        setVoiceState('未检测到麦克风，请检查设备，或切换到纯文字模式。', 'error');
-      } else if (code === 'no-speech') {
-        setVoiceState('未检测到语音，请重试。', 'error');
-      } else if (code === 'aborted') {
-        /* 主动停止或切题，忽略 */
-      } else {
-        setVoiceState('语音识别失败（' + (code || '未知错误') + '），请重试或切换到纯文字模式。', 'error');
-      }
-    };
-
-    rec.onend = function () {
-      if (session !== voiceAnswerSession) {
-        return;
-      }
+      voiceSubmitPending = null;
+      clearVoiceRestartTimer();
+      var text = (voiceFinalText + voiceInterimText).trim();
       state.listening = false;
       voiceAnswerRec = null;
       updateVoiceAnswerButton();
-      if (hadError) {
-        return;
-      }
-      var text = finalText.trim();
       if (!text) {
         setVoiceState('未检测到语音，请重试。', 'error');
         return;
       }
+      hideVoiceTranscript(); // 本轮提交后清空只读字幕，气泡保留记录
       setVoiceState('正在提交…', 'busy');
-      sendAnswer(text); // 自动提交，answer 使用识别文本
+      sendAnswer(text);
+    }
+
+    voiceSubmitPending = function () {
+      if (session !== voiceAnswerSession) {
+        return;
+      }
+      submitAccumulated();
     };
 
-    try {
-      rec.start();
-      setVoiceState('正在聆听，请回答…', 'listening');
-      setVoiceTranscript('');
-      updateVoiceAnswerButton();
-    } catch (e) {
+    function stopListeningWithError(message) {
       hadError = true;
-      voiceAnswerRec = null;
       state.listening = false;
+      voiceAnswerRec = null;
       updateVoiceAnswerButton();
-      setVoiceState('语音识别启动失败，请重试或切换到纯文字模式。', 'error');
+      setVoiceState(message, 'error');
     }
+
+    function startRecognition() {
+      if (session !== voiceAnswerSession) {
+        return; // 已切题/已切换模式，旧会话不再重启
+      }
+      if (!state.voiceMode || state.voiceSubmitting) {
+        return;
+      }
+
+      var rec;
+      try {
+        rec = new Ctor();
+      } catch (e) {
+        stopListeningWithError('语音识别初始化失败，请重试或切换到纯文字模式。');
+        return;
+      }
+
+      voiceAnswerRec = rec;
+      rec.lang = 'zh-CN';
+      rec.continuous = true;      // 连续识别，停顿时不立即结束
+      rec.interimResults = true;
+      rec.maxAlternatives = 1;
+
+      rec.onstart = function () {
+        if (session !== voiceAnswerSession) {
+          return;
+        }
+        state.listening = true;
+        updateVoiceAnswerButton();
+        setVoiceState('正在聆听，请回答…（停顿后可继续说）', 'listening');
+        renderVoiceTranscript();
+      };
+
+      rec.onresult = function (event) {
+        if (session !== voiceAnswerSession) {
+          return; // 已切题/已停止，旧识别不得写入新题
+        }
+        var interim = '';
+        for (var i = event.resultIndex; i < event.results.length; i++) {
+          var result = event.results[i];
+          var piece = result && result[0] ? result[0].transcript || '' : '';
+          if (result.isFinal) {
+            voiceFinalText += piece; // 已确认结果累加，避免丢前文
+          } else {
+            interim += piece;
+          }
+        }
+        voiceInterimText = interim; // 临时结果每次覆盖
+        renderVoiceTranscript();
+      };
+
+      rec.onerror = function (event) {
+        if (session !== voiceAnswerSession) {
+          return;
+        }
+        var code = (event && event.error) || '';
+        if (code === 'no-speech') {
+          return; // 交给 onend 的重启逻辑处理
+        }
+        if (code === 'aborted') {
+          return; // 主动停止或切题，忽略
+        }
+        if (code === 'not-allowed' || code === 'service-not-allowed') {
+          stopListeningWithError('麦克风权限被拒绝，请允许后重试，或切换到纯文字模式。');
+        } else if (code === 'audio-capture') {
+          stopListeningWithError('未检测到麦克风，请检查设备，或切换到纯文字模式。');
+        } else {
+          stopListeningWithError('语音识别失败（' + (code || '未知错误') + '），请重试或切换到纯文字模式。');
+        }
+      };
+
+      rec.onend = function () {
+        if (session !== voiceAnswerSession) {
+          return;
+        }
+        voiceAnswerRec = null;
+        if (hadError) {
+          state.listening = false;
+          updateVoiceAnswerButton();
+          return;
+        }
+
+        var text = (voiceFinalText + voiceInterimText).trim();
+
+        if (voiceUserStopped) {
+          // 用户主动点「停止回答」：有文本才自动提交
+          submitAccumulated();
+          return;
+        }
+
+        // 停顿/静音导致浏览器自动结束：不提交，稍后继续聆听
+        if (!text) {
+          emptyRounds += 1;
+          if (emptyRounds >= 3) {
+            state.listening = false;
+            updateVoiceAnswerButton();
+            setVoiceState('连续未检测到语音，请检查麦克风或切换到纯文字模式。', 'error');
+            return;
+          }
+        } else {
+          emptyRounds = 0;
+        }
+
+        if (!state.voiceMode || state.voiceSubmitting) {
+          state.listening = false;
+          updateVoiceAnswerButton();
+          return;
+        }
+
+        state.listening = true; // 保持在聆听会话中，按钮仍为「停止回答」
+        updateVoiceAnswerButton();
+        setVoiceState('正在聆听，请回答…（停顿后会自动继续）', 'listening');
+        clearVoiceRestartTimer();
+        voiceRestartTimer = setTimeout(function () {
+          voiceRestartTimer = null;
+          if (session !== voiceAnswerSession) {
+            return;
+          }
+          startRecognition();
+        }, 300);
+      };
+
+      try {
+        rec.start();
+        state.listening = true;
+        updateVoiceAnswerButton();
+        setVoiceState('正在聆听，请回答…（停顿后可继续说）', 'listening');
+        renderVoiceTranscript();
+      } catch (e) {
+        stopListeningWithError('语音识别启动失败，请重试或切换到纯文字模式。');
+      }
+    }
+
+    startRecognition();
   }
 
   function setVoiceMode(enabled) {
@@ -1939,6 +2052,7 @@
       haltSpeech();
       haltVoiceAnswer();
       haltVoice();
+      hideVoiceTranscript(); // 切回纯文字清空只读字幕
       setVoiceState('', '');
       setTtsStatus('', '');
       applyModeUI();

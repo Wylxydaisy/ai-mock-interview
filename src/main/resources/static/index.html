@@ -21,7 +21,7 @@
         </span>
         <div class="brand-text">
           <h1>AI 模拟面试</h1>
-          <p class="tagline">选择岗位 → 逐题作答（支持语音输入）→ 生成能力评估报告</p>
+          <p class="tagline">选择岗位 → 逐题作答（支持纯文字 / 语音模式）→ 生成能力评估报告</p>
         </div>
       </div>
     </div>
@@ -56,7 +56,7 @@
             </li>
             <li>
               <strong>逐题作答</strong>
-              <p>输入文字或点「语音输入」说话；AI 会追问，也可用「上一题 / 下一题」切题。</p>
+              <p>纯文字模式直接输入文字作答，或切换顶部「语音模式」进行语音作答；AI 会追问，也可用「上一题 / 下一题」切题。</p>
             </li>
             <li>
               <strong>查看报告</strong>
@@ -65,7 +65,7 @@
           </ol>
 
           <ul class="guide-tags">
-            <li>语音输入</li>
+            <li>语音模式</li>
             <li>多轮追问</li>
             <li>四维评分</li>
             <li>评分依据可追溯</li>
@@ -148,12 +148,8 @@
 
       <div id="answer-box" class="card answer-box" hidden>
         <label id="answer-label" class="label" for="answer-input">你的回答</label>
-        <textarea id="answer-input" rows="6" placeholder="输入你的回答，或点击「语音输入」说话"></textarea>
+        <textarea id="answer-input" rows="6" placeholder="输入你的回答"></textarea>
         <div class="answer-actions">
-          <div class="voice">
-            <button id="btn-voice" class="btn btn-ghost" type="button">语音输入</button>
-            <span id="voice-status" class="voice-status" aria-live="polite"></span>
-          </div>
           <div class="submit-group">
             <button id="btn-prev" class="btn btn-ghost" type="button">上一题</button>
             <button id="btn-next" class="btn btn-ghost" type="button">下一题</button>
