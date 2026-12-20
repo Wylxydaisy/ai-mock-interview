@@ -1,5 +1,5 @@
 <!DOCTYPE html>
-<html lang="zh-CN">
+<html lang="zh-CN" data-theme="light">
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
@@ -8,21 +8,26 @@
 </head>
 <body>
   <header class="app-header">
-    <div class="wrap">
+    <div class="wrap header-bar">
       <div class="brand">
         <span class="brand-mark" aria-hidden="true">
-          <svg viewBox="0 0 48 48" width="44" height="44" fill="none" xmlns="http://www.w3.org/2000/svg">
-            <rect x="3" y="5" width="42" height="31" rx="10"
-              fill="rgba(255,255,255,0.14)" stroke="rgba(255,255,255,0.78)" stroke-width="2"></rect>
-            <path d="M14 36v7l9-7" fill="rgba(255,255,255,0.14)" stroke="rgba(255,255,255,0.78)"
-              stroke-width="2" stroke-linejoin="round"></path>
-            <path d="M27 11l-8 13h6l-2 10 9-14h-6l1-9z" fill="#ffffff"></path>
+          <svg viewBox="0 0 48 48" width="38" height="38" fill="none" xmlns="http://www.w3.org/2000/svg" focusable="false">
+            <path d="M14 18L24 28" stroke="#8EA2FF" stroke-width="6" stroke-linecap="round"></path>
+            <path d="M34 18L24 28" stroke="#4F7CFF" stroke-width="6" stroke-linecap="round"></path>
+            <path d="M24 28V38.5" stroke="#2447D8" stroke-width="6" stroke-linecap="round"></path>
+            <path d="M24 4.8Q25.7 8.9 29.8 10.6Q25.7 12.3 24 16.4Q22.3 12.3 18.2 10.6Q22.3 8.9 24 4.8Z"
+              fill="#F59E0B"></path>
           </svg>
         </span>
         <div class="brand-text">
           <h1>AI 模拟面试</h1>
           <p class="tagline">选择岗位 → 逐题作答（支持纯文字 / 语音模式）→ 生成能力评估报告</p>
         </div>
+      </div>
+
+      <div class="theme-switch" role="group" aria-label="主题切换">
+        <button id="btn-theme-light" class="theme-btn is-active" type="button" aria-pressed="true">浅色</button>
+        <button id="btn-theme-dark" class="theme-btn" type="button" aria-pressed="false">深色</button>
       </div>
     </div>
   </header>

@@ -2,6 +2,48 @@
 (function () {
   'use strict';
 
+  /* ===== 主题：浅色 / 深色（只持久化主题偏好，简历等业务数据仍不落盘） ===== */
+  var THEME_KEY = 'ai-interview-theme';
+  var THEME_LIST = ['light', 'dark'];
+
+  function storedTheme() {
+    try {
+      var saved = window.localStorage.getItem(THEME_KEY);
+      return THEME_LIST.indexOf(saved) >= 0 ? saved : '';
+    } catch (e) {
+      return '';
+    }
+  }
+
+  function applyTheme(theme) {
+    var next = THEME_LIST.indexOf(theme) >= 0 ? theme : 'light';
+    document.documentElement.setAttribute('data-theme', next);
+
+    var lightBtn = el('btn-theme-light');
+    var darkBtn = el('btn-theme-dark');
+    if (lightBtn) {
+      lightBtn.classList.toggle('is-active', next === 'light');
+      lightBtn.setAttribute('aria-pressed', next === 'light' ? 'true' : 'false');
+    }
+    if (darkBtn) {
+      darkBtn.classList.toggle('is-active', next === 'dark');
+      darkBtn.setAttribute('aria-pressed', next === 'dark' ? 'true' : 'false');
+    }
+    return next;
+  }
+
+  function setTheme(theme) {
+    var next = applyTheme(theme);
+    try {
+      window.localStorage.setItem(THEME_KEY, next);
+    } catch (e) {
+      // 隐私模式下写入失败不影响本次切换
+    }
+  }
+
+  // 首屏尽早应用，避免深色用户看到白屏闪烁
+  applyTheme(storedTheme() || 'light');
+
   // 接口统一走同源相对路径，由 Spring Boot 静态资源 + /api 一起提供
   var ENDPOINTS = {
     jobs: '/api/jobs',
@@ -984,20 +1026,79 @@
     }
   }
 
+  /* AI 标志：与页头共用同一套「Y + 橙星」SVG（缩小版用于头像） */
+  var AI_MARK_ARMS = [
+    ['M14 18L24 28', '#8EA2FF'],
+    ['M34 18L24 28', '#4F7CFF'],
+    ['M24 28V38.5', '#2447D8']
+  ];
+  var AI_MARK_STAR = 'M24 4.8Q25.7 8.9 29.8 10.6Q25.7 12.3 24 16.4Q22.3 12.3 18.2 10.6Q22.3 8.9 24 4.8Z';
+
+  function aiMarkNode(size) {
+    var NS = 'http://www.w3.org/2000/svg';
+
+    var svg = document.createElementNS(NS, 'svg');
+    svg.setAttribute('viewBox', '0 0 48 48');
+    svg.setAttribute('width', String(size));
+    svg.setAttribute('height', String(size));
+    svg.setAttribute('fill', 'none');
+    svg.setAttribute('focusable', 'false');
+    svg.setAttribute('aria-hidden', 'true');
+
+    AI_MARK_ARMS.forEach(function (arm) {
+      var path = document.createElementNS(NS, 'path');
+      path.setAttribute('d', arm[0]);
+      path.setAttribute('stroke', arm[1]);
+      path.setAttribute('stroke-width', '6');
+      path.setAttribute('stroke-linecap', 'round');
+      svg.appendChild(path);
+    });
+
+    var star = document.createElementNS(NS, 'path');
+    star.setAttribute('d', AI_MARK_STAR);
+    star.setAttribute('fill', '#F59E0B');
+    svg.appendChild(star);
+
+    return svg;
+  }
+
+  /** 气泡结构：小圆头像 + 角色标签 + 气泡（AI 在左，我在右） */
   function bubbleNode(msg) {
+    var role = msg && msg.role ? msg.role : 'ai';
+    var isUser = role === 'user';
+
     var wrap = document.createElement('div');
-    wrap.className = 'bubble bubble--' + (msg.role || 'ai');
+    wrap.className = 'msg msg--' + (isUser ? 'user' : 'ai');
+
+    var avatar = document.createElement('span');
+    avatar.className = 'msg-avatar';
+    avatar.setAttribute('aria-hidden', 'true');
+    if (isUser) {
+      avatar.textContent = '我';
+    } else {
+      avatar.className = 'msg-avatar msg-avatar--ai';
+      avatar.appendChild(aiMarkNode(30));
+    }
+
+    var main = document.createElement('div');
+    main.className = 'msg-main';
 
     var label = document.createElement('span');
-    label.className = 'bubble-label';
-    label.textContent = msg.role === 'user' ? '我' : (msg.role === 'error' ? '提示' : '面试官追问');
+    label.className = 'msg-role';
+    label.textContent = isUser ? '我' : (role === 'error' ? '提示' : '面试官追问');
+
+    var bubble = document.createElement('div');
+    bubble.className = 'bubble bubble--' + role;
 
     var body = document.createElement('p');
     body.className = 'bubble-text';
     body.textContent = msg.text;
+    bubble.appendChild(body);
 
-    wrap.appendChild(label);
-    wrap.appendChild(body);
+    main.appendChild(label);
+    main.appendChild(bubble);
+    wrap.appendChild(avatar);
+    wrap.appendChild(main);
     return wrap;
   }
 
@@ -3185,12 +3286,6 @@
 
   /* ===== 视图四：成长报告（纯前端聚合历史报告） ===== */
   var GROWTH_LIMIT = 30; // 最多读取最近 30 份
-  var GROWTH_COLORS = {
-    technical: '#3355d1',
-    depth: '#0f9d76',
-    logic: '#d97706',
-    match: '#7c3aed'
-  };
   var DIMENSION_ADVICE = {
     technical: '先把基础概念讲准：定义、边界与常见错误各准备一句，再补充原因。',
     depth: '从一个结论往下追两层：底层原理或机制，再加一个实际使用场景。',
@@ -3431,8 +3526,13 @@
     root.appendChild(growthNotesPanel(data));
     root.appendChild(growthStatsPanel(realWeeks));
     root.appendChild(growthChartPanel(realWeeks));
-    root.appendChild(growthSummaryPanel(data, realWeeks));
-    root.appendChild(growthDirectionsPanel(data));
+
+    // 成长小结与努力方向并排（窄屏自动变单列）
+    var twoCol = document.createElement('div');
+    twoCol.className = 'growth-two-col';
+    twoCol.appendChild(growthSummaryPanel(data, realWeeks));
+    twoCol.appendChild(growthDirectionsPanel(data));
+    root.appendChild(twoCol);
   }
 
   function growthNotesPanel(data) {
@@ -3622,17 +3722,13 @@
       if (points.length > 1) {
         svg.appendChild(svgEl('polyline', {
           points: points.map(function (p) { return p.x + ',' + p.y; }).join(' '),
-          fill: 'none',
-          stroke: GROWTH_COLORS[key],
-          'stroke-width': 2.5,
-          'stroke-linecap': 'round',
-          'stroke-linejoin': 'round'
+          class: 'chart-line chart-line--' + key
         }));
       }
       points.forEach(function (p) {
         var circle = svgEl('circle', {
           cx: p.x, cy: p.y, r: 4.5,
-          fill: '#fff', stroke: GROWTH_COLORS[key], 'stroke-width': 2
+          class: 'chart-dot chart-dot--' + key
         });
         var title = svgEl('title');
         title.textContent = dim[1] + '：' + p.value;
@@ -3808,6 +3904,21 @@
 
   /* ===== 初始化 ===== */
   function init() {
+    // 主题切换（浅色 / 深色），刷新后按 localStorage 恢复
+    var lightThemeBtn = el('btn-theme-light');
+    var darkThemeBtn = el('btn-theme-dark');
+    if (lightThemeBtn) {
+      lightThemeBtn.addEventListener('click', function () {
+        setTheme('light');
+      });
+    }
+    if (darkThemeBtn) {
+      darkThemeBtn.addEventListener('click', function () {
+        setTheme('dark');
+      });
+    }
+    applyTheme(storedTheme() || 'light');
+
     el('btn-submit').addEventListener('click', submitAnswer);
     el('btn-prev').addEventListener('click', goPrev);
     el('btn-next').addEventListener('click', goNext);
