@@ -510,6 +510,23 @@ public class AiClient {
                 }
             }
         }
+
+        // fallback 的逐题分也必须遵守 0~50 规则分口径；null 表示未评估，保持 null。
+        Object evidenceObj = result.get("evidence");
+        if (evidenceObj instanceof List) {
+            for (Object itemObj : (List<?>) evidenceObj) {
+                if (!(itemObj instanceof Map)) continue;
+                Map<String, Object> item = (Map<String, Object>) itemObj;
+                Object score = item.get("score");
+                if (score instanceof Number) {
+                    item.put("score", Math.min(50, ((Number) score).intValue()));
+                }
+                // fallback 报告中的逐题分数明确标记为规则参考分。
+                if (score != null) {
+                    item.put("scoreSource", "rule");
+                }
+            }
+        }
         result.put("scoreNote", "规则参考分，范围 0~50，不可与真实模型分直接比较");
     }
 
