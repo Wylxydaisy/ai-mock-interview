@@ -309,15 +309,20 @@ public class AiClient {
     public Map<String, Object> report(String job, List<Map<String, String>> answers, QuestionBank bank) {
         if (!config.isDemoMode()) {
             String prompt = buildReportPrompt(job, answers, bank);
+            String lastFailureType = "ai_call_failed";
+            String lastFailureMessage = "AI 调用失败，未获得模型返回";
             for (int attempt = 1; attempt <= 2; attempt++) {
                 String rawForLog = "";
+                String failureType = "ai_call_failed";
                 try {
                     String content = callModel(prompt);
                     rawForLog = content;
                     // 完整原文仅在 DEBUG 级别记录，避免默认日志泄露候选人回答；INFO 保留短片段便于定位。
                     log.debug("[AI评分] 模型原始 JSON={}", content);
                     log.info("[AI评分] 模型原始 JSON 片段={}", clip(content));
+                    failureType = "model_output_invalid";
                     Map<String, Object> result = ModelReportParser.parseAndValidate(content, mapper);
+                    failureType = "report_processing_failed";
                     result.put("mode", "real"); // 只有真实模型返回且校验通过才标 real
                     generateEvidence(result, job, answers, bank); // 逐题调用模型生成证据；单题失败才本地补齐
                     fillKnowledge(result, job, answers); // 通过 evidence.question 找对应回答后检索
@@ -329,8 +334,14 @@ public class AiClient {
                 } catch (Exception e) {
                     int status = (e instanceof ModelCallException mce) ? mce.status() : -1;
                     String raw = (e instanceof ModelCallException mce) ? mce.rawBody() : rawForLog;
-                    log.error("[AI评分] 第 {}/2 次失败 | HTTP={} | 原因={} | 原始片段={}",
-                            attempt, status, e.getMessage(), clip(raw));
+                    lastFailureType = failureType;
+                    lastFailureMessage = e.getMessage() == null || e.getMessage().isBlank()
+                            ? e.getClass().getSimpleName() : e.getMessage();
+                    if (lastFailureMessage.length() > 240) {
+                        lastFailureMessage = lastFailureMessage.substring(0, 240);
+                    }
+                    log.error("[AI评分] 第 {}/2 次失败 | 类型={} | HTTP={} | 原因={} | 原始片段={}",
+                            attempt, failureType, status, lastFailureMessage, clip(raw));
                     if (attempt < 2) {
                         try {
                             Thread.sleep(1000);
@@ -344,7 +355,11 @@ public class AiClient {
             @SuppressWarnings("unchecked")
             Map<String, Object> result = demoReport(job, answers, bank);
             result.put("mode", "fallback");
-            capFallbackScores(result); // 规则分封顶 50，避免"AI 挂了分反而更高"
+            Map<String, Object> fallbackReason = new LinkedHashMap<>();
+            fallbackReason.put("type", lastFailureType);
+            fallbackReason.put("message", lastFailureMessage);
+            result.put("fallbackReason", fallbackReason);
+            capFallbackScores(result); // 规则分封顶 50，避免"AI 评分未成功时规则分反而更高"
             return result;
         }
         return demoReport(job, answers, bank);
