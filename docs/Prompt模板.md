@@ -16,6 +16,8 @@
 
 ## 二、追问 Prompt
 
+> **代码级去重（2026-12-20，问题 18）**：`followUp` 先调一次模型拿到第一句追问；若 `history` 里已有面试官追问，就用 `priorFollowUpQuestions(history)` 取出并做归一化比对（去前缀/标点/语气词，统一“如何/怎么、不同/区别”等说法，差异部分过短或 bigram Dice≥0.6 视为重复）。命中重复时带“已问过的问题列表 + 必须换角度重新给一句”再调一次模型重写（`buildFollowUpRewriteInstruction`），仍重复或重写失败则保留原句。Prompt 本身不变；去重是代码兜底，不依赖模型自觉。日志：`[追问] 与历史追问重复，自动重写一次` / `[追问] 重复已重写为`。单测见 `FollowUpDedupeTest`（9 个）。
+
 **输入变量**：`jobName`（Java 后端 / Web 前端）、`question`（题干）、`参考知识`（`KnowledgeBase.retrieve(job, question, answer, 1)` 第 1 条的 `content` + `answer` + `mistakes`）、`history`（当前题之前的多轮对话，最多 3 轮 / 约 1500 字符，由前端 `buildChatHistory` 传入，不含本次回答、不含 reference）、`answer`（本次回答，包在 `<answer>` 数据区）。
 
 **核心约束（2026-12-19 重写后）**：
@@ -110,6 +112,7 @@
 
 | 日期 | 变更 | 提交 |
 |---|---|---|
+| 2026-12-20 | 追问 Prompt 加代码级去重（同义/重复自动重写一次，问题 18）；`/api/report` 加空 answers/非法 job 400 校验（问题 17） | 本次提交 |
 | 2026-12-19 | 追问 Prompt 重写（分类判断/只纠正最新回答/禁模板句式/正向示例/带面试回答要点与常见错误说法） | `0cf9808` |
 | 2026-12-19 | 评分 Prompt 增加 `【岗位评分侧重】`（Java/Web 差异化） | 本次提交 |
 | 2026-12-19 | 知识库加 `mistakes` 字段并在评分/证据/追问 Prompt 中展示；知识库补 7 条（项目/场景/行为） | 本次提交 |

@@ -140,6 +140,30 @@ public class AiClient {
             if (answer == null || answer.isBlank()) return "这道题你先说说自己的理解？";
             return "明白了。那" + question.replace("？", "") + "，你能再深入讲讲其中的关键点吗？";
         }
+        String prompt = buildFollowUpPrompt(job, question, answer, history);
+        String first = askAI(prompt);
+        List<String> asked = priorFollowUpQuestions(history);
+        if (first == null || first.isBlank() || asked.isEmpty() || !isDuplicateFollowUp(first, asked)) {
+            return first;
+        }
+        // 问题 18：模型偶尔会重复上一轮追问。命中重复时让模型带着“已问过的问题”重写一次，
+        // 仍重复或失败时保留原结果，保证接口始终返回一句追问。
+        log.info("[追问] 与历史追问重复，自动重写一次：{}", clip(first));
+        String second = null;
+        try {
+            second = callModel(prompt + buildFollowUpRewriteInstruction(first, asked));
+        } catch (ModelCallException e) {
+            log.warn("[追问] 重复重写调用失败（HTTP={}）：{}", e.status(), e.getMessage());
+        }
+        if (second != null && !second.isBlank() && !isDuplicateFollowUp(second, asked)) {
+            log.info("[追问] 重复已重写为：{}", clip(second));
+            return second;
+        }
+        return first;
+    }
+
+    /** 组装追问 Prompt：题目、命中的知识条目、历史对话、最新回答、规则与正向示例 */
+    private String buildFollowUpPrompt(String job, String question, String answer, String history) {
         String jobName = "java".equals(job) ? "Java 后端" : "Web 前端";
         String ans = cleanAnswer(answer);
         StringBuilder sb = new StringBuilder();
@@ -181,7 +205,100 @@ public class AiClient {
         sb.append("- 回答正确但简略（如“==比较地址，equals比较内容。”）：不要用“回答基本正确，但…”开场，也不要复述他的答案。应改成：“重写 equals 时为什么必须同时重写 hashCode？”\n");
         sb.append("- 答非所问（如“Linux是一种开源的操作系统”）：不要评价 Linux。应改成：“这题问的是 Java 里的比较。== 比较的是地址，还是内容？”\n");
         sb.append("再次强调：最终只输出一句问话。不能出现“举例”两个字，不能出现“你能否”“能否”“你知道……吗”“能具体说说吗”，不能以“回答基本正确/很好/不错/你提到/你说/那么/那”开头，也不要先复述、总结或肯定候选人的回答；想问“某某是什么/为什么”就直接用陈述疑问句，不要加“能否”。\n");
-        return askAI(sb.toString());
+        return sb.toString();
+    }
+
+    /** 从 history（前端 buildChatHistory 拼的文本）里取出之前问过的追问原句 */
+    static List<String> priorFollowUpQuestions(String history) {
+        List<String> list = new ArrayList<>();
+        if (history == null || history.isBlank()) return list;
+        for (String line : history.split("\\r?\\n")) {
+            String s = line.trim();
+            for (String prefix : new String[]{"面试官追问：", "面试官追问:", "面试官：", "面试官:"}) {
+                if (s.startsWith(prefix)) {
+                    String q = s.substring(prefix.length()).trim();
+                    if (!q.isEmpty()) list.add(q);
+                    break;
+                }
+            }
+        }
+        return list;
+    }
+
+    /** 判断模型生成的追问是否与之前问过的某一句重复或过于相似（问题 18 的代码级兜底） */
+    static boolean isDuplicateFollowUp(String candidate, List<String> priorQuestions) {
+        String n = normalizeForCompare(candidate);
+        if (n.isEmpty() || priorQuestions == null) return false;
+        for (String prior : priorQuestions) {
+            String p = normalizeForCompare(prior);
+            if (p.isEmpty()) continue;
+            if (isNearDuplicate(n, p)) return true;
+        }
+        return false;
+    }
+
+    /** 比较用归一化：去掉“面试官追问：”前缀、标点、空白、常见语气词，统一“如何/怎么、不同/区别”等说法 */
+    static String normalizeForCompare(String s) {
+        String t = s == null ? "" : s.trim();
+        t = t.replaceFirst("^(面试官追问|面试官)\\s*[：:]\\s*", "");
+        t = t.toLowerCase(Locale.ROOT).replace("您", "你");
+        t = t.replaceAll("[\\s\\p{P}\\p{S}]", "");
+        t = t.replace("如何", "怎么").replace("怎样", "怎么").replace("为何", "为什么")
+                .replace("不同", "区别").replace("差异", "区别").replace("差别", "区别");
+        for (String w : new String[]{"有什么", "是什么", "有哪些", "是哪些", "有啥"}) t = t.replace(w, "");
+        t = t.replaceAll("(请问|一下|到底|究竟|那么|都|也|就|呢|吗|吧|啊|呀|嘛|哦|嗯|的|地|得|了|是)", "");
+        t = t.replaceFirst("^(你能否|能否|能不能|可不可以|可以|请)+", "");
+        t = t.replaceFirst("^(请)?(说说|讲讲|谈谈|介绍一下|介绍|说一下)", "");
+        return t;
+    }
+
+    /** 差异部分只是“为什么/怎么/哪些/哪些”这类追问词时，仍算同一问题（例如追加“为什么”）；换成新考点不算 */
+    private static final java.util.regex.Pattern PROBE_WORDS = java.util.regex.Pattern.compile(
+            "^(为什么|为啥|怎么|如何|哪些|什么|区别|作用|原理|实现|好处|缺点|场景|举例|例子|具体|流程|步骤|条件|原因|机制|哪个|多少|多久|是否|能不能|会不会|有没有|吗|呢|的使用场景|的用法|的场景|的坑|的注意点|的实现)$");
+
+    private static boolean isNearDuplicate(String a, String b) {
+        if (a.equals(b)) return true;
+        if (Math.min(a.length(), b.length()) < 6) return false;
+        int p = 0;
+        while (p < Math.min(a.length(), b.length()) && a.charAt(p) == b.charAt(p)) p++;
+        int s = 0;
+        while (s < Math.min(a.length(), b.length()) - p
+                && a.charAt(a.length() - 1 - s) == b.charAt(b.length() - 1 - s)) s++;
+        String ra = a.substring(p, a.length() - s), rb = b.substring(p, b.length() - s);
+        if (ra.isEmpty() || rb.isEmpty()) {
+            String extra = ra.isEmpty() ? rb : ra;
+            if (extra.length() <= 2) return true;
+            return extra.length() <= 4 && !PROBE_WORDS.matcher(extra).matches();
+        }
+        return bigramDice(ra, rb) >= 0.6;
+    }
+
+    /** bigram Dice 相似度：0=完全不同，1=完全相同 */
+    private static double bigramDice(String a, String b) {
+        if (a.length() < 2 || b.length() < 2) return 0;
+        java.util.Map<String, Integer> grams = new HashMap<>();
+        for (int i = 0; i < b.length() - 1; i++) grams.merge(b.substring(i, i + 2), 1, Integer::sum);
+        int inter = 0;
+        for (int i = 0; i < a.length() - 1; i++) {
+            String g = a.substring(i, i + 2);
+            Integer c = grams.get(g);
+            if (c != null && c > 0) {
+                inter++;
+                grams.put(g, c - 1);
+            }
+        }
+        return 2.0 * inter / ((a.length() - 1) + (b.length() - 1));
+    }
+
+    /** 重写指令：明确列出已问过的问题，要求换角度重新输出一句 */
+    private static String buildFollowUpRewriteInstruction(String previous, List<String> asked) {
+        StringBuilder sb = new StringBuilder();
+        sb.append("\n\n【必须重写】你刚才拟的追问是：“").append(previous == null ? "" : previous.trim()).append("”，");
+        sb.append("它与之前已经问过的追问重复或过于相似。\n");
+        sb.append("之前已经问过的问题（必须避开，不能相同，也不能只换几个字）：\n");
+        for (String q : asked) sb.append("- ").append(q).append("\n");
+        sb.append("请换一个全新的角度（换一个知识要点/更深一层/结合实际场景），给出语义明显不同的一句追问；不要解释，只输出这一句。\n");
+        return sb.toString();
     }
 
     /**

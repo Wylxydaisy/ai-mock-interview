@@ -1,5 +1,6 @@
 package com.interview;
 
+import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.*;
 import java.util.*;
 
@@ -59,8 +60,16 @@ public class InterviewController {
 
     /** 4. 生成评分报告：前端传回答列表，返回结构化报告（含证据字段） */
     @PostMapping("/report")
-    public Map<String, Object> report(@RequestBody ReportRequest req) {
-        String job = req.job() == null ? "java" : req.job();
+    public ResponseEntity<Map<String, Object>> report(@RequestBody ReportRequest req) {
+        String job = req.job() == null || req.job().isBlank() ? "java" : req.job().trim().toLowerCase(Locale.ROOT);
+        // 岗位只允许 java / web：非法值直接 400，避免被静默当成 Web 前端评分
+        if (!"java".equals(job) && !"web".equals(job)) {
+            return badReportRequest("job 只允许 java 或 web，收到：" + req.job());
+        }
+        // 空 answers 直接 400：否则模型会对着空白材料编出一份有分数的报告（问题 17）
+        if (req.answers() == null || req.answers().isEmpty()) {
+            return badReportRequest("answers 不能为空，至少要有一道题的作答。");
+        }
         // 把请求里的 Answer 对象逐个转成 Map（q=题目, a=回答），类型安全，不会强转崩掉
         List<Map<String, String>> answers = new ArrayList<>();
         // 追问轮次扁平化：每轮带题号(qi)、轮号(ti)、追问(q)、回答(a)，供一次性汇总点评。
@@ -97,6 +106,10 @@ public class InterviewController {
             }
         }
         // 主评分：完全沿用原链路，入参只含 q/a（C 已把追问拼进 a），不受 turns / mainAnswer 影响
+        boolean hasAnyAnswer = answers.stream().anyMatch(m -> m.getOrDefault("a", "").trim().length() > 0);
+        if (!hasAnyAnswer) {
+            return badReportRequest("answers 中没有有效作答（所有回答为空），无法生成报告。");
+        }
         Map<String, Object> result = ai.report(job, answers, bank);
         // 追问点评：独立一次调用；失败只在对应轮显示"未生成点评"，不改 mode / 四维分数
         if (!followTurns.isEmpty()) {
@@ -111,7 +124,15 @@ public class InterviewController {
         // 放在 store.save 之前，确保落盘 JSON 含 job；老报告无此字段，前端按缺省处理即可。
         result.put("job", job);
         result.put("reportFile", store.save(result)); // 落盘，答辩可展示 data/reports/
-        return result;
+        return ResponseEntity.ok(result);
+    }
+
+    /** 报告请求参数不合法时的统一 400 响应：{error, code}，与 docs/api.md 的错误格式一致 */
+    private static ResponseEntity<Map<String, Object>> badReportRequest(String message) {
+        Map<String, Object> body = new LinkedHashMap<>();
+        body.put("error", message);
+        body.put("code", 400);
+        return ResponseEntity.badRequest().body(body);
     }
 
     /** 把追问问答和逐轮点评挂到对应 evidence；任何结构异常都跳过，不影响主报告 */
