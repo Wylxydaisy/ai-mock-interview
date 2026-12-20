@@ -1920,9 +1920,27 @@ body {
   font-size: 15px;
 }
 
-.direction-meta {
-  font-size: 12px;
+.direction-badge {
+  padding: 2px 9px;
+  font-size: 11px;
+  font-weight: 600;
+  line-height: 1.5;
+  color: var(--primary);
+  background: var(--primary-soft);
+  border: 1px solid var(--primary-border);
+  border-radius: 999px;
+}
+
+.direction-tag {
+  display: inline-block;
+  margin: 0 0 6px;
+  padding: 1px 8px;
+  font-size: 11px;
+  line-height: 1.6;
   color: var(--text-muted);
+  background: var(--surface-alt);
+  border: 1px solid var(--border);
+  border-radius: 999px;
 }
 
 .direction-advice {
@@ -1942,6 +1960,180 @@ body {
   background: var(--warn-soft);
   border: 1px solid var(--warn-border);
   border-radius: 8px;
+}
+
+/* ===== 成长报告增强：空状态 / 口径胶囊 / 周明细表 ===== */
+.growth-empty-text {
+  margin: 0 0 8px;
+  font-size: 15px;
+  color: var(--text);
+}
+
+.growth-empty-hint {
+  margin: 0 0 8px;
+  font-size: 13px;
+  line-height: 1.7;
+  color: var(--text-muted);
+  word-break: break-word;
+}
+
+.growth-cta {
+  margin-top: 14px;
+}
+
+.scope-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin: 0 0 12px;
+  padding: 0;
+  list-style: none;
+}
+
+.scope-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 4px 10px;
+  font-size: 12px;
+  font-weight: 600;
+  line-height: 1.5;
+  color: var(--primary);
+  background: var(--primary-soft);
+  border: 1px solid var(--primary-border);
+  border-radius: 999px;
+}
+
+.scope-chip--demo,
+.scope-chip--fallback,
+.scope-chip--unknown {
+  color: var(--text-muted);
+  background: var(--surface-alt);
+  border-color: var(--border);
+}
+
+.scope-chip-tag {
+  padding-left: 6px;
+  font-size: 11px;
+  font-weight: 400;
+  color: var(--text-muted);
+  border-left: 1px solid var(--border);
+}
+
+.scope-details {
+  margin-top: 10px;
+}
+
+.scope-details-summary {
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--accent);
+  cursor: pointer;
+  list-style-position: inside;
+}
+
+.scope-details-summary:focus-visible {
+  outline: 3px solid var(--focus-ring);
+  outline-offset: 2px;
+  border-radius: 4px;
+}
+
+.scope-file-list {
+  margin: 10px 0 0;
+  padding: 0;
+  list-style: none;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.scope-file-list li {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 12px;
+  color: var(--text-muted);
+  word-break: break-all;
+}
+
+.scope-file-mode {
+  flex: none;
+  padding: 0 7px;
+  font-size: 11px;
+  line-height: 1.7;
+  color: var(--text-muted);
+  background: var(--surface-alt);
+  border: 1px solid var(--border);
+  border-radius: 999px;
+}
+
+.week-table-block {
+  margin-top: 18px;
+}
+
+.week-table-title {
+  margin: 0 0 8px;
+  font-size: 14px;
+  font-weight: 600;
+}
+
+.table-wrap {
+  overflow-x: auto;
+  -webkit-overflow-scrolling: touch;
+  border: 1px solid var(--border);
+  border-radius: 12px;
+}
+
+.week-table {
+  width: 100%;
+  min-width: 620px;
+  border-collapse: collapse;
+  font-size: 13px;
+}
+
+.week-table th,
+.week-table td {
+  padding: 9px 12px;
+  text-align: right;
+  white-space: nowrap;
+  border-bottom: 1px solid var(--border);
+}
+
+.week-table th:first-child,
+.week-table td:first-child {
+  text-align: left;
+}
+
+.week-table thead th {
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--text-muted);
+  background: var(--surface-alt);
+}
+
+.week-table tbody tr:last-child td {
+  border-bottom: 0;
+}
+
+.week-table tbody tr:hover td {
+  background: var(--surface-alt);
+}
+
+.week-table-week {
+  font-weight: 600;
+  color: var(--text);
+}
+
+/* 趋势图每周热区：hover / 点按显示周次与四维分数 */
+.chart-hit {
+  fill: var(--primary-soft);
+  opacity: 0;
+  cursor: pointer;
+  transition: opacity 0.15s ease;
+}
+
+.chart-hit:hover {
+  opacity: 0.55;
 }
 
 /* ===== 打印 / 导出报告 ===== */
@@ -2281,6 +2473,19 @@ body {
 
   .view {
     padding: 0;
+  }
+
+  /* 成长报告打印：双栏并单列，明细表完整展开 */
+  .growth-two-col {
+    grid-template-columns: 1fr;
+  }
+
+  .table-wrap {
+    overflow: visible;
+  }
+
+  .week-table {
+    min-width: 0;
   }
 
   .panel,

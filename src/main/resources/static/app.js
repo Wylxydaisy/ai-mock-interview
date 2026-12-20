@@ -3534,7 +3534,7 @@
     root.textContent = '';
 
     if (!data.reports.length) {
-      root.appendChild(stateNode('暂无可统计的历史报告。完成一次面试并生成报告后，这里会自动汇总趋势。'));
+      root.appendChild(growthEmptyPanel(data, false));
       return;
     }
 
@@ -3542,6 +3542,13 @@
     var realWeeks = weeks.filter(function (w) { return w.real.length > 0; });
 
     root.appendChild(growthNotesPanel(data));
+
+    // 没有 real 报告时不做空图表，只给空状态与入口
+    if (!realWeeks.length) {
+      root.appendChild(growthEmptyPanel(data, true));
+      return;
+    }
+
     root.appendChild(growthStatsPanel(realWeeks));
     root.appendChild(growthChartPanel(realWeeks));
 
@@ -3553,29 +3560,96 @@
     root.appendChild(twoCol);
   }
 
+  /** 空状态：没有 real 报告（或完全没有历史报告）时使用 */
+  function growthEmptyPanel(data, hasHistory) {
+    var section = growthPanel('暂无可统计的真实模式报告');
+
+    var p = document.createElement('p');
+    p.className = 'growth-empty-text';
+    p.textContent = '暂无可统计的真实模式报告，请先完成一次真实面试。';
+    section.appendChild(p);
+
+    var modes = data.modes || {};
+    if (hasHistory || modes.demo || modes.fallback || modes.unknown) {
+      var hint = document.createElement('p');
+      hint.className = 'growth-empty-hint';
+      hint.textContent = '已读取 ' + data.reports.length + ' 份历史报告：real ' + (modes.real || 0) +
+        ' 份（计入）、demo ' + (modes.demo || 0) + ' 份、fallback ' + (modes.fallback || 0) +
+        ' 份、unknown ' + (modes.unknown || 0) + ' 份；非 real 报告均未计入主曲线。';
+      section.appendChild(hint);
+    }
+    if (modes.fallback) {
+      var fb = document.createElement('p');
+      fb.className = 'growth-empty-hint';
+      fb.textContent = '兜底（fallback）报告为 0~50 分口径，与 real 的 0~100 分不可比，因此不参与趋势统计。';
+      section.appendChild(fb);
+    }
+
+    section.appendChild(growthGoJobsButton('去岗位选择开始面试'));
+    return section;
+  }
+
+  function growthGoJobsButton(text) {
+    var btn = document.createElement('button');
+    btn.type = 'button';
+    btn.className = 'btn btn-primary btn-sm growth-cta';
+    btn.textContent = text;
+    btn.addEventListener('click', function () {
+      showView('jobs');
+    });
+    return btn;
+  }
+
   function growthNotesPanel(data) {
     var section = growthPanel('统计范围与口径');
+    var modes = data.modes || {};
+    var counts = {
+      real: modes.real || 0,
+      demo: modes.demo || 0,
+      fallback: modes.fallback || 0,
+      unknown: modes.unknown || 0
+    };
+
+    // 份数胶囊：real 已计入，其余未计入
+    var chips = document.createElement('ul');
+    chips.className = 'scope-chips';
+    [
+      ['real · ' + counts.real + ' 份', '已计入', 'real'],
+      ['demo · ' + counts.demo + ' 份', '未计入', 'demo'],
+      ['fallback · ' + counts.fallback + ' 份', '未计入', 'fallback'],
+      ['unknown · ' + counts.unknown + ' 份', '未计入', 'unknown']
+    ].forEach(function (item) {
+      var li = document.createElement('li');
+      li.className = 'scope-chip scope-chip--' + item[2];
+      li.textContent = item[0];
+      var tag = document.createElement('span');
+      tag.className = 'scope-chip-tag';
+      tag.textContent = item[1];
+      li.appendChild(tag);
+      chips.appendChild(li);
+    });
+    section.appendChild(chips);
+
     var ul = document.createElement('ul');
     ul.className = 'growth-notes';
 
-    var modes = data.modes || {};
     var notes = [
       '历史报告未记录岗位，当前按全部岗位合并统计。',
-      '主曲线仅统计 mode = real 的报告；按文件名时间戳解析日期，按自然周（周一至周日）分组。'
+      '主曲线仅统计 mode = real 的报告；按文件名时间戳解析日期，按自然周（周一至周日）分组。',
+      '最多读取最近 ' + GROWTH_LIMIT + ' 份报告；数据来自前端缓存，点击「刷新数据」会重新读取。'
     ];
-    if (modes.demo) {
-      notes.push('模拟模式（demo）报告 ' + modes.demo + ' 份未计入主曲线。');
+    if (counts.fallback) {
+      notes.push('兜底（fallback）报告为 0~50 分口径，与 real 的 0~100 分不可比，未计入主曲线。');
     }
-    if (modes.fallback) {
-      notes.push('兜底（fallback）报告 ' + modes.fallback + ' 份未计入主曲线。');
+    if (counts.demo) {
+      notes.push('模拟模式（demo）报告仅用于演示，未计入主曲线。');
     }
-    if (modes.unknown) {
-      notes.push('未知来源（unknown）报告 ' + modes.unknown + ' 份未计入主曲线。');
+    if (counts.unknown) {
+      notes.push('未知来源（unknown）报告无法判断口径，未计入主曲线。');
     }
     if (data.skipped) {
       notes.push('有 ' + data.skipped + ' 份报告读取失败或缺少四维分数，已跳过。');
     }
-    notes.push('数据来自前端缓存，点击「刷新数据」会重新读取最近 ' + GROWTH_LIMIT + ' 份报告。');
 
     notes.forEach(function (text) {
       var li = document.createElement('li');
@@ -3583,6 +3657,32 @@
       ul.appendChild(li);
     });
     section.appendChild(ul);
+
+    // 未纳入明细：列文件名与来源
+    var excluded = data.reports.filter(function (r) { return r.mode !== 'real'; });
+    if (excluded.length) {
+      var details = document.createElement('details');
+      details.className = 'scope-details';
+      var summary = document.createElement('summary');
+      summary.className = 'scope-details-summary';
+      summary.textContent = '查看未纳入明细（' + excluded.length + ' 份）';
+      details.appendChild(summary);
+
+      var list = document.createElement('ul');
+      list.className = 'scope-file-list';
+      excluded.forEach(function (r) {
+        var li = document.createElement('li');
+        var badge = document.createElement('span');
+        badge.className = 'scope-file-mode scope-file-mode--' + r.mode;
+        badge.textContent = r.mode;
+        li.appendChild(badge);
+        li.appendChild(document.createTextNode(r.file));
+        list.appendChild(li);
+      });
+      details.appendChild(list);
+      section.appendChild(details);
+    }
+
     return section;
   }
 
@@ -3674,7 +3774,63 @@
     wrap.className = 'chart-wrap';
     wrap.appendChild(buildTrendChart(realWeeks));
     section.appendChild(wrap);
+
+    section.appendChild(buildWeekTable(realWeeks));
     return section;
+  }
+
+  /** 图表下方的按周明细表：只有有 real 数据的周才成行 */
+  function buildWeekTable(weeks) {
+    var block = document.createElement('div');
+    block.className = 'week-table-block';
+
+    var subtitle = document.createElement('h4');
+    subtitle.className = 'week-table-title';
+    subtitle.textContent = '按周明细（仅 real）';
+    block.appendChild(subtitle);
+
+    var wrap = document.createElement('div');
+    wrap.className = 'table-wrap';
+
+    var table = document.createElement('table');
+    table.className = 'week-table';
+
+    var thead = document.createElement('thead');
+    var headRow = document.createElement('tr');
+    ['自然周', '真实面试次数', '平均总分', '技术正确性', '知识深度', '表达逻辑', '岗位匹配度']
+      .forEach(function (text) {
+        var th = document.createElement('th');
+        th.textContent = text;
+        headRow.appendChild(th);
+      });
+    thead.appendChild(headRow);
+    table.appendChild(thead);
+
+    var tbody = document.createElement('tbody');
+    weeks.forEach(function (w) {
+      if (!w.real.length || !w.avg) {
+        return;
+      }
+      var tr = document.createElement('tr');
+      var cells = [w.label, String(w.real.length), String(w.total)];
+      DIMENSIONS.forEach(function (dim) {
+        cells.push(String(w.avg[dim[0]]));
+      });
+      cells.forEach(function (text, i) {
+        var td = document.createElement('td');
+        td.textContent = text;
+        if (i === 0) {
+          td.className = 'week-table-week';
+        }
+        tr.appendChild(td);
+      });
+      tbody.appendChild(tr);
+    });
+    table.appendChild(tbody);
+
+    wrap.appendChild(table);
+    block.appendChild(wrap);
+    return block;
   }
 
   function buildTrendChart(weeks) {
@@ -3755,6 +3911,26 @@
       });
     });
 
+    // 每周一个透明热区：hover / 点按显示周次、样本数与四维分数
+    weeks.forEach(function (w, i) {
+      if (!w.avg) {
+        return;
+      }
+      var hit = svgEl('circle', {
+        cx: xAt(i),
+        cy: PAD.t + innerH / 2,
+        r: 18,
+        class: 'chart-hit'
+      });
+      var hitTitle = svgEl('title');
+      hitTitle.textContent = '第 ' + w.label + ' 周：真实 ' + w.real.length + ' 次，平均总分 ' + w.total +
+        '；' + DIMENSIONS.map(function (dim) {
+          return dim[1] + ' ' + w.avg[dim[0]];
+        }).join('，');
+      hit.appendChild(hitTitle);
+      svg.appendChild(hit);
+    });
+
     return svg;
   }
 
@@ -3799,6 +3975,17 @@
         if (best && best.diff > 0) {
           text += '提升最明显的是' + best.name + '（+' + Math.round(best.diff) + '）。';
         }
+      } else {
+        text += '本周是唯一有真实数据的周，暂无环比。';
+      }
+      var highest = null;
+      DIMENSIONS.forEach(function (dim) {
+        if (!highest || latest.avg[dim[0]] > highest.score) {
+          highest = { name: dim[1], score: latest.avg[dim[0]] };
+        }
+      });
+      if (highest) {
+        text += '当前最高维度是' + highest.name + '（' + highest.score + '）。';
       }
       var lowest = lowestDimensionOf(latest.avg);
       if (lowest) {
@@ -3841,7 +4028,8 @@
       .forEach(function (text) {
         items.push({
           title: text,
-          meta: '薄弱点 · 出现 ' + counter[text] + ' 次',
+          meta: '高频薄弱点 · 出现 ' + counter[text] + ' 次',
+          tag: '逐题证据',
           advice: '回到题库定位该考点，按「定义 → 原理 → 场景」各准备一段 30 秒表述，再让 AI 追问一次。'
         });
       });
@@ -3852,7 +4040,8 @@
       var lowest = lowestDimensionOf(realAvg);
       items.push({
         title: '补齐「' + lowest.name + '」',
-        meta: '维度 · 近期均分 ' + lowest.score,
+        meta: '最低维度 · 均分 ' + lowest.score,
+        tag: '四维能力',
         advice: DIMENSION_ADVICE[lowest.key]
       });
     }
@@ -3873,7 +4062,8 @@
     if (latestSuggestions.length) {
       items.push({
         title: '落实近期报告建议',
-        meta: '建议 · 来自历史报告',
+        meta: '历史建议 · 来自历史报告',
+        tag: '历史报告',
         advice: latestSuggestions[0]
       });
     }
@@ -3882,6 +4072,7 @@
       items.push({
         title: '先完成一次完整面试',
         meta: '暂无足够数据',
+        tag: '待补充',
         advice: '生成真实模式报告后，这里会根据薄弱点与低分维度给出针对性方向。'
       });
     }
@@ -3898,19 +4089,29 @@
       head.appendChild(title);
 
       var meta = document.createElement('span');
-      meta.className = 'direction-meta';
+      meta.className = 'direction-badge';
       meta.textContent = item.meta;
       head.appendChild(meta);
+
+      li.appendChild(head);
+
+      if (item.tag) {
+        var tag = document.createElement('span');
+        tag.className = 'direction-tag';
+        tag.textContent = item.tag;
+        li.appendChild(tag);
+      }
 
       var advice = document.createElement('p');
       advice.className = 'direction-advice';
       advice.textContent = item.advice;
 
-      li.appendChild(head);
       li.appendChild(advice);
       list.appendChild(li);
     });
     section.appendChild(list);
+
+    section.appendChild(growthGoJobsButton('去岗位选择重新面试'));
 
     var caution = document.createElement('p');
     caution.className = 'growth-caution';
@@ -4005,6 +4206,12 @@
     el('btn-growth-refresh').addEventListener('click', function () {
       openGrowth(true);
     });
+    var growthPrintBtn = el('btn-growth-print');
+    if (growthPrintBtn) {
+      growthPrintBtn.addEventListener('click', function () {
+        window.print();
+      });
+    }
     el('btn-growth-back').addEventListener('click', function () {
       showView(state.liveReport ? 'report' : 'jobs');
     });
