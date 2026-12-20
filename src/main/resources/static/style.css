@@ -1947,6 +1947,33 @@ body {
   word-break: break-word;
 }
 
+/* 成长报告：定向复练入口 */
+.direction-practice {
+  margin-top: 10px;
+}
+
+.growth-actions {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+  margin-top: 16px;
+}
+
+.growth-practice-btn {
+  flex: none;
+}
+
+@media (max-width: 480px) {
+  .growth-actions {
+    align-items: stretch;
+  }
+
+  .growth-actions .btn {
+    width: 100%;
+  }
+}
+
 .growth-caution {
   margin: 14px 0 0;
   padding: 10px 12px;
@@ -2506,6 +2533,8 @@ body {
   .voice,
   .theme-switch,
   .growth-filter-bar,
+  .growth-actions,
+  .direction-practice,
   .msg-avatar {
     display: none !important;
   }

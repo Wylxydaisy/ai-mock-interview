@@ -112,6 +112,7 @@
     mainAnswers: Object.create(null), // 题号 -> 首次主回答（不追问覆盖）
     drafts: Object.create(null),    // 题号 -> textarea 草稿
     practicePoint: '',              // 专项复练的考点（空表示完整面试）
+    practiceKind: '',               // ''=普通/准备页复练，'growth'=历史薄弱点复练
     resumeText: '',                 // 面试准备：简历/项目文本（仅本地，不持久化）
     matchResult: null,              // 面试准备：各维度证据状态
     focusPlan: null,                // 面试准备：本轮重点考察方向
@@ -826,13 +827,14 @@
     state.mainAnswers = Object.create(null);
     state.drafts = Object.create(null);
     state.practicePoint = preset ? asText(opts.practicePoint, '') : '';
+    state.practiceKind = preset ? asText(opts.practiceKind, '') : '';
     state.focusPlan = Array.isArray(opts.focusPlan) && opts.focusPlan.length ? opts.focusPlan : null;
     state.liveReport = null;
     state.busy = false;
 
     el('job-badge').textContent = state.jobName;
     el('progress').textContent = preset ? '' : '正在加载题目…';
-    renderPracticeBanner(state.practicePoint, preset ? preset.length : 0);
+    renderPracticeBanner(state.practicePoint, preset ? preset.length : 0, state.practiceKind);
     renderFocusBanner();
 
     var card = el('question-card');
@@ -887,6 +889,7 @@
         startInterview({ id: state.jobId, name: state.jobName }, {
           questions: opts.questions,
           practicePoint: opts.practicePoint,
+          practiceKind: opts.practiceKind,
           focusPlan: opts.focusPlan
         });
       }));
@@ -910,7 +913,7 @@
   }
 
   /** 专项复练提示条：只在复练时显示，普通面试隐藏 */
-  function renderPracticeBanner(point, count) {
+  function renderPracticeBanner(point, count, kind) {
     var banner = el('practice-banner');
     if (!banner) {
       return;
@@ -922,6 +925,11 @@
       return;
     }
     banner.hidden = false;
+    if (kind === 'growth') {
+      banner.textContent = '历史薄弱点复练 · ' + state.jobName + ' · 考点「' + target + '」· 共 ' + count +
+        ' 题（结束后仍会生成新的评估报告）';
+      return;
+    }
     banner.textContent = '专项复练 · 考点「' + target + '」· 共 ' + count + ' 题（结束后仍会生成新的评估报告）';
   }
 
@@ -1327,6 +1335,7 @@
     state.mainAnswers = Object.create(null);
     state.drafts = Object.create(null);
     state.practicePoint = '';
+    state.practiceKind = '';
     state.liveReport = null;
     state.busy = false;
 
@@ -3400,6 +3409,17 @@
       };
     }
     var evidence = Array.isArray(obj.evidence) ? obj.evidence : [];
+    // 只保留用于岗位题库反查的题干与薄弱点，最多 40 条，控制内存
+    var evidenceBrief = evidence
+      .filter(function (e) { return e && typeof e === 'object'; })
+      .slice(0, 40)
+      .map(function (e) {
+        return {
+          question: asText(e.question, '').trim(),
+          weakPoint: asText(e.weakPoint, '').trim()
+        };
+      })
+      .filter(function (e) { return e.question || e.weakPoint; });
     return {
       file: file,
       time: parseReportTime(file),
@@ -3408,9 +3428,9 @@
       scores: scores,
       weaknesses: asList(obj.weaknesses),
       suggestions: asList(obj.suggestions),
-      weakPoints: evidence
-        .filter(function (e) { return e && typeof e === 'object'; })
-        .map(function (e) { return asText(e.weakPoint, '').trim(); })
+      evidence: evidenceBrief,
+      weakPoints: evidenceBrief
+        .map(function (e) { return e.weakPoint; })
         .filter(Boolean)
     };
   }
@@ -3568,6 +3588,184 @@
       visible.length + ' 份 · 更新于 ' + stamp;
   }
 
+  /* ===== 历史薄弱点定向复练（前端轻量闭环，不改后端接口） ===== */
+  var GROWTH_PRACTICE_MAX_POINTS = 3;
+  var GROWTH_PRACTICE_MAX_QUESTIONS = 5;
+  var jobQuestionsCache = Object.create(null);
+
+  function loadJobQuestions(job) {
+    if (jobQuestionsCache[job]) {
+      return Promise.resolve(jobQuestionsCache[job]);
+    }
+    return apiFetch(ENDPOINTS.questions(job)).then(function (data) {
+      var list = data && Array.isArray(data.questions)
+        ? data.questions.filter(function (q) {
+          return q && typeof q === 'object' && asText(q.question, '').trim();
+        })
+        : [];
+      jobQuestionsCache[job] = list;
+      return list;
+    });
+  }
+
+  function ensureGrowthQuestions(filter, done) {
+    if (filter !== 'java' && filter !== 'web') {
+      done();
+      return;
+    }
+    loadJobQuestions(filter).then(done, done);
+  }
+
+  function isUsableWeakPoint(text) {
+    var t = asText(text, '').trim();
+    if (!t || WEAKPOINT_EXCLUDE.indexOf(t) >= 0) {
+      return false;
+    }
+    return !/^(无|未评估|无命中|（无命中）|\(无命中\)|空|暂无)$/.test(t);
+  }
+
+  /** 历史 evidence.question 与题库题干反查：先精确 trim，再包含匹配 */
+  function matchQuestionPoint(bank, questionText) {
+    var target = asText(questionText, '').trim();
+    if (!target) {
+      return null;
+    }
+    var i;
+    for (i = 0; i < bank.length; i += 1) {
+      if (bank[i].question === target) {
+        return bank[i];
+      }
+    }
+    for (i = 0; i < bank.length; i += 1) {
+      var text = bank[i].question;
+      if (text.indexOf(target) >= 0 || target.indexOf(text) >= 0) {
+        return bank[i];
+      }
+    }
+    return null;
+  }
+
+  /** 按筛选后的报告聚合历史薄弱点 → 题库考点 → 复练题集；无映射返回 null */
+  function buildGrowthPractice(reports, job) {
+    if (job !== 'java' && job !== 'web') {
+      return null;
+    }
+    var bank = (jobQuestionsCache[job] || []).map(function (q) {
+      return {
+        question: asText(q.question, '').trim(),
+        point: asText(q.point, '').trim(),
+        ref: q
+      };
+    }).filter(function (q) { return q.question; });
+    if (!bank.length) {
+      return null;
+    }
+
+    var pointCounter = {};
+    var weakPointPoints = Object.create(null); // weakPoint -> { point: 次数 }
+
+    reports.forEach(function (r) {
+      if (r.mode !== 'real') {
+        return;
+      }
+      (r.evidence || []).forEach(function (ev) {
+        if (!isUsableWeakPoint(ev.weakPoint)) {
+          return;
+        }
+        var hit = matchQuestionPoint(bank, ev.question);
+        if (!hit || !hit.point) {
+          return;
+        }
+        pointCounter[hit.point] = (pointCounter[hit.point] || 0) + 1;
+        if (!weakPointPoints[ev.weakPoint]) {
+          weakPointPoints[ev.weakPoint] = Object.create(null);
+        }
+        var map = weakPointPoints[ev.weakPoint];
+        map[hit.point] = (map[hit.point] || 0) + 1;
+      });
+    });
+
+    var topPoints = Object.keys(pointCounter)
+      .sort(function (a, b) { return pointCounter[b] - pointCounter[a]; })
+      .slice(0, GROWTH_PRACTICE_MAX_POINTS);
+
+    function questionsForPoints(points) {
+      var picked = [];
+      points.forEach(function (point) {
+        bank.forEach(function (q) {
+          if (picked.length >= GROWTH_PRACTICE_MAX_QUESTIONS || q.point !== point) {
+            return;
+          }
+          if (picked.some(function (p) { return p.question === q.question; })) {
+            return;
+          }
+          picked.push(q);
+        });
+      });
+      return picked;
+    }
+
+    var allQuestions = questionsForPoints(topPoints);
+    if (!topPoints.length || !allQuestions.length) {
+      return null;
+    }
+
+    return {
+      job: job,
+      points: topPoints.filter(function (point) {
+        return allQuestions.some(function (q) { return q.point === point; });
+      }),
+      questions: allQuestions,
+      pointCounter: pointCounter,
+      weakPointPoints: weakPointPoints
+    };
+  }
+
+  /** 单个努力方向 → 可复练的考点与题目（无法映射返回 null） */
+  function practiceForWeakPoint(practice, weakPoint) {
+    if (!practice) {
+      return null;
+    }
+    var map = practice.weakPointPoints[weakPoint];
+    if (!map) {
+      return null;
+    }
+    var points = Object.keys(map)
+      .sort(function (a, b) { return map[b] - map[a]; })
+      .filter(function (point) {
+        return practice.questions.some(function (q) { return q.point === point; });
+      });
+    if (!points.length) {
+      return null;
+    }
+    var list = practice.questions.filter(function (q) {
+      return points.indexOf(q.point) >= 0;
+    }).slice(0, GROWTH_PRACTICE_MAX_QUESTIONS);
+    if (!list.length) {
+      return null;
+    }
+    return { points: points, questions: list };
+  }
+
+  function startGrowthPractice(practice, only) {
+    if (!practice) {
+      return;
+    }
+    var points = only ? only.points : practice.points;
+    var questions = only ? only.questions : practice.questions;
+    if (!points.length || !questions.length) {
+      return;
+    }
+    startInterview(
+      { id: practice.job, name: JOB_NAME_FALLBACK[practice.job] || practice.job },
+      {
+        questions: questions.map(function (q) { return q.ref; }),
+        practicePoint: points.join('、'),
+        practiceKind: 'growth'
+      }
+    );
+  }
+
   async function openGrowth(force) {
     showView('growth');
     var root = el('growth-root');
@@ -3583,6 +3781,11 @@
 
     try {
       var data = await fetchGrowthData(force);
+      var filter = data.jobFilter || 'all';
+      if (filter === 'java' || filter === 'web') {
+        // 定向复练需要当前岗位题库做考点反查；失败不阻塞成长报告渲染
+        await loadJobQuestions(filter).catch(function () {});
+      }
       updateGrowthProgress(data);
       renderGrowth(data);
     } catch (err) {
@@ -3637,7 +3840,8 @@
       reports: visible,
       modes: countModesOf(visible),
       skipped: data.skipped,
-      total: visible.length
+      total: visible.length,
+      jobFilter: filter
     };
 
     root.appendChild(growthFilterBar(filter, allReports, visible));
@@ -3690,8 +3894,13 @@
           return;
         }
         state.growth.jobFilter = item[0];
-        renderGrowth(state.growth);
-        updateGrowthProgress(state.growth);
+        ensureGrowthQuestions(item[0], function () {
+          if (!state.growth) {
+            return;
+          }
+          renderGrowth(state.growth);
+          updateGrowthProgress(state.growth);
+        });
       });
       group.appendChild(btn);
     });
@@ -4143,17 +4352,18 @@
     var modes = data.modes || {};
     var lines = [];
 
-    var modeText = '最近 ' + data.reports.length + ' 份报告中，真实模式（real）' + (modes.real || 0) + ' 份参与统计';
+    var otherModes = [];
     if (modes.demo) {
-      modeText += '，模拟模式（demo）' + modes.demo + ' 份';
+      otherModes.push('模拟模式（demo）' + modes.demo + ' 份');
     }
     if (modes.fallback) {
-      modeText += '，兜底（fallback）' + modes.fallback + ' 份';
+      otherModes.push('兜底（fallback）' + modes.fallback + ' 份');
     }
     if (modes.unknown) {
-      modeText += '，未知来源（unknown）' + modes.unknown + ' 份';
+      otherModes.push('未知来源（unknown）' + modes.unknown + ' 份');
     }
-    modeText += '未计入主曲线。';
+    var modeText = '最近 ' + data.reports.length + ' 份报告中，真实模式（real）' + (modes.real || 0) + ' 份已计入主曲线';
+    modeText += otherModes.length ? '；' + otherModes.join('、') + '未计入主曲线。' : '。';
     lines.push(modeText);
 
     if (realWeeks.length) {
@@ -4200,7 +4410,10 @@
       lines.push('目前还没有真实模式（real）报告，主曲线与周统计暂为空；完成一次真实评分的面试后即可开始记录趋势。');
     }
 
-    lines.push('统计口径：按文件名时间戳解析日期，按自然周（周一至周日）分组；主曲线仅统计 mode = real 的报告；历史报告未记录岗位，按全部岗位合并统计。');
+    lines.push('统计口径：按文件名时间戳解析日期，按自然周（周一至周日）分组；主曲线仅统计 mode = real 的报告；' +
+      (data.jobFilter && data.jobFilter !== 'all'
+        ? '当前按岗位「' + growthJobLabel(data.jobFilter) + '」筛选统计，未记录岗位的旧报告未计入。'
+        : '历史报告未记录岗位，按全部岗位合并统计。'));
 
     lines.forEach(function (text) {
       var p = document.createElement('p');
@@ -4281,6 +4494,10 @@
       });
     }
 
+    var practice = buildGrowthPractice(data.reports, data.jobFilter);
+    var jobKey = data.jobFilter;
+    var practiceAvailable = !!(practice && practice.points.length && practice.questions.length);
+
     var list = document.createElement('ol');
     list.className = 'direction-list';
     items.slice(0, 3).forEach(function (item) {
@@ -4311,15 +4528,59 @@
       advice.textContent = item.advice;
 
       li.appendChild(advice);
+
+      // 定向复练：仅当该方向能映射到当前岗位题库的具体考点且有题时启用
+      var only = practice ? practiceForWeakPoint(practice, item.title) : null;
+      var practiceBtn = document.createElement('button');
+      practiceBtn.type = 'button';
+      practiceBtn.className = 'btn btn-ghost btn-sm direction-practice';
+      practiceBtn.textContent = '复练该方向';
+      if (!only) {
+        practiceBtn.disabled = true;
+        practiceBtn.title = (jobKey === 'java' || jobKey === 'web')
+          ? '该方向暂无法映射到当前岗位题库的具体考点'
+          : '请先切换到具体岗位筛选，再使用定向复练';
+      } else {
+        practiceBtn.addEventListener('click', function () {
+          startGrowthPractice(practice, only);
+        });
+      }
+      li.appendChild(practiceBtn);
+
       list.appendChild(li);
     });
     section.appendChild(list);
 
-    section.appendChild(growthGoJobsButton('去岗位选择重新面试'));
+    var actions = document.createElement('div');
+    actions.className = 'growth-actions';
+    actions.appendChild(growthGoJobsButton('去岗位选择重新面试'));
+
+    var mainPractice = document.createElement('button');
+    mainPractice.type = 'button';
+    mainPractice.className = 'btn btn-primary btn-sm growth-practice-btn';
+    mainPractice.textContent = '按历史薄弱点开始复练';
+    if (!practiceAvailable) {
+      mainPractice.disabled = true;
+      mainPractice.title = (jobKey === 'java' || jobKey === 'web')
+        ? '当前岗位历史报告暂无可映射的薄弱点证据'
+        : '历史报告未记录岗位，无法确定岗位题库';
+    } else {
+      mainPractice.addEventListener('click', function () {
+        startGrowthPractice(practice);
+      });
+    }
+    actions.appendChild(mainPractice);
+    section.appendChild(actions);
 
     var caution = document.createElement('p');
     caution.className = 'growth-caution';
-    caution.textContent = '历史报告未记录岗位，因此不提供「一键专项复练」，避免用错误岗位的题库练习；如需针对性复练，请先在当前岗位重新生成一份报告，再到报告页使用每题证据卡的「专项复练」。';
+    if (jobKey !== 'java' && jobKey !== 'web') {
+      caution.textContent = '历史报告未记录岗位，无法确定岗位题库，因此不提供一键定向复练；请先切换到具体岗位筛选并重新面试，生成带岗位的新报告。';
+    } else if (!practiceAvailable) {
+      caution.textContent = '当前岗位的历史报告暂无可映射的薄弱点证据（需要含 evidence 的 real 报告）；请先在该岗位完成一次面试生成新报告。';
+    } else {
+      caution.textContent = '将按历史薄弱点匹配当前岗位题库的考点生成复练题集；复练结束仍会生成新的评估报告，返回成长报告刷新后计入统计。';
+    }
     section.appendChild(caution);
 
     return section;
