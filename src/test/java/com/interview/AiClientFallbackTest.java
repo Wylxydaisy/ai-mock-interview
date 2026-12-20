@@ -34,12 +34,12 @@ class AiClientFallbackTest {
 
         AiClient.capFallbackScores(result);
 
-        assertEquals(50, scores.get("depth"));
-        assertEquals(42, scores.get("logic"));
-        assertEquals(50, scores.get("match"));
-        assertEquals(50, high.get("score"));
+        assertEquals(50, ((Number) scores.get("depth")).intValue());
+        assertEquals(42, ((Number) scores.get("logic")).intValue());
+        assertEquals(50, ((Number) scores.get("match")).intValue());
+        assertEquals(50, ((Number) high.get("score")).intValue());
         assertEquals("rule", high.get("scoreSource"));
-        assertEquals(40, alreadyBelowCap.get("score"));
+        assertEquals(40, ((Number) alreadyBelowCap.get("score")).intValue());
         assertEquals("rule", alreadyBelowCap.get("scoreSource"));
         assertNull(notEvaluated.get("score"));
         assertEquals("rule", notEvaluated.get("scoreSource"));
