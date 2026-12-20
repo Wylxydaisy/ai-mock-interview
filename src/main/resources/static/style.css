@@ -2016,6 +2016,48 @@ body {
   border-left: 1px solid var(--border);
 }
 
+/* 成长报告：岗位筛选条 */
+.growth-filter-bar {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  flex-wrap: wrap;
+  margin-bottom: 16px;
+}
+
+.growth-job-switch {
+  flex: none;
+  max-width: 100%;
+}
+
+.growth-filter-note {
+  margin: 0;
+  font-size: 12px;
+  line-height: 1.6;
+  color: var(--text-muted);
+  word-break: break-word;
+}
+
+@media (max-width: 480px) {
+  .growth-filter-bar {
+    gap: 8px;
+  }
+
+  .growth-job-switch {
+    width: 100%;
+    justify-content: space-between;
+  }
+
+  .growth-job-switch .mode-btn {
+    flex: 1;
+    padding: 6px 8px;
+  }
+
+  .growth-filter-note {
+    width: 100%;
+  }
+}
+
 .scope-details {
   margin-top: 10px;
 }
@@ -2463,6 +2505,7 @@ body {
   .btn,
   .voice,
   .theme-switch,
+  .growth-filter-bar,
   .msg-avatar {
     display: none !important;
   }

@@ -51,6 +51,7 @@
     chat: '/api/chat',
     report: '/api/report',
     reports: '/api/reports',
+    reportDetails: '/api/reports/details',
     reportFile: function (file) { return '/api/reports/' + encodeURIComponent(file); }
   };
 
@@ -2452,7 +2453,15 @@
       });
 
     if (!answers.length) {
-      showToast('还没有有效回答，请至少完成一道题的作答。');
+      showToast('请先至少完成一道题的回答。');
+      return;
+    }
+
+    // job 只发送 java / web，避免后端 400
+    var jobId = asText(state.jobId, '').toLowerCase();
+    if (jobId !== 'java' && jobId !== 'web') {
+      showToast('岗位信息异常，请返回岗位选择重新开始。');
+      showView('jobs');
       return;
     }
 
@@ -2466,7 +2475,7 @@
     setBusy(true);
 
     try {
-      var data = await postJSON(ENDPOINTS.report, { job: state.jobId, answers: answers });
+      var data = await postJSON(ENDPOINTS.report, { job: jobId, answers: answers });
       state.liveReport = (data && typeof data === 'object') ? data : {};
       state.growth = null; // 新报告落盘后让成长报告缓存失效
       renderReport(state.liveReport, { source: 'live' });
@@ -2571,7 +2580,7 @@
         ? fallbackReason.type : fallbackReason;
       var fallbackMessage = fallbackReason && typeof fallbackReason === 'object'
         ? fallbackReason.message : '';
-      var fallbackText = '本次评估由本地规则生成；规则参考分范围 0~50，不可与真实模型分直接比较。';
+      var fallbackText = '本次评估由本地规则兜底生成；规则参考分范围 0~50，不可与真实模型分直接比较。';
       if (fallbackType === 'model_output_invalid') {
         fallbackText = '模型已返回，但内容未通过格式校验，本次评估已切换为本地规则兜底；规则参考分范围 0~50，不可与真实模型分直接比较。';
       } else if (fallbackType === 'ai_call_failed') {
@@ -3394,6 +3403,7 @@
     return {
       file: file,
       time: parseReportTime(file),
+      job: asText(obj.job, ''),
       mode: asText(obj.mode, 'unknown'),
       scores: scores,
       weaknesses: asList(obj.weaknesses),
@@ -3458,28 +3468,38 @@
     if (!force && state.growth) {
       return state.growth;
     }
-    var listData = await apiFetch(ENDPOINTS.reports);
-    var files = (listData && Array.isArray(listData.reports) ? listData.reports : [])
-      .filter(function (f) { return typeof f === 'string' && parseReportTime(f); });
+    var detailData = await apiFetch(ENDPOINTS.reportDetails);
+    var items = (detailData && Array.isArray(detailData.reports) ? detailData.reports : [])
+      .filter(function (it) { return it && typeof it.file === 'string' && parseReportTime(it.file); });
 
-    files.sort(function (a, b) { return parseReportTime(b) - parseReportTime(a); });
-    files = files.slice(0, GROWTH_LIMIT);
+    items.sort(function (a, b) { return parseReportTime(b.file) - parseReportTime(a.file); });
+    items = items.slice(0, GROWTH_LIMIT);
 
     var reports = [];
     var skipped = 0;
     var cursor = 0;
 
     async function worker() {
-      while (cursor < files.length) {
-        var file = files[cursor++];
+      while (cursor < items.length) {
+        var item = items[cursor++];
+        if (!hasFullScores(item.scores)) {
+          skipped += 1; // 缺四维分数的报告不参与统计
+          continue;
+        }
         try {
-          var raw = await apiFetch(ENDPOINTS.reportFile(file));
-          var item = normalizeHistoryReport(file, raw);
-          if (!item.scores) {
-            skipped += 1; // 缺 scores 的报告不参与统计
-            continue;
-          }
-          reports.push(item);
+          // 详情只给四项摘要，弱项/建议仍需逐份读取正文
+          var raw = await apiFetch(ENDPOINTS.reportFile(item.file));
+          var norm = normalizeHistoryReport(item.file, raw);
+          // 以 /api/reports/details 为准，避免老报告缺字段
+          norm.job = asText(item.job, '');
+          norm.mode = asText(item.mode, 'unknown');
+          norm.scores = {
+            technical: asScore(item.scores.technical),
+            depth: asScore(item.scores.depth),
+            logic: asScore(item.scores.logic),
+            match: asScore(item.scores.match)
+          };
+          reports.push(norm);
         } catch (e) {
           skipped += 1; // 单份失败不影响整体
         }
@@ -3489,23 +3509,63 @@
     await Promise.all([worker(), worker(), worker(), worker()]);
     reports.sort(function (a, b) { return a.time - b.time; });
 
+    var prevFilter = (state.growth && state.growth.jobFilter) || 'all';
+
+    state.growth = {
+      at: Date.now(),
+      total: items.length,
+      skipped: skipped,
+      modes: countModesOf(reports),
+      reports: reports,
+      jobFilter: prevFilter
+    };
+    return state.growth;
+  }
+
+  /** 统计各 mode 份数；未知 mode 归入 unknown */
+  function countModesOf(reports) {
     var modes = { real: 0, demo: 0, fallback: 0, unknown: 0 };
-    reports.forEach(function (r) {
+    (reports || []).forEach(function (r) {
       if (modes[r.mode] === undefined) {
         modes.unknown += 1;
       } else {
         modes[r.mode] += 1;
       }
     });
+    return modes;
+  }
 
-    state.growth = {
-      at: Date.now(),
-      total: files.length,
-      skipped: skipped,
-      modes: modes,
-      reports: reports
-    };
-    return state.growth;
+  function hasFullScores(scores) {
+    if (!scores || typeof scores !== 'object') {
+      return false;
+    }
+    return DIMENSIONS.every(function (dim) {
+      return isFinite(Number(scores[dim[0]]));
+    });
+  }
+
+  function filterReportsByJob(reports, filter) {
+    var list = reports || [];
+    if (!filter || filter === 'all') {
+      return list.slice();
+    }
+    return list.filter(function (r) { return r.job === filter; });
+  }
+
+  function growthJobLabel(filter) {
+    return filter === 'java' ? 'Java 后端' : (filter === 'web' ? 'Web 前端' : '全部');
+  }
+
+  function updateGrowthProgress(data) {
+    var progress = el('growth-progress');
+    if (!progress || !data) {
+      return;
+    }
+    var filter = data.jobFilter || 'all';
+    var visible = filterReportsByJob(data.reports, filter);
+    var stamp = new Date(data.at).toLocaleTimeString('zh-CN', { hour: '2-digit', minute: '2-digit' });
+    progress.textContent = '已统计 ' + data.reports.length + ' 份 · ' + growthJobLabel(filter) + ' ' +
+      visible.length + ' 份 · 更新于 ' + stamp;
   }
 
   async function openGrowth(force) {
@@ -3523,8 +3583,7 @@
 
     try {
       var data = await fetchGrowthData(force);
-      var stamp = new Date(data.at).toLocaleTimeString('zh-CN', { hour: '2-digit', minute: '2-digit' });
-      progress.textContent = '已统计 ' + data.reports.length + ' 份 · 更新于 ' + stamp;
+      updateGrowthProgress(data);
       renderGrowth(data);
     } catch (err) {
       progress.textContent = '';
@@ -3571,19 +3630,31 @@
     var root = el('growth-root');
     root.textContent = '';
 
-    if (!data.reports.length) {
-      root.appendChild(growthEmptyPanel(data, false));
+    var filter = data.jobFilter || 'all';
+    var allReports = data.reports || [];
+    var visible = filterReportsByJob(allReports, filter);
+    var filteredData = {
+      reports: visible,
+      modes: countModesOf(visible),
+      skipped: data.skipped,
+      total: visible.length
+    };
+
+    root.appendChild(growthFilterBar(filter, allReports, visible));
+
+    if (!allReports.length) {
+      root.appendChild(growthEmptyPanel(filteredData, { filter: filter, allCount: 0 }));
       return;
     }
 
-    var weeks = buildWeekBuckets(data.reports);
+    root.appendChild(growthNotesPanel(filteredData, allReports, filter));
+
+    var weeks = buildWeekBuckets(visible);
     var realWeeks = weeks.filter(function (w) { return w.real.length > 0; });
 
-    root.appendChild(growthNotesPanel(data));
-
-    // 没有 real 报告时不做空图表，只给空状态与入口
-    if (!realWeeks.length) {
-      root.appendChild(growthEmptyPanel(data, true));
+    // 岗位筛选无匹配、或没有 real 报告时都不画空图
+    if (!visible.length || !realWeeks.length) {
+      root.appendChild(growthEmptyPanel(filteredData, { filter: filter, allCount: allReports.length }));
       return;
     }
 
@@ -3593,25 +3664,82 @@
     // 成长小结与努力方向并排（窄屏自动变单列）
     var twoCol = document.createElement('div');
     twoCol.className = 'growth-two-col';
-    twoCol.appendChild(growthSummaryPanel(data, realWeeks));
-    twoCol.appendChild(growthDirectionsPanel(data));
+    twoCol.appendChild(growthSummaryPanel(filteredData, realWeeks));
+    twoCol.appendChild(growthDirectionsPanel(filteredData));
     root.appendChild(twoCol);
   }
 
-  /** 空状态：没有 real 报告（或完全没有历史报告）时使用 */
-  function growthEmptyPanel(data, hasHistory) {
-    var section = growthPanel('暂无可统计的真实模式报告');
+  /** 岗位筛选分段条（复用 mode-switch 样式，不改既有按钮 id） */
+  function growthFilterBar(active, allReports, visible) {
+    var bar = document.createElement('div');
+    bar.className = 'growth-filter-bar';
+
+    var group = document.createElement('div');
+    group.className = 'mode-switch growth-job-switch';
+    group.setAttribute('role', 'group');
+    group.setAttribute('aria-label', '岗位筛选');
+
+    [['all', '全部'], ['java', 'Java 后端'], ['web', 'Web 前端']].forEach(function (item) {
+      var btn = document.createElement('button');
+      btn.type = 'button';
+      btn.className = 'mode-btn' + (active === item[0] ? ' is-active' : '');
+      btn.textContent = item[1];
+      btn.setAttribute('aria-pressed', active === item[0] ? 'true' : 'false');
+      btn.addEventListener('click', function () {
+        if (!state.growth || state.growth.jobFilter === item[0]) {
+          return;
+        }
+        state.growth.jobFilter = item[0];
+        renderGrowth(state.growth);
+        updateGrowthProgress(state.growth);
+      });
+      group.appendChild(btn);
+    });
+    bar.appendChild(group);
+
+    var note = document.createElement('p');
+    note.className = 'growth-filter-note';
+    var oldCount = allReports.filter(function (r) { return !r.job; }).length;
+    if (active === 'all') {
+      note.textContent = '全部岗位 ' + visible.length + ' 份' +
+        (oldCount ? '（其中 ' + oldCount + ' 份旧报告未记录岗位）' : '');
+    } else {
+      note.textContent = growthJobLabel(active) + ' ' + visible.length + ' 份' +
+        (oldCount ? '；已排除 ' + oldCount + ' 份未记录岗位的旧报告' : '');
+    }
+    bar.appendChild(note);
+
+    return bar;
+  }
+
+  /** 空状态：岗位筛选无匹配、没有 real 报告、或完全没有历史报告时使用 */
+  function growthEmptyPanel(data, opts) {
+    var filter = opts.filter || 'all';
+    var visible = data.reports || [];
+    var modes = data.modes || {};
+    var jobOnlyEmpty = filter !== 'all' && !visible.length;
+
+    var section = growthPanel(jobOnlyEmpty ? '暂无该岗位已记录报告' : '暂无可统计的真实模式报告');
 
     var p = document.createElement('p');
     p.className = 'growth-empty-text';
-    p.textContent = '暂无可统计的真实模式报告，请先完成一次真实面试。';
+    p.textContent = jobOnlyEmpty
+      ? '暂无该岗位已记录报告；旧历史报告未记录岗位，请重新面试生成新报告。'
+      : '暂无可统计的真实模式报告，请先完成一次真实面试。';
     section.appendChild(p);
 
-    var modes = data.modes || {};
-    if (hasHistory || modes.demo || modes.fallback || modes.unknown) {
+    if (jobOnlyEmpty && opts.allCount) {
+      var oldHint = document.createElement('p');
+      oldHint.className = 'growth-empty-hint';
+      oldHint.textContent = '已读取 ' + opts.allCount + ' 份历史报告，但均未记录岗位或岗位不匹配，因此未计入 ' +
+        growthJobLabel(filter) + ' 统计。';
+      section.appendChild(oldHint);
+    }
+
+    if (visible.length || modes.demo || modes.fallback || modes.unknown) {
       var hint = document.createElement('p');
       hint.className = 'growth-empty-hint';
-      hint.textContent = '已读取 ' + data.reports.length + ' 份历史报告：real ' + (modes.real || 0) +
+      hint.textContent = '当前筛选已读取 ' + visible.length + ' 份报告：real ' + (modes.real || 0) +
         ' 份（计入）、demo ' + (modes.demo || 0) + ' 份、fallback ' + (modes.fallback || 0) +
         ' 份、unknown ' + (modes.unknown || 0) + ' 份；非 real 报告均未计入主曲线。';
       section.appendChild(hint);
@@ -3638,7 +3766,7 @@
     return btn;
   }
 
-  function growthNotesPanel(data) {
+  function growthNotesPanel(data, allReports, filter) {
     var section = growthPanel('统计范围与口径');
     var modes = data.modes || {};
     var counts = {
@@ -3647,6 +3775,9 @@
       fallback: modes.fallback || 0,
       unknown: modes.unknown || 0
     };
+    var all = allReports || [];
+    var oldCount = all.filter(function (r) { return !r.job; }).length;
+    var excludedByJob = all.length - (data.reports || []).length;
 
     // 份数胶囊：real 已计入，其余未计入
     var chips = document.createElement('ul');
@@ -3671,11 +3802,21 @@
     var ul = document.createElement('ul');
     ul.className = 'growth-notes';
 
-    var notes = [
-      '历史报告未记录岗位，当前按全部岗位合并统计。',
-      '主曲线仅统计 mode = real 的报告；按文件名时间戳解析日期，按自然周（周一至周日）分组。',
-      '最多读取最近 ' + GROWTH_LIMIT + ' 份报告；数据来自前端缓存，点击「刷新数据」会重新读取。'
-    ];
+    var notes = [];
+    if (filter === 'all') {
+      notes.push('历史报告未记录岗位，当前按全部岗位合并统计。');
+      if (oldCount) {
+        notes.push('其中 ' + oldCount + ' 份旧报告未记录岗位，已按「未记录岗位」计入全部统计。');
+      }
+    } else {
+      notes.push('当前只统计 job = ' + filter + '（' + growthJobLabel(filter) + '）的报告。');
+      notes.push('历史旧报告未记录岗位，未计入该岗位筛选；请重新面试生成带岗位的新报告。');
+      if (excludedByJob) {
+        notes.push('已排除 ' + excludedByJob + ' 份未记录岗位或岗位不匹配的报告。');
+      }
+    }
+    notes.push('主曲线仅统计 mode = real 的报告；按文件名时间戳解析日期，按自然周（周一至周日）分组。');
+    notes.push('最多读取最近 ' + GROWTH_LIMIT + ' 份报告；数据来自前端缓存，点击「刷新数据」会重新读取。');
     if (counts.fallback) {
       notes.push('兜底（fallback）报告为 0~50 分口径，与 real 的 0~100 分不可比，未计入主曲线。');
     }
@@ -3719,6 +3860,31 @@
       });
       details.appendChild(list);
       section.appendChild(details);
+    }
+
+    // 岗位筛选排除明细：哪些报告因岗位不匹配/未记录岗位被排除
+    var jobExcluded = all.filter(function (r) { return r.job !== filter; });
+    if (filter !== 'all' && jobExcluded.length) {
+      var jobDetails = document.createElement('details');
+      jobDetails.className = 'scope-details';
+      var jobSummary = document.createElement('summary');
+      jobSummary.className = 'scope-details-summary';
+      jobSummary.textContent = '查看未纳入该岗位的报告（' + jobExcluded.length + ' 份）';
+      jobDetails.appendChild(jobSummary);
+
+      var jobList = document.createElement('ul');
+      jobList.className = 'scope-file-list';
+      jobExcluded.forEach(function (r) {
+        var li = document.createElement('li');
+        var badge = document.createElement('span');
+        badge.className = 'scope-file-mode scope-file-mode--none';
+        badge.textContent = r.job || '未记录岗位';
+        li.appendChild(badge);
+        li.appendChild(document.createTextNode(r.file));
+        jobList.appendChild(li);
+      });
+      jobDetails.appendChild(jobList);
+      section.appendChild(jobDetails);
     }
 
     return section;
