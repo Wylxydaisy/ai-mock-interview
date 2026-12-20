@@ -2863,7 +2863,7 @@
 
       var cRow = document.createElement('p');
       cRow.className = 'followup-line followup-line--c';
-      cRow.appendChild(strongLabel('复盘提示：'));
+      cRow.appendChild(strongLabel('回答分析 / 复盘提示：'));
       cRow.appendChild(document.createTextNode(asText(round.comment, '').trim() || '未生成复盘提示'));
       if (v !== 'unanswered') {
         // 未作答的点评是程序写死的"本题未作答"，不是 AI 生成，无需标注
@@ -2879,7 +2879,7 @@
       if (correct) {
         var rRow = document.createElement('p');
         rRow.className = 'followup-line followup-line--r';
-        rRow.appendChild(strongLabel('参考回答要点：'));
+        rRow.appendChild(strongLabel('参考回答要点 / 正确答案：'));
         rRow.appendChild(document.createTextNode(correct));
         var rHint = document.createElement('span');
         rHint.className = 'followup-ref-hint';
