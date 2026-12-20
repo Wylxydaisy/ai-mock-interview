@@ -584,14 +584,10 @@ body {
 
 .msg--ai .msg-avatar svg {
   display: block;
-  width: 36px;
+  /* 竖向标志：高度 36px，宽度按 4:5 自动计算 */
+  width: auto;
   height: 36px;
-  /* 浅色圆底上给渐变 Y 一点轮廓感，避免浅蓝臂发白 */
-  filter: drop-shadow(0 1px 1px rgba(15, 23, 42, 0.14));
-}
-
-[data-theme="dark"] .msg--ai .msg-avatar svg {
-  filter: none;
+  aspect-ratio: 4 / 5;
 }
 
 .msg--user .msg-avatar {
@@ -2147,17 +2143,21 @@ body {
 .brand-mark {
   display: inline-flex;
   flex: none;
-  /* 浅色页头为浅灰白：不加白光，只留极轻深色投影，靠渐变自身对比 */
-  filter: drop-shadow(0 1px 2px rgba(15, 23, 42, 0.16));
+  /* 浅色页头：纯矢量，无任何光晕 */
+  filter: none;
 }
 
-/* 深色页头：保留轻微亮蓝紫光晕（在图形后方，不遮挡橙星） */
+/* 深色页头：极轻蓝色光晕，位于图形后方，不影响橙星与渐变层次 */
 [data-theme="dark"] .brand-mark {
-  filter: drop-shadow(0 0 9px rgba(79, 124, 255, 0.45));
+  filter: drop-shadow(0 0 8px rgba(79, 124, 255, 0.25));
 }
 
 .brand-mark svg {
   display: block;
+  /* 按 120:150 原始比例显示，避免正方形裁切主干 */
+  width: auto;
+  height: 54px;
+  aspect-ratio: 4 / 5;
 }
 
 .brand-text h1 {
@@ -2247,10 +2247,11 @@ body {
     gap: 12px;
   }
 
-  /* 375px 小屏 Logo 略缩，标题与 Logo 仍垂直居中 */
+  /* 375px 小屏 Logo 略缩，保持 4:5 比例与垂直居中 */
   .brand-mark svg {
-    width: 46px;
+    width: auto;
     height: 46px;
+    aspect-ratio: 4 / 5;
   }
 
   .brand-text h1 {

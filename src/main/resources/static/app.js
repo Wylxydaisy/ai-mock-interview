@@ -1026,13 +1026,14 @@
     }
   }
 
-  /* AI 标志：与页头共用同一套「Y + 橙星」SVG（同一线性渐变填充整个 Y） */
-  var AI_MARK_Y = 'M16 20L32 38L48 20M32 38V54';
-  var AI_MARK_STAR = 'M27 3.6Q29.7 9.3 35.4 12Q29.7 14.7 27 20.4Q24.3 14.7 18.6 12Q24.3 9.3 27 3.6Z';
+  /* AI 标志：与页头共用同一套「Y + 橙星」SVG（竖向 120x150，整条路径连续渐变） */
+  var AI_MARK_Y = 'M31 42 L60 78 L91 26 M60 78 L60 122';
+  var AI_MARK_STAR = 'M60 15 C62 22 65 25 72 27 C65 29 62 32 60 39 C58 32 55 29 48 27 C55 25 58 22 60 15 Z';
   var AI_MARK_GRAD_STOPS = [
-    ['0%', '#A9BFFF'],
-    ['45%', '#6C8EFF'],
-    ['100%', '#2948D8']
+    ['0%', '#A8BBFF'],
+    ['42%', '#7C9BFF'],
+    ['72%', '#4F7CFF'],
+    ['100%', '#2546D6']
   ];
   var aiMarkSeq = 0;
 
@@ -1041,20 +1042,21 @@
     var gradId = 'y-logo-grad-' + (++aiMarkSeq);
 
     var svg = document.createElementNS(NS, 'svg');
-    svg.setAttribute('viewBox', '0 0 64 64');
-    svg.setAttribute('width', String(size));
+    svg.setAttribute('viewBox', '0 0 120 150');
+    svg.setAttribute('width', String(Math.round(size * 0.8 * 100) / 100));
     svg.setAttribute('height', String(size));
     svg.setAttribute('fill', 'none');
+    svg.setAttribute('preserveAspectRatio', 'xMidYMid meet');
     svg.setAttribute('focusable', 'false');
     svg.setAttribute('aria-hidden', 'true');
 
     var defs = document.createElementNS(NS, 'defs');
     var grad = document.createElementNS(NS, 'linearGradient');
     grad.setAttribute('id', gradId);
-    grad.setAttribute('x1', '0%');
-    grad.setAttribute('y1', '0%');
-    grad.setAttribute('x2', '100%');
-    grad.setAttribute('y2', '100%');
+    grad.setAttribute('x1', '12%');
+    grad.setAttribute('y1', '15%');
+    grad.setAttribute('x2', '80%');
+    grad.setAttribute('y2', '90%');
     AI_MARK_GRAD_STOPS.forEach(function (stopDef) {
       var stop = document.createElementNS(NS, 'stop');
       stop.setAttribute('offset', stopDef[0]);
@@ -1067,14 +1069,14 @@
     var yPath = document.createElementNS(NS, 'path');
     yPath.setAttribute('d', AI_MARK_Y);
     yPath.setAttribute('stroke', 'url(#' + gradId + ')');
-    yPath.setAttribute('stroke-width', '13');
+    yPath.setAttribute('stroke-width', '29');
     yPath.setAttribute('stroke-linecap', 'round');
     yPath.setAttribute('stroke-linejoin', 'round');
     svg.appendChild(yPath);
 
     var star = document.createElementNS(NS, 'path');
     star.setAttribute('d', AI_MARK_STAR);
-    star.setAttribute('fill', '#F59E0B');
+    star.setAttribute('fill', '#F5A623');
     svg.appendChild(star);
 
     return svg;

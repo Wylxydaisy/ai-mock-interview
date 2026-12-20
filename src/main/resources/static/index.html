@@ -11,18 +11,24 @@
     <div class="wrap header-bar">
       <div class="brand">
         <span class="brand-mark" aria-hidden="true">
-          <svg viewBox="0 0 64 64" width="54" height="54" fill="none" xmlns="http://www.w3.org/2000/svg" focusable="false">
+          <svg viewBox="0 0 120 150" fill="none" aria-hidden="true" preserveAspectRatio="xMidYMid meet"
+            xmlns="http://www.w3.org/2000/svg">
             <defs>
-              <linearGradient id="y-logo-grad" x1="0%" y1="0%" x2="100%" y2="100%">
-                <stop offset="0%" stop-color="#A9BFFF"></stop>
-                <stop offset="45%" stop-color="#6C8EFF"></stop>
-                <stop offset="100%" stop-color="#2948D8"></stop>
+              <linearGradient id="y-logo-grad" x1="12%" y1="15%" x2="80%" y2="90%">
+                <stop offset="0%" stop-color="#A8BBFF"></stop>
+                <stop offset="42%" stop-color="#7C9BFF"></stop>
+                <stop offset="72%" stop-color="#4F7CFF"></stop>
+                <stop offset="100%" stop-color="#2546D6"></stop>
               </linearGradient>
             </defs>
-            <path d="M16 20L32 38L48 20M32 38V54" stroke="url(#y-logo-grad)" stroke-width="13"
+
+            <!-- 真正的 Y：左臂略低、右臂略高、主干竖直向下；单路径 round cap/join -->
+            <path d="M31 42 L60 78 L91 26 M60 78 L60 122" stroke="url(#y-logo-grad)" stroke-width="29"
               stroke-linecap="round" stroke-linejoin="round"></path>
-            <path d="M27 3.6Q29.7 9.3 35.4 12Q29.7 14.7 27 20.4Q24.3 14.7 18.6 12Q24.3 9.3 27 3.6Z"
-              fill="#F59E0B"></path>
+
+            <!-- 橙星：x=60 中轴线，悬空在两臂 V 口上方，不碰 Y -->
+            <path d="M60 15 C62 22 65 25 72 27 C65 29 62 32 60 39 C58 32 55 29 48 27 C55 25 58 22 60 15 Z"
+              fill="#F5A623"></path>
           </svg>
         </span>
         <div class="brand-text">
