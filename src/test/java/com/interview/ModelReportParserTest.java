@@ -58,8 +58,8 @@ class ModelReportParserTest {
     @Test
     void removesEmptyStringsFromTextArrays() {
         String json = VALID_JSON.replace(
-                "\\"highlights\\": [\\"回答覆盖了核心概念\\"]",
-                "\\"highlights\\": [\\"\\", \\"  \\", \\"回答覆盖了核心概念\\"]");
+                "\"highlights\": [\"回答覆盖了核心概念\"]",
+                "\"highlights\": [\"\", \"  \", \"回答覆盖了核心概念\"]");
         Map<String, Object> result = ModelReportParser.parseAndValidate(json, mapper);
         assertEquals(List.of("回答覆盖了核心概念"), result.get("highlights"));
     }
@@ -67,8 +67,8 @@ class ModelReportParserTest {
     @Test
     void keepsTextArraysEmptyWhenTheyContainOnlyBlankStrings() {
         String json = VALID_JSON.replace(
-                "\\"highlights\\": [\\"回答覆盖了核心概念\\"]",
-                "\\"highlights\\": [\\"\\", \\"   \\"]");
+                "\"highlights\": [\"回答覆盖了核心概念\"]",
+                "\"highlights\": [\"\", \"   \"]");
         Map<String, Object> result = ModelReportParser.parseAndValidate(json, mapper);
         assertTrue(((List<?>) result.get("highlights")).isEmpty());
     }
@@ -76,8 +76,8 @@ class ModelReportParserTest {
     @Test
     void stillRejectsNonStringItemsInTextArrays() {
         String json = VALID_JSON.replace(
-                "\\"highlights\\": [\\"回答覆盖了核心概念\\"]",
-                "\\"highlights\\": [123]");
+                "\"highlights\": [\"回答覆盖了核心概念\"]",
+                "\"highlights\": [123]");
         assertThrows(IllegalArgumentException.class,
                 () -> ModelReportParser.parseAndValidate(json, mapper));
     }
