@@ -500,7 +500,7 @@ public class AiClient {
      * 给高分是虚高。封顶后视觉上就能区分：绿标 real 是真模型分，红标 fallback 是规则参考分。
      */
     @SuppressWarnings("unchecked")
-    private void capFallbackScores(Map<String, Object> result) {
+    static void capFallbackScores(Map<String, Object> result) {
         Object scoresObj = result.get("scores");
         if (scoresObj instanceof Map) {
             Map<String, Object> scores = (Map<String, Object>) scoresObj;
@@ -521,10 +521,8 @@ public class AiClient {
                 if (score instanceof Number) {
                     item.put("score", Math.min(50, ((Number) score).intValue()));
                 }
-                // fallback 报告中的逐题分数明确标记为规则参考分。
-                if (score != null) {
-                    item.put("scoreSource", "rule");
-                }
+                // fallback 报告中的逐题分数来源统一标记为规则；null 仍表示未评估。
+                item.put("scoreSource", "rule");
             }
         }
         result.put("scoreNote", "规则参考分，范围 0~50，不可与真实模型分直接比较");
