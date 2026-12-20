@@ -3401,7 +3401,8 @@
 
     var section = document.createElement('section');
     section.className = 'panel practice-compare';
-    section.appendChild(panelTitle('复练前后对比' +
+    var compareTitle = state.practiceSourceWeakPoint ? '薄弱点复练前后对比' : '复练前后对比';
+    section.appendChild(panelTitle(compareTitle +
       (state.practicePoint ? '（' + state.practicePoint + '）' : '')));
 
     var note = document.createElement('p');
@@ -5330,6 +5331,7 @@
           title: text,
           meta: '高频薄弱点 · 出现 ' + counter[text] + ' 次',
           tag: '逐题证据',
+          kind: 'weakpoint',
           advice: '回到题库定位该考点，按「定义 → 原理 → 场景」各准备一段 30 秒表述，再让 AI 追问一次。'
         });
       });
@@ -5342,6 +5344,7 @@
         title: '补齐「' + lowest.name + '」',
         meta: '最低维度 · 均分 ' + lowest.score,
         tag: '四维能力',
+        kind: 'dimension',
         advice: DIMENSION_ADVICE[lowest.key]
       });
     }
@@ -5364,6 +5367,7 @@
         title: '落实近期报告建议',
         meta: '历史建议 · 来自历史报告',
         tag: '历史报告',
+        kind: 'suggestion',
         advice: latestSuggestions[0]
       });
     }
@@ -5373,6 +5377,7 @@
         title: '先完成一次完整面试',
         meta: '暂无足够数据',
         tag: '待补充',
+        kind: 'empty',
         advice: '生成真实模式报告后，这里会根据薄弱点与低分维度给出针对性方向。'
       });
     }
@@ -5414,31 +5419,40 @@
 
       li.appendChild(advice);
 
-      // 定向复练：仅当该方向能映射到当前岗位题库的具体考点且有题时启用
-      var only = practice ? practiceForWeakPoint(practice, item.title) : null;
+      // 定向复练：仅具体薄弱点才可自动映射；四维能力建议 / 通用建议始终禁用
+      var only = item.kind === 'weakpoint' && practice ? practiceForWeakPoint(practice, item.title) : null;
+      var actionRow = document.createElement('div');
+      actionRow.className = 'direction-actions';
+
       var practiceBtn = document.createElement('button');
       practiceBtn.type = 'button';
-      practiceBtn.className = 'btn btn-ghost btn-sm direction-practice';
+      practiceBtn.className = 'btn btn-sm direction-practice' + (only ? ' btn-primary' : ' btn-ghost');
       practiceBtn.textContent = '复练该方向';
       if (!only) {
         practiceBtn.disabled = true;
-        practiceBtn.title = (jobKey === 'java' || jobKey === 'web')
-          ? '当前题库未收录该方向的可复练题目，可先完成其他已匹配方向，或补充对应题库后再练习。'
-          : '请先切换到具体岗位筛选，再使用定向复练';
+        if (item.kind === 'weakpoint') {
+          practiceBtn.title = (jobKey === 'java' || jobKey === 'web')
+            ? '当前题库未收录该方向的可复练题目，可先完成其他已匹配方向，或补充对应题库后再练习。'
+            : '请先切换到具体岗位筛选，再使用定向复练';
+        } else {
+          practiceBtn.title = '该方向属于通用能力建议，无法直接映射到单一题库考点。';
+        }
       } else {
         practiceBtn.addEventListener('click', function () {
           startGrowthPractice(practice, only);
         });
       }
-      li.appendChild(practiceBtn);
+      actionRow.appendChild(practiceBtn);
 
-      // 自动匹配失败的具体薄弱方向：提供手动选择考点入口
-      if (!only && item.tag === '逐题证据' && (jobKey === 'java' || jobKey === 'web')) {
+      // 具体薄弱点（无论自动匹配成功或失败）都提供手动选择考点入口
+      if (item.kind === 'weakpoint' && (jobKey === 'java' || jobKey === 'web')) {
         var manualBtn = document.createElement('button');
         manualBtn.type = 'button';
         manualBtn.className = 'btn btn-ghost btn-sm direction-practice';
         manualBtn.textContent = '手动选择考点';
-        manualBtn.title = '自动匹配失败时，可从当前岗位题库中手动选择考点';
+        manualBtn.title = only
+          ? '不使用自动匹配结果，从当前岗位题库中自行选择考点'
+          : '自动匹配失败，可从当前岗位题库中手动选择考点';
         manualBtn.addEventListener('click', function () {
           manualHost.textContent = '';
           manualHost.appendChild(growthManualPickerPanel(
@@ -5453,8 +5467,10 @@
             manualHost.scrollIntoView({ block: 'nearest' });
           }
         });
-        li.appendChild(manualBtn);
+        actionRow.appendChild(manualBtn);
       }
+
+      li.appendChild(actionRow);
 
       list.appendChild(li);
     });

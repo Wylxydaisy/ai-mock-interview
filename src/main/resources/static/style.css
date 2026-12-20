@@ -2109,8 +2109,16 @@ body {
 }
 
 /* 成长报告：定向复练入口 */
-.direction-practice {
+.direction-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
   margin-top: 10px;
+}
+
+.direction-practice {
+  margin-top: 0;
 }
 
 .growth-actions {
