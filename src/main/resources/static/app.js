@@ -1026,33 +1026,51 @@
     }
   }
 
-  /* AI 标志：与页头共用同一套「Y + 橙星」SVG（缩小版用于头像） */
-  var AI_MARK_ARMS = [
-    ['M14 18L24 28', '#8EA2FF'],
-    ['M34 18L24 28', '#4F7CFF'],
-    ['M24 28V38.5', '#2447D8']
+  /* AI 标志：与页头共用同一套「Y + 橙星」SVG（同一线性渐变填充整个 Y） */
+  var AI_MARK_Y = 'M16 20L32 38L48 20M32 38V54';
+  var AI_MARK_STAR = 'M27 3.6Q29.7 9.3 35.4 12Q29.7 14.7 27 20.4Q24.3 14.7 18.6 12Q24.3 9.3 27 3.6Z';
+  var AI_MARK_GRAD_STOPS = [
+    ['0%', '#A9BFFF'],
+    ['45%', '#6C8EFF'],
+    ['100%', '#2948D8']
   ];
-  var AI_MARK_STAR = 'M24 4.8Q25.7 8.9 29.8 10.6Q25.7 12.3 24 16.4Q22.3 12.3 18.2 10.6Q22.3 8.9 24 4.8Z';
+  var aiMarkSeq = 0;
 
   function aiMarkNode(size) {
     var NS = 'http://www.w3.org/2000/svg';
+    var gradId = 'y-logo-grad-' + (++aiMarkSeq);
 
     var svg = document.createElementNS(NS, 'svg');
-    svg.setAttribute('viewBox', '0 0 48 48');
+    svg.setAttribute('viewBox', '0 0 64 64');
     svg.setAttribute('width', String(size));
     svg.setAttribute('height', String(size));
     svg.setAttribute('fill', 'none');
     svg.setAttribute('focusable', 'false');
     svg.setAttribute('aria-hidden', 'true');
 
-    AI_MARK_ARMS.forEach(function (arm) {
-      var path = document.createElementNS(NS, 'path');
-      path.setAttribute('d', arm[0]);
-      path.setAttribute('stroke', arm[1]);
-      path.setAttribute('stroke-width', '6');
-      path.setAttribute('stroke-linecap', 'round');
-      svg.appendChild(path);
+    var defs = document.createElementNS(NS, 'defs');
+    var grad = document.createElementNS(NS, 'linearGradient');
+    grad.setAttribute('id', gradId);
+    grad.setAttribute('x1', '0%');
+    grad.setAttribute('y1', '0%');
+    grad.setAttribute('x2', '100%');
+    grad.setAttribute('y2', '100%');
+    AI_MARK_GRAD_STOPS.forEach(function (stopDef) {
+      var stop = document.createElementNS(NS, 'stop');
+      stop.setAttribute('offset', stopDef[0]);
+      stop.setAttribute('stop-color', stopDef[1]);
+      grad.appendChild(stop);
     });
+    defs.appendChild(grad);
+    svg.appendChild(defs);
+
+    var yPath = document.createElementNS(NS, 'path');
+    yPath.setAttribute('d', AI_MARK_Y);
+    yPath.setAttribute('stroke', 'url(#' + gradId + ')');
+    yPath.setAttribute('stroke-width', '13');
+    yPath.setAttribute('stroke-linecap', 'round');
+    yPath.setAttribute('stroke-linejoin', 'round');
+    svg.appendChild(yPath);
 
     var star = document.createElementNS(NS, 'path');
     star.setAttribute('d', AI_MARK_STAR);
@@ -1077,7 +1095,7 @@
       avatar.textContent = '我';
     } else {
       avatar.className = 'msg-avatar msg-avatar--ai';
-      avatar.appendChild(aiMarkNode(30));
+      avatar.appendChild(aiMarkNode(36));
     }
 
     var main = document.createElement('div');

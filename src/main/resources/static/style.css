@@ -37,16 +37,16 @@
   --toast-text: #ffffff;
   --dialog-bg: #ffffff;
 
-  /* 页头与主题切换器 */
-  --header-bg: linear-gradient(120deg, #4338ca 0%, #4f46e5 55%, #6366f1 100%);
-  --header-border: transparent;
-  --on-header: #ffffff;
-  --switch-bg: rgba(255, 255, 255, 0.16);
-  --switch-border: rgba(255, 255, 255, 0.42);
-  --switch-text: rgba(255, 255, 255, 0.85);
+  /* 页头与主题切换器（浅色：浅灰白底 + 深色文字） */
+  --header-bg: linear-gradient(180deg, #ffffff 0%, #f2f5fb 100%);
+  --header-border: #e6eaf2;
+  --on-header: #0f172a;
+  --switch-bg: rgba(15, 23, 42, 0.05);
+  --switch-border: rgba(15, 23, 42, 0.09);
+  --switch-text: #64748b;
   --switch-active-bg: #ffffff;
   --switch-active-text: #3730a3;
-  --switch-active-shadow: 0 2px 8px rgba(15, 23, 42, 0.18);
+  --switch-active-shadow: 0 1px 4px rgba(15, 23, 42, 0.12);
 
   /* 对话气泡 */
   --bubble-ai-bg: #f7f8ff;
@@ -566,8 +566,8 @@ body {
   flex: none;
   align-items: center;
   justify-content: center;
-  width: 34px;
-  height: 34px;
+  width: 38px;
+  height: 38px;
   font-size: 12px;
   font-weight: 700;
   letter-spacing: 0.5px;
@@ -584,8 +584,14 @@ body {
 
 .msg--ai .msg-avatar svg {
   display: block;
-  width: 30px;
-  height: 30px;
+  width: 36px;
+  height: 36px;
+  /* 浅色圆底上给渐变 Y 一点轮廓感，避免浅蓝臂发白 */
+  filter: drop-shadow(0 1px 1px rgba(15, 23, 42, 0.14));
+}
+
+[data-theme="dark"] .msg--ai .msg-avatar svg {
+  filter: none;
 }
 
 .msg--user .msg-avatar {
@@ -1949,13 +1955,13 @@ body {
 .brand-mark {
   display: inline-flex;
   flex: none;
-  /* 浅色页头为靛蓝渐变，加白色柔和光晕保证蓝紫 Y 清晰可见 */
-  filter: drop-shadow(0 0 6px rgba(255, 255, 255, 0.55));
+  /* 浅色页头为浅灰白：不加白光，只留极轻深色投影，靠渐变自身对比 */
+  filter: drop-shadow(0 1px 2px rgba(15, 23, 42, 0.16));
 }
 
-/* 深色页头：改为亮蓝紫光晕 */
+/* 深色页头：保留轻微亮蓝紫光晕（在图形后方，不遮挡橙星） */
 [data-theme="dark"] .brand-mark {
-  filter: drop-shadow(0 0 10px rgba(79, 124, 255, 0.5));
+  filter: drop-shadow(0 0 9px rgba(79, 124, 255, 0.45));
 }
 
 .brand-mark svg {
@@ -2045,13 +2051,14 @@ body {
   }
 
   .brand {
-    align-items: flex-start;
-    gap: 10px;
+    align-items: center;
+    gap: 12px;
   }
 
+  /* 375px 小屏 Logo 略缩，标题与 Logo 仍垂直居中 */
   .brand-mark svg {
-    width: 36px;
-    height: 36px;
+    width: 46px;
+    height: 46px;
   }
 
   .brand-text h1 {
