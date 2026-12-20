@@ -2544,7 +2544,21 @@
     } else if (report.mode === 'fallback') {
       var fallbackNotice = document.createElement('p');
       fallbackNotice.className = 'notice notice--fallback';
-      fallbackNotice.textContent = '本次评估由本地规则生成（AI 服务暂不可用）；规则参考分范围 0~50，不可与真实模型分直接比较。';
+      var fallbackReason = report.fallbackReason || null;
+      var fallbackType = fallbackReason && typeof fallbackReason === 'object'
+        ? fallbackReason.type : fallbackReason;
+      var fallbackMessage = fallbackReason && typeof fallbackReason === 'object'
+        ? fallbackReason.message : '';
+      var fallbackText = '本次评估由本地规则生成；规则参考分范围 0~50，不可与真实模型分直接比较。';
+      if (fallbackType === 'model_output_invalid') {
+        fallbackText = '模型已返回，但内容未通过格式校验，本次评估已切换为本地规则兜底；规则参考分范围 0~50，不可与真实模型分直接比较。';
+      } else if (fallbackType === 'ai_call_failed') {
+        fallbackText = 'AI 服务调用失败，本次评估已切换为本地规则兜底；规则参考分范围 0~50，不可与真实模型分直接比较。';
+      } else if (fallbackType === 'report_processing_failed') {
+        fallbackText = '模型返回并通过格式校验，但报告后续处理失败，本次评估已切换为本地规则兜底；规则参考分范围 0~50，不可与真实模型分直接比较。';
+      }
+      if (fallbackMessage) fallbackText += '（原因：' + fallbackMessage + '）';
+      fallbackNotice.textContent = fallbackText;
       head.appendChild(fallbackNotice);
     } else if (report.mode === 'real') {
       var realNotice = document.createElement('p');
