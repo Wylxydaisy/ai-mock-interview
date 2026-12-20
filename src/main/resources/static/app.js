@@ -1026,23 +1026,45 @@
     }
   }
 
-  /* AI 标志：与页头共用同一套「Y + 橙星」SVG（竖向 120x150，整条路径连续渐变） */
-  var AI_MARK_Y = 'M31 42 L60 78 L91 26 M60 78 L60 122';
-  var AI_MARK_STAR = 'M60 15 C62 22 65 25 72 27 C65 29 62 32 60 39 C58 32 55 29 48 27 C55 25 58 22 60 15 Z';
-  var AI_MARK_GRAD_STOPS = [
-    ['0%', '#A8BBFF'],
-    ['42%', '#7C9BFF'],
-    ['72%', '#4F7CFF'],
-    ['100%', '#2546D6']
+  /* AI 标志：与页头共用同一套「Y + 橙星」SVG（160x200，左臂浅色 / 右臂+主干深色两条渐变） */
+  var AI_MARK_LEFT = 'M80 108 L36 61';
+  var AI_MARK_RIGHT = 'M126 42 L80 108 L80 172';
+  var AI_MARK_STAR = 'M80 14 C82.4 23.5 85.8 27 95 29.5 C85.8 32 82.4 35.5 80 45 C77.6 35.5 74.2 32 65 29.5 C74.2 27 77.6 23.5 80 14 Z';
+  var AI_MARK_LEFT_STOPS = [
+    ['0%', '#C2D0FF'],
+    ['55%', '#9AB1FF'],
+    ['100%', '#7F9CFF']
+  ];
+  var AI_MARK_RIGHT_STOPS = [
+    ['0%', '#5F89FF'],
+    ['45%', '#3F6BF5'],
+    ['100%', '#1E3EC4']
   ];
   var aiMarkSeq = 0;
 
+  function aiGradientNode(NS, id, attrs, stops) {
+    var grad = document.createElementNS(NS, 'linearGradient');
+    grad.setAttribute('id', id);
+    Object.keys(attrs).forEach(function (key) {
+      grad.setAttribute(key, attrs[key]);
+    });
+    stops.forEach(function (stopDef) {
+      var stop = document.createElementNS(NS, 'stop');
+      stop.setAttribute('offset', stopDef[0]);
+      stop.setAttribute('stop-color', stopDef[1]);
+      grad.appendChild(stop);
+    });
+    return grad;
+  }
+
   function aiMarkNode(size) {
     var NS = 'http://www.w3.org/2000/svg';
-    var gradId = 'y-logo-grad-' + (++aiMarkSeq);
+    var seq = ++aiMarkSeq;
+    var leftId = 'y-left-grad-' + seq;
+    var rightId = 'y-right-grad-' + seq;
 
     var svg = document.createElementNS(NS, 'svg');
-    svg.setAttribute('viewBox', '0 0 120 150');
+    svg.setAttribute('viewBox', '0 0 160 200');
     svg.setAttribute('width', String(Math.round(size * 0.8 * 100) / 100));
     svg.setAttribute('height', String(size));
     svg.setAttribute('fill', 'none');
@@ -1051,28 +1073,28 @@
     svg.setAttribute('aria-hidden', 'true');
 
     var defs = document.createElementNS(NS, 'defs');
-    var grad = document.createElementNS(NS, 'linearGradient');
-    grad.setAttribute('id', gradId);
-    grad.setAttribute('x1', '12%');
-    grad.setAttribute('y1', '15%');
-    grad.setAttribute('x2', '80%');
-    grad.setAttribute('y2', '90%');
-    AI_MARK_GRAD_STOPS.forEach(function (stopDef) {
-      var stop = document.createElementNS(NS, 'stop');
-      stop.setAttribute('offset', stopDef[0]);
-      stop.setAttribute('stop-color', stopDef[1]);
-      grad.appendChild(stop);
-    });
-    defs.appendChild(grad);
+    defs.appendChild(aiGradientNode(NS, leftId, {
+      x1: '15%', y1: '10%', x2: '85%', y2: '90%'
+    }, AI_MARK_LEFT_STOPS));
+    defs.appendChild(aiGradientNode(NS, rightId, {
+      x1: '70%', y1: '8%', x2: '25%', y2: '95%'
+    }, AI_MARK_RIGHT_STOPS));
     svg.appendChild(defs);
 
-    var yPath = document.createElementNS(NS, 'path');
-    yPath.setAttribute('d', AI_MARK_Y);
-    yPath.setAttribute('stroke', 'url(#' + gradId + ')');
-    yPath.setAttribute('stroke-width', '29');
-    yPath.setAttribute('stroke-linecap', 'round');
-    yPath.setAttribute('stroke-linejoin', 'round');
-    svg.appendChild(yPath);
+    var leftArm = document.createElementNS(NS, 'path');
+    leftArm.setAttribute('d', AI_MARK_LEFT);
+    leftArm.setAttribute('stroke', 'url(#' + leftId + ')');
+    leftArm.setAttribute('stroke-width', '27');
+    leftArm.setAttribute('stroke-linecap', 'round');
+    svg.appendChild(leftArm);
+
+    var rightArm = document.createElementNS(NS, 'path');
+    rightArm.setAttribute('d', AI_MARK_RIGHT);
+    rightArm.setAttribute('stroke', 'url(#' + rightId + ')');
+    rightArm.setAttribute('stroke-width', '29');
+    rightArm.setAttribute('stroke-linecap', 'round');
+    rightArm.setAttribute('stroke-linejoin', 'round');
+    svg.appendChild(rightArm);
 
     var star = document.createElementNS(NS, 'path');
     star.setAttribute('d', AI_MARK_STAR);

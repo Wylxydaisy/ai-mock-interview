@@ -11,23 +11,32 @@
     <div class="wrap header-bar">
       <div class="brand">
         <span class="brand-mark" aria-hidden="true">
-          <svg viewBox="0 0 120 150" fill="none" aria-hidden="true" preserveAspectRatio="xMidYMid meet"
+          <svg viewBox="0 0 160 200" fill="none" aria-hidden="true" preserveAspectRatio="xMidYMid meet"
             xmlns="http://www.w3.org/2000/svg">
             <defs>
-              <linearGradient id="y-logo-grad" x1="12%" y1="15%" x2="80%" y2="90%">
-                <stop offset="0%" stop-color="#A8BBFF"></stop>
-                <stop offset="42%" stop-color="#7C9BFF"></stop>
-                <stop offset="72%" stop-color="#4F7CFF"></stop>
-                <stop offset="100%" stop-color="#2546D6"></stop>
+              <!-- 左斜杠：浅蓝紫渐变 -->
+              <linearGradient id="y-left-grad" x1="15%" y1="10%" x2="85%" y2="90%">
+                <stop offset="0%" stop-color="#C2D0FF"></stop>
+                <stop offset="55%" stop-color="#9AB1FF"></stop>
+                <stop offset="100%" stop-color="#7F9CFF"></stop>
+              </linearGradient>
+              <!-- 右斜杠+竖直主干：深蓝渐变 -->
+              <linearGradient id="y-right-grad" x1="70%" y1="8%" x2="25%" y2="95%">
+                <stop offset="0%" stop-color="#5F89FF"></stop>
+                <stop offset="45%" stop-color="#3F6BF5"></stop>
+                <stop offset="100%" stop-color="#1E3EC4"></stop>
               </linearGradient>
             </defs>
 
-            <!-- 真正的 Y：左臂略低、右臂略高、主干竖直向下；单路径 round cap/join -->
-            <path d="M31 42 L60 78 L91 26 M60 78 L60 122" stroke="url(#y-logo-grad)" stroke-width="29"
+            <!-- 左斜杠（浅色，单独一条，稍短略低） -->
+            <path d="M80 108 L36 61" stroke="url(#y-left-grad)" stroke-width="27" stroke-linecap="round"></path>
+
+            <!-- 右斜杠 + 竖直主干（深色，一条连续折线，压在左臂根部形成明显分界） -->
+            <path d="M126 42 L80 108 L80 172" stroke="url(#y-right-grad)" stroke-width="29"
               stroke-linecap="round" stroke-linejoin="round"></path>
 
-            <!-- 橙星：x=60 中轴线，悬空在两臂 V 口上方，不碰 Y -->
-            <path d="M60 15 C62 22 65 25 72 27 C65 29 62 32 60 39 C58 32 55 29 48 27 C55 25 58 22 60 15 Z"
+            <!-- 橙星：中轴线 x=80，悬空，不碰 Y -->
+            <path d="M80 14 C82.4 23.5 85.8 27 95 29.5 C85.8 32 82.4 35.5 80 45 C77.6 35.5 74.2 32 65 29.5 C74.2 27 77.6 23.5 80 14 Z"
               fill="#F5A623"></path>
           </svg>
         </span>
