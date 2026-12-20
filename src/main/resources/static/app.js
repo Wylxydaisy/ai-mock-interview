@@ -2630,6 +2630,9 @@
     scoreSection.appendChild(scoreGrid);
     root.appendChild(scoreSection);
 
+    // 评分计算过程（默认收起，只用报告已有字段，不反推权重）
+    root.appendChild(scoreDetailSection(report, scores));
+
     // 与上次报告对比（异步填充）
     var compareSection = document.createElement('section');
     compareSection.className = 'panel';
@@ -2828,6 +2831,228 @@
     card.appendChild(val);
     card.appendChild(track);
     return card;
+  }
+
+  /** 单题是否作答：优先 verdict，其次原话/主回答，再退回理由文案 */
+  function scoreEvidenceState(item) {
+    var v = asText(item.verdict, '').trim().toLowerCase();
+    if (v === 'unanswered') {
+      return 'unanswered';
+    }
+    var quote = asText(item.quote, '').trim();
+    var main = asText(item.mainAnswer, '').trim();
+    var reason = asText(item.reason, '').trim();
+    if (!quote && !main && reason.indexOf('回答为空') >= 0) {
+      return 'unanswered';
+    }
+    if (v === 'pass' || v === 'partial' || v === 'fail') {
+      return 'answered';
+    }
+    return (quote || main) ? 'answered' : 'unknown';
+  }
+
+  /**
+   * 评分计算过程：只用报告已有字段。
+   * 报告没有逐题分数/权重/维度归属时不反推，只展示 verdict、理由、命中知识与来源。
+   */
+  function scoreDetailSection(report, scores) {
+    var details = document.createElement('details');
+    details.className = 'panel score-detail';
+
+    var summary = document.createElement('summary');
+    summary.className = 'score-detail-summary';
+    summary.textContent = '查看评分计算过程';
+    details.appendChild(summary);
+
+    var body = document.createElement('div');
+    body.className = 'score-detail-body';
+
+    var mode = asText(report.mode, 'unknown');
+    var sourceLine;
+    if (mode === 'real') {
+      sourceLine = '本次四维总分为大模型对整场面试的整体评价（mode = real）';
+    } else if (mode === 'demo') {
+      sourceLine = '本次四维总分由本地知识库关键词规则计算（mode = demo）';
+    } else if (mode === 'fallback') {
+      sourceLine = '本次四维总分由本地规则兜底计算（mode = fallback，0~50 分口径）';
+    } else {
+      sourceLine = '评分来源未标注（mode = unknown）';
+    }
+
+    var note = document.createElement('p');
+    note.className = 'score-detail-note';
+    note.textContent = sourceLine +
+      '。报告仅保存四维总分与逐题证据，未保存逐题分数、维度归属和权重，因此无法精确还原每题对总分的贡献；以下展示可追溯字段。';
+    body.appendChild(note);
+
+    var evidence = (Array.isArray(report.evidence) ? report.evidence : [])
+      .filter(function (item) { return item && typeof item === 'object'; });
+
+    var mainAnswered = 0;
+    var mainUnanswered = 0;
+    var mainUnknown = 0;
+    var followTotal = 0;
+    var followAnswered = 0;
+    var followUnanswered = 0;
+    var modelCount = 0;
+    var localCount = 0;
+    var sourceUnknown = 0;
+
+    evidence.forEach(function (item) {
+      var state = scoreEvidenceState(item);
+      if (state === 'unanswered') {
+        mainUnanswered += 1;
+      } else if (state === 'answered') {
+        mainAnswered += 1;
+      } else {
+        mainUnknown += 1;
+      }
+
+      var rounds = Array.isArray(item.followUps)
+        ? item.followUps.filter(function (round) { return round && typeof round === 'object'; })
+        : [];
+      followTotal += rounds.length;
+      rounds.forEach(function (round) {
+        if (asText(round.verdict, '').trim().toLowerCase() === 'unanswered') {
+          followUnanswered += 1;
+        } else {
+          followAnswered += 1;
+        }
+      });
+
+      var src = asText(item.source, '').trim().toLowerCase();
+      if (src === 'model') {
+        modelCount += 1;
+      } else if (src === 'local') {
+        localCount += 1;
+      } else {
+        sourceUnknown += 1;
+      }
+    });
+
+    var stats = document.createElement('ul');
+    stats.className = 'score-detail-stats';
+    [
+      '主问题证据：' + evidence.length + ' 题（已作答 ' + mainAnswered + '，未作答 ' + mainUnanswered +
+        '，未标注 ' + mainUnknown + '）',
+      '追问证据：' + followTotal + ' 轮（已作答 ' + followAnswered + '，未作答 ' + followUnanswered + '）',
+      '跳过题目：报告未保存该状态，无法统计',
+      '逐题判分来源：大模型 ' + modelCount + ' 题 · 本地规则 ' + localCount + ' 题' +
+        (sourceUnknown ? ' · 未标注 ' + sourceUnknown + ' 题' : '')
+    ].forEach(function (text) {
+      var li = document.createElement('li');
+      li.textContent = text;
+      stats.appendChild(li);
+    });
+    body.appendChild(stats);
+
+    DIMENSIONS.forEach(function (dim) {
+      var block = document.createElement('div');
+      block.className = 'score-dim';
+
+      var head = document.createElement('div');
+      head.className = 'score-dim-head';
+      var name = document.createElement('strong');
+      name.textContent = dim[1];
+      head.appendChild(name);
+      var value = document.createElement('span');
+      value.className = 'score-dim-value';
+      value.textContent = asScore(scores[dim[0]]) + ' 分';
+      head.appendChild(value);
+      block.appendChild(head);
+
+      var meta = document.createElement('p');
+      meta.className = 'score-dim-meta';
+      meta.textContent = '参与题目数、每题得分、权重与维度归属：当前报告未保存逐题评分字段，暂无法拆分到该维度。';
+      block.appendChild(meta);
+      body.appendChild(block);
+    });
+
+    if (!evidence.length) {
+      var empty = document.createElement('p');
+      empty.className = 'score-detail-note';
+      empty.textContent = '当前报告缺少逐题评分字段，暂无法展示明细。';
+      body.appendChild(empty);
+      details.appendChild(body);
+      return details;
+    }
+
+    var listTitle = document.createElement('h4');
+    listTitle.className = 'score-q-title';
+    listTitle.textContent = '逐题评分依据（全报告，维度归属未保存）';
+    body.appendChild(listTitle);
+
+    var list = document.createElement('div');
+    list.className = 'score-q-list';
+
+    evidence.forEach(function (item, index) {
+      var state = scoreEvidenceState(item);
+      var verdict = verdictInfo(item.verdict);
+      var rounds = Array.isArray(item.followUps)
+        ? item.followUps.filter(function (round) { return round && typeof round === 'object'; })
+        : [];
+      var unansweredRounds = rounds.filter(function (round) {
+        return asText(round.verdict, '').trim().toLowerCase() === 'unanswered';
+      }).length;
+
+      var card = document.createElement('div');
+      card.className = 'score-q-item';
+
+      var headRow = document.createElement('div');
+      headRow.className = 'score-q-head';
+
+      var title = document.createElement('span');
+      title.className = 'score-q-name';
+      title.textContent = '题目 ' + (index + 1) + '：' + asText(item.question, '（题干缺失）');
+      headRow.appendChild(title);
+
+      if (verdict) {
+        var badge = document.createElement('span');
+        badge.className = 'evidence-verdict evidence-verdict--' + verdict.key;
+        badge.textContent = verdict.text;
+        headRow.appendChild(badge);
+      } else if (state === 'answered') {
+        var answeredBadge = document.createElement('span');
+        answeredBadge.className = 'evidence-verdict evidence-verdict--partial';
+        answeredBadge.textContent = '已作答（未标注结论）';
+        headRow.appendChild(answeredBadge);
+      } else if (state === 'unanswered') {
+        var missingBadge = document.createElement('span');
+        missingBadge.className = 'evidence-verdict evidence-verdict--unanswered';
+        missingBadge.textContent = '未作答';
+        headRow.appendChild(missingBadge);
+      }
+      card.appendChild(headRow);
+
+      var src = asText(item.source, '').trim().toLowerCase();
+      var srcText = src === 'model' ? '大模型' : (src === 'local' ? '本地规则' : '未标注');
+      var meta = document.createElement('p');
+      meta.className = 'score-q-meta';
+      meta.textContent = '判分来源：' + srcText +
+        ' · 命中知识：' + asText(item.knowledge, '（未记录）') +
+        (rounds.length ? ' · 追问 ' + rounds.length + ' 轮（未作答 ' + unansweredRounds + '）' : '');
+      card.appendChild(meta);
+
+      var reason = document.createElement('p');
+      reason.className = 'score-q-reason';
+      reason.textContent = (state === 'unanswered' ? '未作答说明：' : '得分依据 / 扣分理由：') +
+        asText(item.reason, '（报告未提供理由）');
+      card.appendChild(reason);
+
+      var extra = document.createElement('p');
+      extra.className = 'score-q-extra';
+      extra.textContent = '逐题分数与权重：报告未保存；' +
+        (state === 'unanswered'
+          ? '未作答不计入已作答平均分（具体口径由评分方决定）。'
+          : '仅保留结论与理由，无法计算本题贡献。');
+      card.appendChild(extra);
+
+      list.appendChild(card);
+    });
+
+    body.appendChild(list);
+    details.appendChild(body);
+    return details;
   }
 
   function listPanel(title, items) {
@@ -3420,9 +3645,17 @@
         };
       })
       .filter(function (e) { return e.question || e.weakPoint; });
+    var reportTime = parseReportTime(file);
+    var createdRaw = asText(obj.createdAt, '');
+    if (createdRaw) {
+      var createdDate = new Date(createdRaw);
+      if (!isNaN(createdDate.getTime())) {
+        reportTime = createdDate; // 优先使用报告内的创建时间
+      }
+    }
     return {
       file: file,
-      time: parseReportTime(file),
+      time: reportTime,
       job: asText(obj.job, ''),
       mode: asText(obj.mode, 'unknown'),
       scores: scores,
@@ -3530,6 +3763,7 @@
     reports.sort(function (a, b) { return a.time - b.time; });
 
     var prevFilter = (state.growth && state.growth.jobFilter) || 'all';
+    var prevGranularity = (state.growth && state.growth.granularity) || 'week';
 
     state.growth = {
       at: Date.now(),
@@ -3537,7 +3771,8 @@
       skipped: skipped,
       modes: countModesOf(reports),
       reports: reports,
-      jobFilter: prevFilter
+      jobFilter: prevFilter,
+      granularity: prevGranularity
     };
     return state.growth;
   }
@@ -3874,14 +4109,54 @@
     }
   }
 
-  /** 按自然周分组；主曲线只用 mode=real 的报告 */
-  function buildWeekBuckets(reports) {
+  var GROWTH_GRANULARITIES = [['day', '天'], ['week', '周'], ['month', '月']];
+
+  function pad2(n) {
+    return n < 10 ? '0' + n : String(n);
+  }
+
+  function granularityUnitOf(granularity) {
+    return granularity === 'day' ? '日' : (granularity === 'month' ? '月' : '周');
+  }
+
+  /** 按天 / 自然周（周一至周日）/ 月分组；主曲线只用 mode=real 的报告 */
+  function buildPeriodBuckets(reports, granularity) {
+    var mode = (granularity === 'day' || granularity === 'month') ? granularity : 'week';
     var map = new Map();
-    reports.forEach(function (r) {
-      var start = weekStartOf(r.time);
-      var key = start.getTime();
+    (reports || []).forEach(function (r) {
+      var date = r.time instanceof Date ? r.time : new Date(r.time);
+      if (!date || isNaN(date.getTime())) {
+        return;
+      }
+      var start;
+      var key;
+      var label;
+      var shortLabel;
+      if (mode === 'day') {
+        start = new Date(date.getFullYear(), date.getMonth(), date.getDate());
+        key = 'd' + start.getTime();
+        label = start.getFullYear() + '-' + pad2(start.getMonth() + 1) + '-' + pad2(start.getDate());
+        shortLabel = pad2(start.getMonth() + 1) + '-' + pad2(start.getDate());
+      } else if (mode === 'month') {
+        start = new Date(date.getFullYear(), date.getMonth(), 1);
+        key = 'm' + start.getTime();
+        label = start.getFullYear() + '年' + (start.getMonth() + 1) + '月';
+        shortLabel = start.getFullYear() + '-' + pad2(start.getMonth() + 1);
+      } else {
+        start = weekStartOf(date);
+        key = 'w' + start.getTime();
+        label = weekLabelOf(start);
+        shortLabel = label;
+      }
       if (!map.has(key)) {
-        map.set(key, { start: start, label: weekLabelOf(start), all: [], real: [] });
+        map.set(key, {
+          start: start,
+          label: label,
+          shortLabel: shortLabel,
+          granularity: mode,
+          all: [],
+          real: []
+        });
       }
       var bucket = map.get(key);
       bucket.all.push(r);
@@ -3889,12 +4164,12 @@
         bucket.real.push(r);
       }
     });
-    var weeks = Array.from(map.values()).sort(function (a, b) { return a.start - b.start; });
-    weeks.forEach(function (w) {
-      w.avg = avgScoresFor(w.real);
-      w.total = w.real.length ? avgTotalFor(w.real) : 0;
+    var periods = Array.from(map.values()).sort(function (a, b) { return a.start - b.start; });
+    periods.forEach(function (p) {
+      p.avg = avgScoresFor(p.real);
+      p.total = p.real.length ? avgTotalFor(p.real) : 0;
     });
-    return weeks;
+    return periods;
   }
 
   function growthPanel(title) {
@@ -3928,22 +4203,23 @@
 
     root.appendChild(growthNotesPanel(filteredData, allReports, filter));
 
-    var weeks = buildWeekBuckets(visible);
-    var realWeeks = weeks.filter(function (w) { return w.real.length > 0; });
+    var granularity = data.granularity || 'week';
+    var periods = buildPeriodBuckets(visible, granularity);
+    var realPeriods = periods.filter(function (p) { return p.real.length > 0; });
 
     // 岗位筛选无匹配、或没有 real 报告时都不画空图
-    if (!visible.length || !realWeeks.length) {
+    if (!visible.length || !realPeriods.length) {
       root.appendChild(growthEmptyPanel(filteredData, { filter: filter, allCount: allReports.length }));
       return;
     }
 
-    root.appendChild(growthStatsPanel(realWeeks));
-    root.appendChild(growthChartPanel(realWeeks));
+    root.appendChild(growthStatsPanel(realPeriods, granularity));
+    root.appendChild(growthChartPanel(realPeriods, granularity, visible));
 
     // 成长小结与努力方向并排（窄屏自动变单列）
     var twoCol = document.createElement('div');
     twoCol.className = 'growth-two-col';
-    twoCol.appendChild(growthSummaryPanel(filteredData, realWeeks));
+    twoCol.appendChild(growthSummaryPanel(filteredData, realPeriods, granularity));
     twoCol.appendChild(growthDirectionsPanel(filteredData));
     root.appendChild(twoCol);
   }
@@ -4099,7 +4375,7 @@
         notes.push('已排除 ' + excludedByJob + ' 份未记录岗位或岗位不匹配的报告。');
       }
     }
-    notes.push('主曲线仅统计 mode = real 的报告；按文件名时间戳解析日期，按自然周（周一至周日）分组。');
+    notes.push('主曲线仅统计 mode = real 的报告；时间粒度可在趋势卡切换为天 / 周 / 月，周口径为周一至周日。');
     notes.push('最多读取最近 ' + GROWTH_LIMIT + ' 份报告；数据来自前端缓存，点击「刷新数据」会重新读取。');
     if (counts.fallback) {
       notes.push('兜底（fallback）报告为 0~50 分口径，与 real 的 0~100 分不可比，未计入主曲线。');
@@ -4174,24 +4450,27 @@
     return section;
   }
 
-  function growthStatsPanel(realWeeks) {
-    var section = growthPanel('本周概览');
-    if (!realWeeks.length) {
-      section.appendChild(stateNode('暂无真实模式（real）报告，无法计算本周统计。'));
+  function growthStatsPanel(realPeriods, granularity) {
+    var unit = granularityUnitOf(granularity);
+    var periodName = granularity === 'day' ? '当日' : (granularity === 'month' ? '本月' : '本周');
+    var deltaName = granularity === 'day' ? '较前一日' : (granularity === 'month' ? '较上月' : '较上周');
+    var section = growthPanel(periodName + '概览');
+    if (!realPeriods.length) {
+      section.appendChild(stateNode('暂无真实模式（real）报告，无法计算' + periodName + '统计。'));
       return section;
     }
 
-    var latest = realWeeks[realWeeks.length - 1];
-    var prev = realWeeks.length > 1 ? realWeeks[realWeeks.length - 2] : null;
+    var latest = realPeriods[realPeriods.length - 1];
+    var prev = realPeriods.length > 1 ? realPeriods[realPeriods.length - 2] : null;
     var delta = prev ? Math.round(latest.total - prev.total) : null;
     var lowest = lowestDimensionOf(latest.avg);
 
     var grid = document.createElement('div');
     grid.className = 'stat-grid';
-    grid.appendChild(growthStatCard('本周（' + latest.label + '）', latest.real.length + ' 次'));
+    grid.appendChild(growthStatCard(periodName + '（' + latest.label + '）', latest.real.length + ' 次'));
     grid.appendChild(growthStatCard('平均总分', String(latest.total)));
     grid.appendChild(growthStatCard(
-      '较上周',
+      deltaName,
       delta === null ? '—' : (delta > 0 ? '+' + delta : String(delta)),
       delta === null ? 'flat' : (delta > 0 ? 'up' : (delta < 0 ? 'down' : 'flat'))
     ));
@@ -4204,7 +4483,7 @@
     if (!prev) {
       var note = document.createElement('p');
       note.className = 'compare-note';
-      note.textContent = '只有一周真实模式数据，暂无法计算较上周差值。';
+      note.textContent = '当前粒度下只有 1 个' + unit + '有真实模式数据，暂无环比。';
       section.appendChild(note);
     }
     return section;
@@ -4239,12 +4518,16 @@
     return node;
   }
 
-  function growthChartPanel(realWeeks) {
-    var section = growthPanel('四维分数周趋势（仅 real）');
-    if (!realWeeks.length) {
+  function growthChartPanel(realPeriods, granularity) {
+    var unit = granularityUnitOf(granularity);
+    var section = growthPanel('四维分数趋势（按' + unit + '，仅 real）');
+    if (!realPeriods.length) {
       section.appendChild(stateNode('暂无真实模式（real）报告，主曲线为空。'));
       return section;
     }
+
+    var head = document.createElement('div');
+    head.className = 'growth-chart-head';
 
     var legend = document.createElement('ul');
     legend.className = 'chart-legend';
@@ -4256,25 +4539,62 @@
       li.appendChild(document.createTextNode(dim[1]));
       legend.appendChild(li);
     });
-    section.appendChild(legend);
+    head.appendChild(legend);
+    head.appendChild(growthGranularitySwitch(granularity));
+    section.appendChild(head);
+
+    if (realPeriods.length === 1) {
+      var sparse = document.createElement('p');
+      sparse.className = 'chart-hint';
+      sparse.textContent = '当前时间范围内数据较少，暂无法展示明显趋势。';
+      section.appendChild(sparse);
+    }
 
     var wrap = document.createElement('div');
     wrap.className = 'chart-wrap';
-    wrap.appendChild(buildTrendChart(realWeeks));
+    wrap.appendChild(buildTrendChart(realPeriods, granularity));
     section.appendChild(wrap);
 
-    section.appendChild(buildWeekTable(realWeeks));
+    section.appendChild(buildPeriodTable(realPeriods, granularity));
     return section;
   }
 
-  /** 图表下方的按周明细表：只有有 real 数据的周才成行 */
-  function buildWeekTable(weeks) {
+  /** 时间粒度切换：天 / 周 / 月（复用现有分段按钮样式） */
+  function growthGranularitySwitch(active) {
+    var group = document.createElement('div');
+    group.className = 'mode-switch growth-granularity-switch';
+    group.setAttribute('role', 'group');
+    group.setAttribute('aria-label', '时间粒度');
+
+    GROWTH_GRANULARITIES.forEach(function (item) {
+      var btn = document.createElement('button');
+      btn.type = 'button';
+      btn.className = 'mode-btn' + (active === item[0] ? ' is-active' : '');
+      btn.textContent = item[1];
+      btn.setAttribute('aria-pressed', active === item[0] ? 'true' : 'false');
+      btn.addEventListener('click', function () {
+        if (!state.growth || state.growth.granularity === item[0]) {
+          return;
+        }
+        state.growth.granularity = item[0];
+        renderGrowth(state.growth);
+      });
+      group.appendChild(btn);
+    });
+    return group;
+  }
+
+  /** 图表下方明细表：按当前时间粒度成行，只有有 real 数据的组才展示 */
+  function buildPeriodTable(periods, granularity) {
+    var unit = granularityUnitOf(granularity);
+    var firstHeader = granularity === 'day' ? '日期' : (granularity === 'month' ? '月份' : '自然周');
+
     var block = document.createElement('div');
     block.className = 'week-table-block';
 
     var subtitle = document.createElement('h4');
     subtitle.className = 'week-table-title';
-    subtitle.textContent = '按周明细（仅 real）';
+    subtitle.textContent = '按' + unit + '明细（仅 real）';
     block.appendChild(subtitle);
 
     var wrap = document.createElement('div');
@@ -4285,7 +4605,7 @@
 
     var thead = document.createElement('thead');
     var headRow = document.createElement('tr');
-    ['自然周', '真实面试次数', '平均总分', '技术正确性', '知识深度', '表达逻辑', '岗位匹配度']
+    [firstHeader, '真实面试次数', '平均总分', '技术正确性', '知识深度', '表达逻辑', '岗位匹配度']
       .forEach(function (text) {
         var th = document.createElement('th');
         th.textContent = text;
@@ -4295,14 +4615,14 @@
     table.appendChild(thead);
 
     var tbody = document.createElement('tbody');
-    weeks.forEach(function (w) {
-      if (!w.real.length || !w.avg) {
+    periods.forEach(function (p) {
+      if (!p.real.length || !p.avg) {
         return;
       }
       var tr = document.createElement('tr');
-      var cells = [w.label, String(w.real.length), String(w.total)];
+      var cells = [p.label, String(p.real.length), String(p.total)];
       DIMENSIONS.forEach(function (dim) {
-        cells.push(String(w.avg[dim[0]]));
+        cells.push(String(p.avg[dim[0]]));
       });
       cells.forEach(function (text, i) {
         var td = document.createElement('td');
@@ -4321,8 +4641,10 @@
     return block;
   }
 
-  function buildTrendChart(weeks) {
-    var W = 720;
+  function buildTrendChart(periods, granularity) {
+    var unit = granularityUnitOf(granularity);
+    // 数据点多时按点数加宽，外层容器横向滚动，避免标签重叠
+    var W = Math.max(720, periods.length * 72 + 64);
     var H = 300;
     var PAD = { l: 46, r: 18, t: 18, b: 40 };
     var innerW = W - PAD.l - PAD.r;
@@ -4330,10 +4652,13 @@
 
     var svg = svgEl('svg', {
       viewBox: '0 0 ' + W + ' ' + H,
+      width: W,
+      height: H,
       class: 'trend-chart',
       role: 'img',
-      'aria-label': '四维分数按自然周的趋势折线图'
+      'aria-label': '四维分数按' + unit + '的趋势折线图'
     });
+    svg.style.minWidth = W + 'px';
 
     [0, 25, 50, 75, 100].forEach(function (value) {
       var y = PAD.t + innerH - innerH * value / 100;
@@ -4347,34 +4672,34 @@
       svg.appendChild(label);
     });
 
-    var n = weeks.length;
+    var n = periods.length;
     function xAt(i) {
       return n === 1 ? PAD.l + innerW / 2 : PAD.l + innerW * i / (n - 1);
     }
 
-    var step = Math.max(1, Math.ceil(n / 6));
-    weeks.forEach(function (w, i) {
+    var step = Math.max(1, Math.ceil(n / 8));
+    periods.forEach(function (p, i) {
       if (i % step !== 0 && i !== n - 1) {
         return;
       }
       var label = svgEl('text', {
         x: xAt(i), y: H - 14, class: 'chart-axis', 'text-anchor': 'middle'
       });
-      label.textContent = w.label;
+      label.textContent = p.shortLabel;
       svg.appendChild(label);
     });
 
     DIMENSIONS.forEach(function (dim) {
       var key = dim[0];
       var points = [];
-      weeks.forEach(function (w, i) {
-        if (!w.avg) {
+      periods.forEach(function (p, i) {
+        if (!p.avg) {
           return;
         }
         points.push({
           x: xAt(i),
-          y: PAD.t + innerH - innerH * w.avg[key] / 100,
-          value: w.avg[key]
+          y: PAD.t + innerH - innerH * p.avg[key] / 100,
+          value: p.avg[key]
         });
       });
       if (!points.length) {
@@ -4399,9 +4724,9 @@
       });
     });
 
-    // 每周一个透明热区：hover / 点按显示周次、样本数与四维分数
-    weeks.forEach(function (w, i) {
-      if (!w.avg) {
+    // 每个时间组一个透明热区：hover / 点按显示时间、样本数与四维分数
+    periods.forEach(function (p, i) {
+      if (!p.avg) {
         return;
       }
       var hit = svgEl('circle', {
@@ -4410,10 +4735,13 @@
         r: 18,
         class: 'chart-hit'
       });
+      var prefix = granularity === 'day'
+        ? '日期 ' + p.label
+        : (granularity === 'month' ? p.label : '第 ' + p.label + ' 周');
       var hitTitle = svgEl('title');
-      hitTitle.textContent = '第 ' + w.label + ' 周：真实 ' + w.real.length + ' 次，平均总分 ' + w.total +
+      hitTitle.textContent = prefix + '：真实 ' + p.real.length + ' 次，平均总分 ' + p.total +
         '；' + DIMENSIONS.map(function (dim) {
-          return dim[1] + ' ' + w.avg[dim[0]];
+          return dim[1] + ' ' + p.avg[dim[0]];
         }).join('，');
       hit.appendChild(hitTitle);
       svg.appendChild(hit);
@@ -4422,7 +4750,9 @@
     return svg;
   }
 
-  function growthSummaryPanel(data, realWeeks) {
+  function growthSummaryPanel(data, realPeriods, granularity) {
+    var unit = granularityUnitOf(granularity);
+    var deltaName = granularity === 'day' ? '较前一日' : (granularity === 'month' ? '较上月' : '较上周');
     var section = growthPanel('成长小结（规则生成，未调用大模型）');
     var modes = data.modes || {};
     var lines = [];
@@ -4441,18 +4771,18 @@
     modeText += otherModes.length ? '；' + otherModes.join('、') + '未计入主曲线。' : '。';
     lines.push(modeText);
 
-    if (realWeeks.length) {
-      var latest = realWeeks[realWeeks.length - 1];
-      var prev = realWeeks.length > 1 ? realWeeks[realWeeks.length - 2] : null;
-      var text = '最近一周（' + latest.label + '）完成 ' + latest.real.length + ' 次真实面试，平均总分 ' + latest.total + '。';
+    if (realPeriods.length) {
+      var latest = realPeriods[realPeriods.length - 1];
+      var prev = realPeriods.length > 1 ? realPeriods[realPeriods.length - 2] : null;
+      var text = '最近一个' + unit + '（' + latest.label + '）完成 ' + latest.real.length + ' 次真实面试，平均总分 ' + latest.total + '。';
       if (prev) {
         var diff = Math.round(latest.total - prev.total);
         if (diff > 0) {
-          text += '较上周提升 ' + diff + ' 分。';
+          text += deltaName + '提升 ' + diff + ' 分。';
         } else if (diff < 0) {
-          text += '较上周下降 ' + Math.abs(diff) + ' 分。';
+          text += deltaName + '下降 ' + Math.abs(diff) + ' 分。';
         } else {
-          text += '与上周持平。';
+          text += '与上一' + unit + '持平。';
         }
         var best = null;
         DIMENSIONS.forEach(function (dim) {
@@ -4465,7 +4795,7 @@
           text += '提升最明显的是' + best.name + '（+' + Math.round(best.diff) + '）。';
         }
       } else {
-        text += '本周是唯一有真实数据的周，暂无环比。';
+        text += '当前粒度下只有 1 个' + unit + '有真实数据，暂无环比。';
       }
       var highest = null;
       DIMENSIONS.forEach(function (dim) {
@@ -4485,7 +4815,10 @@
       lines.push('目前还没有真实模式（real）报告，主曲线与周统计暂为空；完成一次真实评分的面试后即可开始记录趋势。');
     }
 
-    lines.push('统计口径：按文件名时间戳解析日期，按自然周（周一至周日）分组；主曲线仅统计 mode = real 的报告；' +
+    var groupText = granularity === 'day'
+      ? '按本地日期（YYYY-MM-DD）分组'
+      : (granularity === 'month' ? '按自然月（YYYY-MM）分组' : '按自然周（周一至周日）分组');
+    lines.push('统计口径：' + groupText + '；主曲线仅统计 mode = real 的报告；' +
       (data.jobFilter && data.jobFilter !== 'all'
         ? '当前按岗位「' + growthJobLabel(data.jobFilter) + '」筛选统计，未记录岗位的旧报告未计入。'
         : '历史报告未记录岗位，按全部岗位合并统计。'));

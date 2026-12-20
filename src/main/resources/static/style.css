@@ -1830,6 +1830,167 @@ body {
 .chart-wrap {
   width: 100%;
   min-width: 0;
+  overflow-x: auto;
+  -webkit-overflow-scrolling: touch;
+}
+
+.growth-chart-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+  margin-bottom: 8px;
+}
+
+.growth-granularity-switch {
+  flex: none;
+}
+
+.chart-hint {
+  margin: 0 0 10px;
+  font-size: 12px;
+  line-height: 1.7;
+  color: var(--text-muted);
+}
+
+/* ===== 评分计算过程（报告页折叠区） ===== */
+.score-detail {
+  padding: 0;
+  overflow: hidden;
+}
+
+.score-detail-summary {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 16px 20px;
+  font-size: 15px;
+  font-weight: 600;
+  cursor: pointer;
+  list-style: none;
+  user-select: none;
+}
+
+.score-detail-summary::-webkit-details-marker {
+  display: none;
+}
+
+.score-detail-summary::after {
+  content: "展开";
+  flex: none;
+  font-size: 12px;
+  font-weight: 400;
+  color: var(--text-muted);
+}
+
+.score-detail[open] .score-detail-summary::after {
+  content: "收起";
+}
+
+.score-detail-summary:focus-visible {
+  outline: 3px solid var(--focus-ring);
+  outline-offset: -3px;
+}
+
+.score-detail-body {
+  padding: 0 20px 18px;
+}
+
+.score-detail-note {
+  margin: 0 0 10px;
+  font-size: 12px;
+  line-height: 1.7;
+  color: var(--text-muted);
+  word-break: break-word;
+}
+
+.score-detail-stats {
+  margin: 0 0 14px;
+  padding-left: 18px;
+  font-size: 13px;
+  line-height: 1.7;
+  color: var(--text);
+}
+
+.score-detail-stats li {
+  margin-bottom: 4px;
+  word-break: break-word;
+}
+
+.score-dim {
+  padding: 12px 0;
+  border-top: 1px dashed var(--border);
+}
+
+.score-dim-head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 10px;
+}
+
+.score-dim-head strong {
+  font-size: 14px;
+}
+
+.score-dim-value {
+  font-weight: 700;
+  color: var(--primary);
+}
+
+.score-dim-meta {
+  margin: 6px 0 0;
+  font-size: 12px;
+  line-height: 1.7;
+  color: var(--text-muted);
+  word-break: break-word;
+}
+
+.score-q-title {
+  margin: 10px 0 8px;
+  font-size: 14px;
+}
+
+.score-q-list {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.score-q-item {
+  padding: 10px 12px;
+  background: var(--surface-alt);
+  border: 1px solid var(--border);
+  border-radius: 10px;
+}
+
+.score-q-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.score-q-name {
+  font-size: 13px;
+  font-weight: 600;
+  word-break: break-word;
+}
+
+.score-q-meta,
+.score-q-reason,
+.score-q-extra {
+  margin: 6px 0 0;
+  font-size: 12px;
+  line-height: 1.7;
+  color: var(--text-muted);
+  word-break: break-word;
+}
+
+.score-q-extra {
+  color: var(--warn);
 }
 
 .trend-chart {
@@ -2587,5 +2748,25 @@ body {
 
   .reference-answer:not([open]) .reference-body {
     display: none;
+  }
+
+  /* 评分计算过程展开后允许跨页，避免长内容被裁切 */
+  .score-detail,
+  .score-detail-body,
+  .score-dim,
+  .score-q-item {
+    break-inside: auto;
+    page-break-inside: auto;
+  }
+
+  /* 趋势图打印按页宽缩放，不因横向滚动被裁切 */
+  .chart-wrap {
+    overflow: visible !important;
+  }
+
+  .trend-chart {
+    width: 100% !important;
+    min-width: 0 !important;
+    height: auto !important;
   }
 }
