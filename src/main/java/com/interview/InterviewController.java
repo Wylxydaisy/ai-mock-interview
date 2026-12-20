@@ -107,6 +107,9 @@ public class InterviewController {
         if (!mainAnswers.isEmpty()) {
             attachMainAnswers(result, mainAnswers);
         }
+        // 岗位字段随报告落盘：成长报告页据此按 Java/Web 区分历史记录、支持一键复练。
+        // 放在 store.save 之前，确保落盘 JSON 含 job；老报告无此字段，前端按缺省处理即可。
+        result.put("job", job);
         result.put("reportFile", store.save(result)); // 落盘，答辩可展示 data/reports/
         return result;
     }
@@ -160,10 +163,20 @@ public class InterviewController {
         }
     }
 
-    /** 6. 已落盘的报告列表（答辩演示"持久化"用） */
+    /** 6. 已落盘的报告列表（答辩演示"持久化"用）；保持返回文件名数组，老前端三处调用不变 */
     @GetMapping("/reports")
     public Map<String, Object> reports() {
         return Map.of("reports", store.list());
+    }
+
+    /**
+     * 6b. 报告列表详情：每项带 file / job / mode / createdAt / scores。
+     * 供成长报告按 job 分组筛选、按 mode 决定是否计入趋势、按 scores 做历史对比；
+     * 新增接口，不改原 /reports，避免破坏历史对比/历史列表/成长报告三处旧调用。
+     */
+    @GetMapping("/reports/details")
+    public Map<String, Object> reportDetails() {
+        return Map.of("reports", store.listDetails());
     }
 
     /** 7. 读取某一份已落盘的报告 */

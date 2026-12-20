@@ -11,10 +11,13 @@ import java.nio.file.Path;
 import java.nio.file.Paths;
 import java.time.LocalDateTime;
 import java.time.format.DateTimeFormatter;
+import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
 import java.util.stream.Stream;
 
 /**
@@ -64,6 +67,42 @@ public class ReportStore {
         } catch (IOException e) {
             return List.of();
         }
+    }
+
+    /** 文件名形如 2026-12-20T19-59-44.json → 2026-12-20T19:59:44，与前端 parseReportTime 的正则一致 */
+    private static final Pattern REPORT_TIME = Pattern.compile(
+            "^(\\d{4}-\\d{2}-\\d{2})T(\\d{2})-(\\d{2})-(\\d{2})\\.json$");
+
+    /** 从文件名解析创建时间；非标准文件名（如 sample.json）返回空串 */
+    private static String createdAtOf(String file) {
+        if (file == null) return "";
+        Matcher m = REPORT_TIME.matcher(file);
+        if (!m.matches()) return "";
+        return m.group(1) + "T" + m.group(2) + ":" + m.group(3) + ":" + m.group(4);
+    }
+
+    /**
+     * 报告列表详情：每项含 file / job / mode / createdAt / scores。
+     * 供成长报告按岗位分组筛选、按 mode 决定是否计入趋势；老报告缺 job 时按缺省处理。
+     * 单份读取失败（缺字段/损坏）不影响其余报告。
+     */
+    public List<Map<String, Object>> listDetails() {
+        List<Map<String, Object>> details = new ArrayList<>();
+        for (String file : list()) {
+            Map<String, Object> raw = read(file);
+            if (raw == null || raw.containsKey("error")) continue;
+            Map<String, Object> item = new LinkedHashMap<>();
+            item.put("file", file);
+            Object job = raw.get("job");
+            item.put("job", job == null ? "" : job);
+            Object mode = raw.get("mode");
+            item.put("mode", mode == null ? "unknown" : mode);
+            item.put("createdAt", createdAtOf(file));
+            Object scores = raw.get("scores");
+            item.put("scores", scores == null ? Map.of() : scores);
+            details.add(item);
+        }
+        return details;
     }
 
     /** 读取某一份报告；文件名做了防目录穿越校验 */
