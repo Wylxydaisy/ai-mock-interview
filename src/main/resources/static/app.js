@@ -113,6 +113,14 @@
     drafts: Object.create(null),    // 题号 -> textarea 草稿
     practicePoint: '',              // 专项复练的考点（空表示完整面试）
     practiceKind: '',               // ''=普通/准备页复练，'growth'=历史薄弱点复练
+    practiceSource: '',             // 'auto'=自动匹配，'manual'=手动选择考点
+    practiceTopic: '',              // 手动选择的考点/分类
+    practiceQuestionTexts: [],      // 本次复练题目题干（题库无 id，用题干做关联键）
+    practiceEvidence: null,         // 复练前的原证据（weakPoint/question/verdict/reason/knowledge）
+    practiceSourceReportId: '',     // 复练前报告文件名
+    practiceSourceWeakPoint: '',    // 原薄弱方向
+    practiceSourceQuestion: '',     // 原 evidence.question
+    practicePointTotal: 0,          // 手动选择时该考点题目总数
     resumeText: '',                 // 面试准备：简历/项目文本（仅本地，不持久化）
     matchResult: null,              // 面试准备：各维度证据状态
     focusPlan: null,                // 面试准备：本轮重点考察方向
@@ -828,6 +836,18 @@
     state.drafts = Object.create(null);
     state.practicePoint = preset ? asText(opts.practicePoint, '') : '';
     state.practiceKind = preset ? asText(opts.practiceKind, '') : '';
+    state.practiceSource = preset ? asText(opts.practiceSource, '') : '';
+    state.practiceTopic = preset ? asText(opts.practiceTopic, '') : '';
+    state.practiceQuestionTexts = preset && Array.isArray(opts.practiceQuestionTexts)
+      ? opts.practiceQuestionTexts.slice()
+      : [];
+    state.practiceEvidence = preset && opts.practiceEvidence && typeof opts.practiceEvidence === 'object'
+      ? opts.practiceEvidence
+      : null;
+    state.practiceSourceReportId = preset ? asText(opts.practiceSourceReportId, '') : '';
+    state.practiceSourceWeakPoint = preset ? asText(opts.practiceSourceWeakPoint, '') : '';
+    state.practiceSourceQuestion = preset ? asText(opts.practiceSourceQuestion, '') : '';
+    state.practicePointTotal = preset ? (Number(opts.practicePointTotal) || 0) : 0;
     state.focusPlan = Array.isArray(opts.focusPlan) && opts.focusPlan.length ? opts.focusPlan : null;
     state.liveReport = null;
     state.busy = false;
@@ -926,6 +946,14 @@
     }
     banner.hidden = false;
     if (kind === 'growth') {
+      if (state.practiceSource === 'manual') {
+        var selectedText = state.practicePointTotal > count
+          ? '该考点共 ' + state.practicePointTotal + ' 题，已从该考点中选取 ' + count + ' 道'
+          : '已从该考点中选取 ' + count + ' 道题';
+        banner.textContent = '手动选择考点复练 · ' + state.jobName + ' · 考点「' + target + '」· ' +
+          selectedText + '（结束后仍会生成新的评估报告）';
+        return;
+      }
       banner.textContent = '历史薄弱点复练 · ' + state.jobName + ' · 考点「' + target + '」· 共 ' + count +
         ' 题（结束后仍会生成新的评估报告）';
       return;
@@ -1336,6 +1364,14 @@
     state.drafts = Object.create(null);
     state.practicePoint = '';
     state.practiceKind = '';
+    state.practiceSource = '';
+    state.practiceTopic = '';
+    state.practiceQuestionTexts = [];
+    state.practiceEvidence = null;
+    state.practiceSourceReportId = '';
+    state.practiceSourceWeakPoint = '';
+    state.practiceSourceQuestion = '';
+    state.practicePointTotal = 0;
     state.liveReport = null;
     state.busy = false;
 
@@ -2660,6 +2696,12 @@
     // 逐题证据
     root.appendChild(evidenceSection(report.evidence, generalSuggestions));
 
+    // 复练前后对比：仅当本次面试由成长报告发起复练时展示（历史报告不展示）
+    var compareSectionNode = info.source === 'live' ? practiceCompareSection(report) : null;
+    if (compareSectionNode) {
+      root.appendChild(compareSectionNode);
+    }
+
     // 对比数据异步填充，token 变化后旧结果自动丢弃
     fillComparison(token, scores, fileName);
   }
@@ -3300,6 +3342,189 @@
     strong.textContent = text;
     return strong;
   }
+
+  /**
+   * 复练前后对比：仅使用原证据与本次报告逐题证据。
+   * 报告没有逐题分数，因此不展示分数变化，只对比结论 / 理由 / 命中知识。
+   */
+  function evidenceScoreValue(item) {
+    if (!item) {
+      return null;
+    }
+    var raw = item.score !== undefined ? item.score : item.points;
+    var n = Number(raw);
+    return isFinite(n) ? n : null;
+  }
+
+  function practiceCompareStatus(source, after) {
+    if (!after) {
+      return { key: 'unknown', text: '暂无法自动关联' };
+    }
+    if (scoreEvidenceState(after) === 'unanswered') {
+      return { key: 'unanswered', text: '未作答' };
+    }
+    var v = asText(after.verdict, '').trim().toLowerCase();
+    if (v === 'pass') {
+      return { key: 'improved', text: '改善' };
+    }
+    if (v === 'partial' || v === 'fail') {
+      return { key: 'weak', text: '仍需加强' };
+    }
+    var before = source ? asText(source.verdict, '').trim().toLowerCase() : '';
+    return { key: 'steady', text: before ? '持平（结论未标明）' : '持平' };
+  }
+
+  function practiceCompareRow(label, value) {
+    var row = document.createElement('div');
+    row.className = 'compare-row';
+    var name = document.createElement('span');
+    name.className = 'compare-label';
+    name.textContent = label;
+    var text = document.createElement('p');
+    text.className = 'compare-value';
+    text.textContent = value;
+    row.appendChild(name);
+    row.appendChild(text);
+    return row;
+  }
+
+  function practiceCompareSection(report) {
+    if (state.practiceKind !== 'growth') {
+      return null;
+    }
+    var source = state.practiceEvidence;
+    var evidence = (Array.isArray(report.evidence) ? report.evidence : [])
+      .filter(function (item) { return item && typeof item === 'object'; });
+    if (!source && !evidence.length) {
+      return null;
+    }
+
+    var section = document.createElement('section');
+    section.className = 'panel practice-compare';
+    section.appendChild(panelTitle('复练前后对比' +
+      (state.practicePoint ? '（' + state.practicePoint + '）' : '')));
+
+    var note = document.createElement('p');
+    note.className = 'practice-compare-note';
+    note.textContent = '报告未保存逐题分数与维度分数，以下仅对比结论、命中知识与理由，不展示分数变化。' +
+      (state.practiceSource === 'manual' ? '本次为手动选择考点复练。' : '');
+    section.appendChild(note);
+
+    var targets = (state.practiceQuestionTexts || [])
+      .map(normalizeMatchText)
+      .filter(Boolean);
+    var matched = evidence.filter(function (item) {
+      var q = normalizeMatchText(item.question);
+      if (!q) {
+        return false;
+      }
+      return targets.some(function (t) {
+        return q === t || q.indexOf(t) >= 0 || t.indexOf(q) >= 0;
+      });
+    });
+    if (!matched.length && targets.length && evidence.length) {
+      // 兼容：新报告题干措辞不同，退回到本次报告的前几条证据
+      matched = evidence.slice(0, 3);
+    }
+
+    var after = matched[0] || null;
+    var status = practiceCompareStatus(source, after);
+    var statusBadge = document.createElement('span');
+    statusBadge.className = 'compare-status compare-status--' + status.key;
+    statusBadge.textContent = status.text;
+    section.appendChild(statusBadge);
+
+    var beforeScore = source ? evidenceScoreValue(source) : null;
+    var afterScore = after ? evidenceScoreValue(after) : null;
+    if (beforeScore !== null && afterScore !== null) {
+      var scoreLine = document.createElement('p');
+      scoreLine.className = 'practice-compare-score';
+      scoreLine.textContent = '本题分数：' + beforeScore + ' → ' + afterScore + ' 分。';
+      section.appendChild(scoreLine);
+    }
+
+    var grid = document.createElement('div');
+    grid.className = 'compare-grid practice-compare-grid';
+
+    // 复练前
+    var beforeCol = document.createElement('div');
+    beforeCol.className = 'compare-col';
+    var beforeTitle = document.createElement('h4');
+    beforeTitle.className = 'compare-col-title';
+    beforeTitle.textContent = '复练前';
+    beforeCol.appendChild(beforeTitle);
+
+    if (source) {
+      beforeCol.appendChild(practiceCompareRow('原薄弱方向', asText(source.weakPoint, '（未记录）')));
+      beforeCol.appendChild(practiceCompareRow('原题目', asText(source.question, '（未记录）')));
+      beforeCol.appendChild(practiceCompareRow('原结论', verdictTextOf(source.verdict) || '（未标注）'));
+      beforeCol.appendChild(practiceCompareRow('扣分理由', asText(source.reason, '（未记录）')));
+      beforeCol.appendChild(practiceCompareRow('命中知识', asText(source.knowledge, '（未记录）')));
+      if (source.reportFile) {
+        beforeCol.appendChild(practiceCompareRow('原报告', source.reportFile));
+      }
+    } else {
+      beforeCol.appendChild(stateNode('暂无法自动关联本次复练前记录。'));
+    }
+    grid.appendChild(beforeCol);
+
+    // 复练后
+    var afterCol = document.createElement('div');
+    afterCol.className = 'compare-col';
+    var afterTitle = document.createElement('h4');
+    afterTitle.className = 'compare-col-title';
+    afterTitle.textContent = '复练后';
+    afterCol.appendChild(afterTitle);
+
+    if (matched.length) {
+      matched.slice(0, 3).forEach(function (item) {
+        var card = document.createElement('div');
+        card.className = 'compare-item';
+
+        var head = document.createElement('div');
+        head.className = 'compare-item-head';
+        var q = document.createElement('span');
+        q.className = 'compare-item-q';
+        q.textContent = asText(item.question, '（题干缺失）');
+        head.appendChild(q);
+        var verdict = verdictInfo(item.verdict);
+        if (verdict) {
+          var badge = document.createElement('span');
+          badge.className = 'evidence-verdict evidence-verdict--' + verdict.key;
+          badge.textContent = verdict.text;
+          head.appendChild(badge);
+        } else if (scoreEvidenceState(item) === 'unanswered') {
+          var ua = document.createElement('span');
+          ua.className = 'evidence-verdict evidence-verdict--unanswered';
+          ua.textContent = '未作答';
+          head.appendChild(ua);
+        }
+        card.appendChild(head);
+        card.appendChild(practiceCompareRow('理由', asText(item.reason, '（未记录）')));
+        card.appendChild(practiceCompareRow('命中知识', asText(item.knowledge, '（未记录）')));
+        afterCol.appendChild(card);
+      });
+    } else {
+      afterCol.appendChild(stateNode('本次报告未找到可对应的题目证据。'));
+    }
+    grid.appendChild(afterCol);
+    section.appendChild(grid);
+
+    if (!source) {
+      var fallbackNote = document.createElement('p');
+      fallbackNote.className = 'practice-compare-note';
+      fallbackNote.textContent = '暂无法自动关联本次复练前后记录；已保留本次报告的逐题证据，可在下方逐题证据链中查看。';
+      section.appendChild(fallbackNote);
+    }
+
+    return section;
+  }
+
+  function verdictTextOf(value) {
+    var info = verdictInfo(value);
+    return info ? info.text : '';
+  }
+
 
   function evidenceSection(evidence, generalSuggestions) {
     var items = Array.isArray(evidence)
@@ -3972,6 +4197,8 @@
 
     var pointCounter = {};
     var weakPointPoints = Object.create(null); // weakPoint -> { point: 次数 }
+    var pointSources = Object.create(null);    // point -> 复练前证据
+    var weakPointSources = Object.create(null); // weakPoint -> 复练前证据
 
     reports.forEach(function (r) {
       // 只统计真实模式，且报告岗位必须与当前筛选岗位一致
@@ -3992,6 +4219,21 @@
         }
         var map = weakPointPoints[ev.weakPoint];
         map[hit.point] = (map[hit.point] || 0) + 1;
+
+        var evidenceRef = {
+          reportFile: asText(r.file, ''),
+          weakPoint: ev.weakPoint,
+          question: ev.question,
+          verdict: asText(ev.verdict, ''),
+          reason: asText(ev.reason, ''),
+          knowledge: asText(ev.knowledge, '')
+        };
+        if (!pointSources[hit.point]) {
+          pointSources[hit.point] = evidenceRef;
+        }
+        if (!weakPointSources[ev.weakPoint]) {
+          weakPointSources[ev.weakPoint] = evidenceRef;
+        }
       });
     });
 
@@ -4027,7 +4269,9 @@
       }),
       questions: allQuestions,
       pointCounter: pointCounter,
-      weakPointPoints: weakPointPoints
+      weakPointPoints: weakPointPoints,
+      pointSources: pointSources,
+      weakPointSources: weakPointSources
     };
   }
 
@@ -4054,24 +4298,36 @@
     if (!list.length) {
       return null;
     }
-    return { points: points, questions: list };
+    return { points: points, questions: list, source: practice.weakPointSources[weakPoint] || null };
   }
 
-  function startGrowthPractice(practice, only) {
+  function startGrowthPractice(practice, only, options) {
     if (!practice) {
       return;
     }
+    var opts = options || {};
     var points = only ? only.points : practice.points;
     var questions = only ? only.questions : practice.questions;
     if (!points.length || !questions.length) {
       return;
     }
+    var source = opts.source || (only && only.source) ||
+      (practice.pointSources ? practice.pointSources[points[0]] : null) || null;
+    var texts = questions.map(function (q) { return asText(q.question, '').trim(); }).filter(Boolean);
     startInterview(
       { id: practice.job, name: JOB_NAME_FALLBACK[practice.job] || practice.job },
       {
         questions: questions.map(function (q) { return q.ref; }),
         practicePoint: points.join('、'),
-        practiceKind: 'growth'
+        practiceKind: 'growth',
+        practiceSource: opts.manual ? 'manual' : 'auto',
+        practiceTopic: asText(opts.topic, '') || points[0],
+        practiceQuestionTexts: texts,
+        practiceEvidence: source,
+        practiceSourceReportId: source ? asText(source.reportFile, '') : '',
+        practiceSourceWeakPoint: asText(opts.weakPoint, '') || (source ? asText(source.weakPoint, '') : ''),
+        practiceSourceQuestion: source ? asText(source.question, '') : '',
+        practicePointTotal: opts.pointTotal || questions.length
       }
     );
   }
@@ -4832,6 +5088,225 @@
     return section;
   }
 
+  /** 从筛选后的报告中找某个薄弱方向的原证据（用于复练前后对比） */
+  function findEvidenceForWeakPoint(reports, weakPoint) {
+    var target = asText(weakPoint, '').trim();
+    if (!target) {
+      return null;
+    }
+    var found = null;
+    (reports || []).some(function (r) {
+      if (r.mode !== 'real') {
+        return false;
+      }
+      (r.evidence || []).some(function (ev) {
+        if (asText(ev.weakPoint, '').trim() !== target) {
+          return false;
+        }
+        found = {
+          reportFile: asText(r.file, ''),
+          weakPoint: target,
+          question: ev.question,
+          verdict: asText(ev.verdict, ''),
+          reason: asText(ev.reason, ''),
+          knowledge: asText(ev.knowledge, '')
+        };
+        return true;
+      });
+      return !!found;
+    });
+    return found;
+  }
+
+  /** 题库按考点分组（兼容 point / topic / category / knowledge 字段） */
+  function groupBankByPoint(bank) {
+    var map = new Map();
+    (bank || []).forEach(function (q) {
+      var point = asText(q.point, '') || asText(q.topic, '') || asText(q.category, '') ||
+        asText(q.knowledge, '') || '未标注考点';
+      if (!map.has(point)) {
+        map.set(point, []);
+      }
+      map.get(point).push(q);
+    });
+    return map;
+  }
+
+  /**
+   * 手动选择考点面板：只读取当前岗位题库，支持搜索、题目预览，确认后进入定向复练。
+   */
+  function growthManualPickerPanel(job, weakPoint, sourceEvidence, onClose) {
+    var panel = document.createElement('div');
+    panel.className = 'manual-picker';
+
+    var head = document.createElement('div');
+    head.className = 'manual-picker-head';
+    var title = document.createElement('strong');
+    title.textContent = '手动选择考点 · ' + growthJobLabel(job) +
+      (weakPoint ? '（原方向：' + weakPoint + '）' : '');
+    head.appendChild(title);
+    var closeBtn = document.createElement('button');
+    closeBtn.type = 'button';
+    closeBtn.className = 'btn btn-ghost btn-sm manual-close';
+    closeBtn.textContent = '收起';
+    closeBtn.addEventListener('click', function () {
+      if (typeof onClose === 'function') {
+        onClose();
+      }
+    });
+    head.appendChild(closeBtn);
+    panel.appendChild(head);
+
+    var search = document.createElement('input');
+    search.type = 'search';
+    search.className = 'manual-search';
+    search.placeholder = '搜索考点名称或题干关键词';
+    search.setAttribute('aria-label', '搜索考点');
+    panel.appendChild(search);
+
+    var status = document.createElement('p');
+    status.className = 'manual-status';
+    panel.appendChild(status);
+
+    var list = document.createElement('div');
+    list.className = 'manual-point-list';
+    panel.appendChild(list);
+
+    var preview = document.createElement('div');
+    preview.className = 'manual-preview';
+    panel.appendChild(preview);
+
+    var bank = jobQuestionsCache[job] || [];
+    if (!bank.length) {
+      status.textContent = '题库加载失败或当前岗位暂无题目，请重试。';
+      var retry = document.createElement('button');
+      retry.type = 'button';
+      retry.className = 'btn btn-ghost btn-sm';
+      retry.textContent = '重新加载题库';
+      retry.addEventListener('click', function () {
+        retry.disabled = true;
+        status.textContent = '正在重新加载题库…';
+        loadJobQuestions(job).then(function () {
+          var next = growthManualPickerPanel(job, weakPoint, sourceEvidence, onClose);
+          if (panel.parentNode) {
+            panel.parentNode.replaceChild(next, panel);
+          }
+        }).catch(function () {
+          retry.disabled = false;
+          status.textContent = '题库加载失败，请重试。';
+        });
+      });
+      preview.appendChild(retry);
+      return panel;
+    }
+
+    var groups = groupBankByPoint(bank);
+    var selectedPoint = '';
+
+    function renderPreview() {
+      preview.textContent = '';
+      var qs = groups.get(selectedPoint) || [];
+      if (!qs.length) {
+        return;
+      }
+      var picked = qs.slice(0, GROWTH_PRACTICE_MAX_QUESTIONS);
+      var note = document.createElement('p');
+      note.className = 'manual-preview-note';
+      note.textContent = '考点「' + selectedPoint + '」共 ' + qs.length + ' 题' +
+        (qs.length > picked.length ? '，按现有规则选取前 ' + picked.length + ' 道' : '') + '。';
+      preview.appendChild(note);
+
+      var ol = document.createElement('ol');
+      ol.className = 'manual-preview-list';
+      picked.forEach(function (q) {
+        var li = document.createElement('li');
+        li.textContent = asText(q.question, '（题干缺失）');
+        ol.appendChild(li);
+      });
+      preview.appendChild(ol);
+
+      var actions = document.createElement('div');
+      actions.className = 'manual-actions';
+      var go = document.createElement('button');
+      go.type = 'button';
+      go.className = 'btn btn-primary btn-sm';
+      go.textContent = '开始定向复练（' + picked.length + ' 题）';
+      go.addEventListener('click', function () {
+        var questions = picked.map(function (q) {
+          return { question: asText(q.question, '').trim(), point: selectedPoint, ref: q };
+        }).filter(function (q) { return q.question; });
+        if (!questions.length) {
+          return;
+        }
+        startGrowthPractice(
+          { job: job, points: [selectedPoint], questions: questions, pointSources: Object.create(null) },
+          { points: [selectedPoint], questions: questions, source: sourceEvidence || null },
+          {
+            manual: true,
+            weakPoint: weakPoint,
+            topic: selectedPoint,
+            pointTotal: qs.length,
+            source: sourceEvidence || null
+          }
+        );
+      });
+      actions.appendChild(go);
+      preview.appendChild(actions);
+    }
+
+    function renderList() {
+      list.textContent = '';
+      var kw = normalizeMatchText(search.value);
+      var points = Array.from(groups.keys()).filter(function (point) {
+        if (!kw) {
+          return true;
+        }
+        if (normalizeMatchText(point).indexOf(kw) >= 0) {
+          return true;
+        }
+        return groups.get(point).some(function (q) {
+          return normalizeMatchText(asText(q.question, '') + asText(q.reference, '')).indexOf(kw) >= 0;
+        });
+      });
+
+      if (!points.length) {
+        status.textContent = '没有匹配的考点，请换个关键词。';
+        preview.textContent = '';
+        return;
+      }
+      status.textContent = kw
+        ? '匹配到 ' + points.length + ' 个考点'
+        : '当前岗位共 ' + groups.size + ' 个考点，选择后最多练 ' + GROWTH_PRACTICE_MAX_QUESTIONS + ' 题。';
+
+      points.forEach(function (point) {
+        var qs = groups.get(point);
+        var btn = document.createElement('button');
+        btn.type = 'button';
+        btn.className = 'manual-point-btn' + (selectedPoint === point ? ' is-active' : '');
+        var name = document.createElement('span');
+        name.className = 'manual-point-name';
+        name.textContent = point;
+        btn.appendChild(name);
+        var count = document.createElement('span');
+        count.className = 'manual-point-count';
+        count.textContent = qs.length + ' 题';
+        btn.appendChild(count);
+        btn.addEventListener('click', function () {
+          selectedPoint = point;
+          Array.prototype.forEach.call(list.children, function (child) {
+            child.classList.toggle('is-active', child === btn);
+          });
+          renderPreview();
+        });
+        list.appendChild(btn);
+      });
+    }
+
+    search.addEventListener('input', renderList);
+    renderList();
+    return panel;
+  }
+
   function growthDirectionsPanel(data) {
     var section = growthPanel('努力方向（Top 3）');
     var items = [];
@@ -4905,6 +5380,8 @@
     var practice = buildGrowthPractice(data.reports, data.jobFilter);
     var jobKey = data.jobFilter;
     var practiceAvailable = !!(practice && practice.points.length && practice.questions.length);
+    var manualHost = document.createElement('div');
+    manualHost.className = 'manual-picker-host';
 
     var list = document.createElement('ol');
     list.className = 'direction-list';
@@ -4955,9 +5432,34 @@
       }
       li.appendChild(practiceBtn);
 
+      // 自动匹配失败的具体薄弱方向：提供手动选择考点入口
+      if (!only && item.tag === '逐题证据' && (jobKey === 'java' || jobKey === 'web')) {
+        var manualBtn = document.createElement('button');
+        manualBtn.type = 'button';
+        manualBtn.className = 'btn btn-ghost btn-sm direction-practice';
+        manualBtn.textContent = '手动选择考点';
+        manualBtn.title = '自动匹配失败时，可从当前岗位题库中手动选择考点';
+        manualBtn.addEventListener('click', function () {
+          manualHost.textContent = '';
+          manualHost.appendChild(growthManualPickerPanel(
+            jobKey,
+            item.title,
+            findEvidenceForWeakPoint(data.reports, item.title),
+            function () {
+              manualHost.textContent = '';
+            }
+          ));
+          if (manualHost.scrollIntoView) {
+            manualHost.scrollIntoView({ block: 'nearest' });
+          }
+        });
+        li.appendChild(manualBtn);
+      }
+
       list.appendChild(li);
     });
     section.appendChild(list);
+    section.appendChild(manualHost);
 
     var actions = document.createElement('div');
     actions.className = 'growth-actions';
