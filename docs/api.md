@@ -165,7 +165,10 @@
       "quote": "基于数组加链表实现",
       "reason": "涵盖了部分考点，可进一步深入",
       "weakPoint": "集合 / 数据结构",
-      "knowledge": "HashMap 基于数组加链表实现……"
+      "knowledge": "HashMap 基于数组加链表实现……",
+      "score": 76,
+      "dimension": "technical",
+      "scoreSource": "model"
     }
   ],
   "mode": "demo",
@@ -181,7 +184,10 @@
 | `highlights` | 表现亮点 | 报告页列表 |
 | `weaknesses` | 不足之处 | 报告页列表 |
 | `suggestions` | 改进建议 | 报告页列表 |
-| `evidence` | 评分依据（可追溯） | 展示"引用了哪句回答、为什么扣分、命中哪条知识" |
+| `evidence` | 逐题评分依据（可追溯） | 展示引用原话、逐题得分、主归属维度、扣分理由和命中知识 |
+| `evidence[].score` | 单题得分（0-100 整数或 null） | 模型未提供时按 verdict 规则兜底（pass=85、partial=60、fail=0、unknown=null） |
+| `evidence[].dimension` | 主归属维度：`technical` / `depth` / `logic` / `match` | 按题目主要考察点归属一个维度，用于统计参与题数和逐题均分 |
+| `evidence[].scoreSource` | `model` 或 `rule` | 标明逐题分数来自模型还是后端规则兜底 |
 | `mode` | `demo`、`real` 或 `fallback` | 当前是演示模式、真实 AI 评分或本地规则兜底 |
 | `reportFile` | 落盘文件名 | 后端已把这份报告存到 `data/reports/`，前端一般不用管 |
 | `fallbackReason` | fallback 原因对象，仅 `mode=fallback` 时返回 | `type` 区分 `model_output_invalid`（模型已返回但格式校验失败）、`ai_call_failed`（模型调用失败）、`report_processing_failed`（模型返回并通过校验，但报告后续处理失败）；`message` 为最后一次失败的简要原因。旧报告可能没有此字段 |
@@ -199,7 +205,8 @@
 前端映射示例：`labels = {technical:'技术正确性', depth:'知识深度', logic:'表达逻辑', match:'岗位匹配度'}`。
 
 > `evidence` 字段就是"评分可追溯"创新点的落地：报告里引用学生原话片段、给出扣分理由、
-> 显示命中的知识库条目。前端把它展示出来，答辩时是加分项。
+> 显示命中的知识库条目，并补充逐题分数与主归属维度。**注意：现有四维总分仍由模型对整场面试整体评价，逐题分数不参与总分合成；前端不得把逐题分数相加后宣称等于四维总分。**
+> 旧报告可能没有 `score`、`dimension`、`scoreSource`，前端应按无数据降级展示，不要自行推算。
 
 ---
 
