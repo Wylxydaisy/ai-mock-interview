@@ -2392,6 +2392,237 @@ body {
   }
 }
 
+/* ===== 复练来源 / 会话卡片 ===== */
+.practice-source-card {
+  margin-top: 10px;
+  padding: 12px 14px;
+  background: var(--surface-alt);
+  border: 1px solid var(--border);
+  border-radius: 12px;
+}
+
+.practice-source-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  margin-bottom: 8px;
+}
+
+.practice-source-head strong {
+  font-size: 13px;
+}
+
+.practice-source-count {
+  font-size: 12px;
+  color: var(--text-muted);
+}
+
+.practice-source-row {
+  display: flex;
+  gap: 8px;
+  margin-top: 4px;
+  font-size: 12px;
+  line-height: 1.7;
+}
+
+.practice-source-label {
+  flex: none;
+  color: var(--text-muted);
+}
+
+.practice-source-value {
+  color: var(--text);
+  word-break: break-word;
+}
+
+.practice-source-list {
+  margin: 8px 0 0;
+  padding-left: 20px;
+  font-size: 12px;
+  line-height: 1.7;
+  color: var(--text);
+}
+
+.practice-source-list li {
+  word-break: break-word;
+}
+
+.practice-source-more {
+  margin: 6px 0 0;
+  font-size: 12px;
+  color: var(--text-muted);
+}
+
+.practice-source-panel {
+  margin-top: 16px;
+}
+
+.practice-source-open {
+  margin-top: 10px;
+}
+
+.practice-source-missing {
+  margin: 6px 0 0;
+  font-size: 12px;
+  color: var(--warn);
+}
+
+.practice-resume {
+  margin-bottom: 16px;
+}
+
+.practice-resume-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+
+.practice-resume-head strong {
+  font-size: 15px;
+}
+
+.practice-resume-time {
+  font-size: 12px;
+  color: var(--text-muted);
+}
+
+.practice-resume-text {
+  margin: 8px 0 0;
+  font-size: 13px;
+  color: var(--text);
+  word-break: break-word;
+}
+
+.practice-resume-warn {
+  margin: 6px 0 0;
+  font-size: 12px;
+  color: var(--warn);
+}
+
+.practice-store-warn {
+  margin: 0 0 14px;
+  padding: 10px 14px;
+  font-size: 13px;
+  line-height: 1.7;
+  color: var(--warn);
+  background: var(--warn-soft);
+  border: 1px solid var(--warn-border);
+  border-radius: 10px;
+}
+
+.practice-resume-actions {
+  display: flex;
+  gap: 8px;
+  flex-wrap: wrap;
+  margin-top: 12px;
+}
+
+.practice-done {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+  margin-top: 10px;
+  padding: 8px 10px;
+  background: var(--surface-alt);
+  border: 1px dashed var(--border);
+  border-radius: 10px;
+}
+
+.practice-done-text {
+  font-size: 12px;
+  line-height: 1.7;
+  color: var(--text-muted);
+}
+
+.practice-done-history {
+  margin-top: 6px;
+  font-size: 12px;
+  color: var(--text-muted);
+}
+
+.practice-done-history summary {
+  cursor: pointer;
+}
+
+.practice-done-history ul {
+  margin: 6px 0 0;
+  padding-left: 18px;
+  line-height: 1.7;
+}
+
+.practice-unlinked-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+  margin-top: 8px;
+}
+
+.practice-unlinked-select {
+  max-width: 260px;
+  padding: 6px 8px;
+  font-size: 12px;
+}
+
+.manual-selected-title {
+  margin: 10px 0 6px;
+  font-size: 13px;
+}
+
+.manual-selected-list {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin: 0 0 10px;
+  padding-left: 18px;
+}
+
+.manual-selected-list li {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  font-size: 13px;
+  line-height: 1.7;
+}
+
+.manual-selected-text {
+  flex: 1;
+  word-break: break-word;
+}
+
+.manual-remove {
+  flex: none;
+}
+
+.manual-question-list {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  max-height: 200px;
+  overflow-y: auto;
+}
+
+.manual-question-row {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  padding: 8px 10px;
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: 10px;
+}
+
+.manual-question-text {
+  flex: 1;
+  font-size: 12px;
+  line-height: 1.7;
+  word-break: break-word;
+}
+
 .growth-caution {
   margin: 14px 0 0;
   padding: 10px 12px;
@@ -2953,8 +3184,17 @@ body {
   .growth-filter-bar,
   .growth-actions,
   .direction-practice,
+  .practice-resume-actions,
   .manual-picker,
   .manual-actions,
+  .manual-remove,
+  .manual-question-row .btn,
+  .manual-selected-list .btn,
+  .practice-unlinked-select,
+  .practice-unlinked-row .btn,
+  .practice-done .btn,
+  .practice-done-history summary,
+  .practice-source-open,
   .msg-avatar {
     display: none !important;
   }

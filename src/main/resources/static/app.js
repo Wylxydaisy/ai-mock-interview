@@ -121,12 +121,15 @@
     practiceSourceWeakPoint: '',    // 原薄弱方向
     practiceSourceQuestion: '',     // 原 evidence.question
     practicePointTotal: 0,          // 手动选择时该考点题目总数
+    practiceSession: null,          // 当前复练会话（本地存储快照）
+    practiceSessionId: '',          // 当前复练会话 ID（防止内存对象丢失后无法写回）
     resumeText: '',                 // 面试准备：简历/项目文本（仅本地，不持久化）
     matchResult: null,              // 面试准备：各维度证据状态
     focusPlan: null,                // 面试准备：本轮重点考察方向
     prepJob: null,                  // 面试准备中的岗位
     liveReport: null,               // 本次面试生成的报告
     growth: null,                   // 成长报告聚合结果缓存（前端缓存，刷新才重拉）
+    historyFiles: [],               // 历史报告文件名缓存（判断原报告是否可打开）
     voiceSupported: false,
     voiceMode: false,               // false=纯文字，true=纯语音（仅内存，切题保留）
     voiceSubmitting: false,         // 语音回答自动提交中
@@ -848,6 +851,8 @@
     state.practiceSourceWeakPoint = preset ? asText(opts.practiceSourceWeakPoint, '') : '';
     state.practiceSourceQuestion = preset ? asText(opts.practiceSourceQuestion, '') : '';
     state.practicePointTotal = preset ? (Number(opts.practicePointTotal) || 0) : 0;
+    state.practiceSession = preset ? (opts.practiceSession || state.practiceSession) : null;
+    state.practiceSessionId = state.practiceSession ? state.practiceSession.sessionId : '';
     state.focusPlan = Array.isArray(opts.focusPlan) && opts.focusPlan.length ? opts.focusPlan : null;
     state.liveReport = null;
     state.busy = false;
@@ -879,7 +884,7 @@
 
     if (preset) {
       state.questions = preset;
-      state.index = 0;
+      state.index = Math.min(Math.max(Number(opts.startIndex) || 0, 0), preset.length - 1);
       renderQuestion();
       return;
     }
@@ -910,7 +915,8 @@
           questions: opts.questions,
           practicePoint: opts.practicePoint,
           practiceKind: opts.practiceKind,
-          focusPlan: opts.focusPlan
+          focusPlan: opts.focusPlan,
+          practiceSession: state.practiceSession
         });
       }));
     }
@@ -923,13 +929,37 @@
       el('progress').textContent = '';
       return;
     }
-    var answered = 0;
-    for (var i = 0; i < total; i++) {
+    var flags = Object.create(null);
+    var i;
+    for (i = 0; i < total; i++) {
       if (typeof state.answers[i] === 'string' && state.answers[i].trim()) {
-        answered += 1;
+        flags[i] = true;
       }
     }
-    el('progress').textContent = '第 ' + (state.index + 1) + ' / ' + total + ' 题 · 已答 ' + answered + ' 题';
+    // 刷新恢复：答案本身不落盘，已答状态来自 session.answeredIndexes（仅统计有效题目范围）
+    if (state.practiceSession && Array.isArray(state.practiceSession.answeredIndexes)) {
+      state.practiceSession.answeredIndexes.forEach(function (idx) {
+        if (typeof idx === 'number' && idx >= 0 && idx < total) {
+          flags[idx] = true;
+        }
+      });
+    }
+    var answered = Object.keys(flags).length;
+    var skipped = 0;
+    if (state.practiceSession && Array.isArray(state.practiceSession.skippedIndexes)) {
+      var skippedFlags = Object.create(null);
+      state.practiceSession.skippedIndexes.forEach(function (idx) {
+        if (typeof idx === 'number' && idx >= 0 && idx < total && !flags[idx]) {
+          skippedFlags[idx] = true;
+        }
+      });
+      skipped = Object.keys(skippedFlags).length;
+    }
+    var text = '第 ' + (state.index + 1) + ' / ' + total + ' 题 · 已答 ' + answered + ' 题';
+    if (state.practiceSession) {
+      text += ' · 已跳过 ' + skipped + ' 题 · 未作答 ' + (total - answered - skipped) + ' 题';
+    }
+    el('progress').textContent = text;
   }
 
   /** 专项复练提示条：只在复练时显示，普通面试隐藏 */
@@ -942,6 +972,7 @@
     if (!target) {
       banner.hidden = true;
       banner.textContent = '';
+      removePracticeSourceCard();
       return;
     }
     banner.hidden = false;
@@ -952,13 +983,105 @@
           : '已从该考点中选取 ' + count + ' 道题';
         banner.textContent = '手动选择考点复练 · ' + state.jobName + ' · 考点「' + target + '」· ' +
           selectedText + '（结束后仍会生成新的评估报告）';
+        renderPracticeSourceCard(banner);
         return;
       }
       banner.textContent = '历史薄弱点复练 · ' + state.jobName + ' · 考点「' + target + '」· 共 ' + count +
         ' 题（结束后仍会生成新的评估报告）';
+      renderPracticeSourceCard(banner);
       return;
     }
     banner.textContent = '专项复练 · 考点「' + target + '」· 共 ' + count + ' 题（结束后仍会生成新的评估报告）';
+    removePracticeSourceCard();
+  }
+
+  function removePracticeSourceCard() {
+    var old = document.querySelector('.practice-source-card');
+    if (old && old.parentNode) {
+      old.parentNode.removeChild(old);
+    }
+  }
+
+  function practiceSourceRow(parent, label, value) {
+    if (!value) {
+      return;
+    }
+    var row = document.createElement('div');
+    row.className = 'practice-source-row';
+    var name = document.createElement('span');
+    name.className = 'practice-source-label';
+    name.textContent = label;
+    var text = document.createElement('span');
+    text.className = 'practice-source-value';
+    text.textContent = value;
+    row.appendChild(name);
+    row.appendChild(text);
+    parent.appendChild(row);
+  }
+
+  /** 复练来源卡片：只展示来源字段与题目数，不展示答案 */
+  function renderPracticeSourceCard(banner) {
+    removePracticeSourceCard();
+    var session = state.practiceSession;
+    var texts = (session && Array.isArray(session.selectedQuestionTexts))
+      ? session.selectedQuestionTexts
+      : (state.practiceQuestionTexts || []);
+    var point = (session && session.practicePoint) || state.practicePoint;
+    var topic = (session && session.practiceTopic) || state.practiceTopic;
+    var weakPoint = (session && session.sourceWeakPoint) || state.practiceSourceWeakPoint;
+    var evidenceQuestion = (session && session.sourceEvidenceQuestion) || state.practiceSourceQuestion;
+    var sourceReport = (session && session.sourceReportId) || state.practiceSourceReportId;
+    var sourceTime = session && session.sourceReportCreatedAt ? formatSessionTime(session.sourceReportCreatedAt) : '';
+    var mode = (session && session.practiceSource) || state.practiceSource;
+
+    var card = document.createElement('div');
+    card.className = 'practice-source-card';
+
+    var head = document.createElement('div');
+    head.className = 'practice-source-head';
+    var title = document.createElement('strong');
+    title.textContent = '复练来源';
+    head.appendChild(title);
+    var countNode = document.createElement('span');
+    countNode.className = 'practice-source-count';
+    countNode.textContent = (texts.length || 0) + ' 题';
+    head.appendChild(countNode);
+    card.appendChild(head);
+
+    practiceSourceRow(card, '复练方式', mode === 'manual' ? '手动选择考点' : '自动匹配');
+    practiceSourceRow(card, '原薄弱点', weakPoint);
+    practiceSourceRow(card, '原证据题干', evidenceQuestion);
+    practiceSourceRow(card, '原报告', sourceTime ? (sourceReport + ' · ' + sourceTime) : sourceReport);
+    practiceSourceRow(card, '本次考点', topic && topic !== point ? (point + '（' + topic + '）') : point);
+
+    if (texts.length) {
+      var list = document.createElement('ol');
+      list.className = 'practice-source-list';
+      texts.slice(0, 5).forEach(function (text) {
+        var li = document.createElement('li');
+        li.textContent = text;
+        list.appendChild(li);
+      });
+      card.appendChild(list);
+      if (texts.length > 5) {
+        var more = document.createElement('p');
+        more.className = 'practice-source-more';
+        more.textContent = '另有 ' + (texts.length - 5) + ' 道题未展开。';
+        card.appendChild(more);
+      }
+    }
+
+    if (session && session.missingQuestionCount > 0) {
+      var missingRow = document.createElement('p');
+      missingRow.className = 'practice-source-missing';
+      missingRow.textContent = '原选择中有 ' + session.missingQuestionCount +
+        ' 道题在当前题库中不存在，已跳过。';
+      card.appendChild(missingRow);
+    }
+
+    if (banner && banner.parentNode) {
+      banner.parentNode.insertBefore(card, banner.nextSibling);
+    }
   }
 
   function renderQuestion() {
@@ -966,6 +1089,9 @@
     haltVoiceAnswer(); // 停止上一题的语音回答识别
     haltSpeech(); // 切题时停止上一题的播报，避免旧声音串到新题
     hideVoiceTranscript();
+    if (state.practiceSession) {
+      updatePracticeSession({ currentIndex: state.index });
+    }
     var q = state.questions[state.index] || {};
     updateProgress();
 
@@ -1300,6 +1426,19 @@
           setVoiceState('AI 没有额外追问，可点「下一题」继续。', '');
         }
       }
+      if (state.practiceSession) {
+        var answeredIndexes = Array.isArray(state.practiceSession.answeredIndexes)
+          ? state.practiceSession.answeredIndexes.slice()
+          : [];
+        if (answeredIndexes.indexOf(state.index) === -1) {
+          answeredIndexes.push(state.index);
+        }
+        updatePracticeSession({
+          currentIndex: state.index,
+          answeredIndexes: answeredIndexes,
+          answeredCount: answeredIndexes.length
+        });
+      }
       return true;
     } catch (err) {
       var code = err && err.code ? '（' + err.code + '）' : '';
@@ -1327,11 +1466,31 @@
     state.drafts[state.index] = el('answer-input').value;
   }
 
+  function markPracticeSkip(index) {
+    if (!state.practiceSession) {
+      return;
+    }
+    var answered = Array.isArray(state.practiceSession.answeredIndexes)
+      ? state.practiceSession.answeredIndexes
+      : [];
+    if (answered.indexOf(index) >= 0) {
+      return;
+    }
+    var skipped = Array.isArray(state.practiceSession.skippedIndexes)
+      ? state.practiceSession.skippedIndexes.slice()
+      : [];
+    if (skipped.indexOf(index) === -1) {
+      skipped.push(index);
+      updatePracticeSession({ skippedIndexes: skipped });
+    }
+  }
+
   function goPrev() {
     if (state.busy || state.index <= 0) {
       return;
     }
     saveCurrentQuestionState();
+    markPracticeSkip(state.index);
     haltVoice(); // 切换题目时停止识别，避免语音结果落到另一题
     state.index -= 1;
     renderQuestion();
@@ -1346,6 +1505,7 @@
     }
     saveCurrentQuestionState();
     keepTypedAnswer();
+    markPracticeSkip(state.index);
     haltVoice();
     state.index += 1;
     renderQuestion();
@@ -1372,6 +1532,8 @@
     state.practiceSourceWeakPoint = '';
     state.practiceSourceQuestion = '';
     state.practicePointTotal = 0;
+    state.practiceSession = null;
+    state.practiceSessionId = '';
     state.liveReport = null;
     state.busy = false;
 
@@ -2525,6 +2687,30 @@
       state.growth = null; // 新报告落盘后让成长报告缓存失效
       renderReport(state.liveReport, { source: 'live' });
       loadHistory();
+
+      // 复练会话完成：写回新报告关联（仅前端本地存储）
+      var finishedSessionId = state.practiceSession ? state.practiceSession.sessionId : state.practiceSessionId;
+      var finishedSession = finishedSessionId
+        ? (state.practiceSession && state.practiceSession.sessionId === finishedSessionId
+          ? state.practiceSession
+          : listPracticeSessions().filter(function (s) { return s.sessionId === finishedSessionId; })[0])
+        : null;
+      if (finishedSession && finishedSession.status !== 'completed') {
+        state.practiceSession = finishedSession;
+        var newReportId = asText(state.liveReport && state.liveReport.reportFile, '');
+        var newReportTime = newReportId ? parseReportTime(newReportId) : null;
+        updatePracticeSession({
+          status: 'completed',
+          newReportId: newReportId,
+          newReportCreatedAt: newReportTime ? newReportTime.toISOString() : isoNow(),
+          completedAt: isoNow(),
+          comparisonAvailable: true,
+          comparisonNote: '当前报告没有逐题分数，只比较作答状态、结论、命中知识和扣分理由'
+        });
+        // 完成后岗位页不再显示可点击的“继续上次复练”
+        refreshJobsResumeCard();
+      }
+
       if (state.practicePoint) {
         showToast('专项复练报告已生成：' + state.practicePoint);
       }
@@ -2536,10 +2722,42 @@
     }
   }
 
+  /** 报告生成后把当前复练会话标记为完成（幂等，可重复调用） */
+  function completePracticeSessionWithReport(report) {
+    var sessionId = state.practiceSession ? state.practiceSession.sessionId : state.practiceSessionId;
+    if (!sessionId) {
+      return;
+    }
+    var session = (state.practiceSession && state.practiceSession.sessionId === sessionId)
+      ? state.practiceSession
+      : listPracticeSessions().filter(function (s) { return s.sessionId === sessionId; })[0];
+    if (!session || session.status !== 'active') {
+      return;
+    }
+    var reportId = asText(report && report.reportFile, '');
+    var reportTime = reportId ? parseReportTime(reportId) : null;
+    session.status = 'completed';
+    session.newReportId = reportId || session.newReportId || null;
+    session.newReportCreatedAt = reportTime ? reportTime.toISOString() : isoNow();
+    session.completedAt = isoNow();
+    session.comparisonAvailable = true;
+    session.comparisonNote = '当前报告没有逐题分数，只比较作答状态、结论、命中知识和扣分理由';
+    session.updatedAt = isoNow();
+    savePracticeSession(session);
+    state.practiceSession = session;
+    state.practiceSessionId = sessionId;
+    refreshJobsResumeCard();
+  }
+
   function renderReport(raw, meta) {
     var report = (raw && typeof raw === 'object') ? raw : {};
     var info = meta || {};
     var token = ++reportRenderToken;
+
+    // 实时报告落盘后统一完成复练会话（即使 finish 流程里 state 出现异常也能写回）
+    if (info.source === 'live' && state.practiceKind === 'growth') {
+      completePracticeSessionWithReport(report);
+    }
     var root = el('report-root');
     root.textContent = '';
 
@@ -2696,10 +2914,26 @@
     // 逐题证据
     root.appendChild(evidenceSection(report.evidence, generalSuggestions));
 
-    // 复练前后对比：仅当本次面试由成长报告发起复练时展示（历史报告不展示）
-    var compareSectionNode = info.source === 'live' ? practiceCompareSection(report) : null;
-    if (compareSectionNode) {
-      root.appendChild(compareSectionNode);
+    // 复练来源与前后对比：live 用内存会话；history 尝试按新报告文件名关联本地会话
+    var showPracticePanels = false;
+    if (info.source === 'live') {
+      showPracticePanels = state.practiceKind === 'growth';
+    } else if (info.source === 'history') {
+      var linkedSession = findSessionByReport(info.file);
+      if (linkedSession) {
+        applyPracticeSessionToState(linkedSession);
+        showPracticePanels = true;
+      }
+    }
+    if (showPracticePanels) {
+      var practiceSourceNode = practiceSourcePanel();
+      if (practiceSourceNode) {
+        root.appendChild(practiceSourceNode);
+      }
+      var compareSectionNode = practiceCompareSection(report);
+      if (compareSectionNode) {
+        root.appendChild(compareSectionNode);
+      }
     }
 
     // 对比数据异步填充，token 变化后旧结果自动丢弃
@@ -3356,9 +3590,107 @@
     return isFinite(n) ? n : null;
   }
 
+  function practiceAnswerStateText(item) {
+    if (!item) {
+      return '未记录';
+    }
+    var state = scoreEvidenceState(item);
+    if (state === 'unanswered') {
+      return '未作答';
+    }
+    if (state === 'answered') {
+      var verdict = verdictTextOf(item.verdict);
+      return verdict ? '已作答（' + verdict + '）' : '已作答（结论未标注）';
+    }
+    return '未记录';
+  }
+
+  function applyPracticeSessionToState(session) {
+    if (!session) {
+      return;
+    }
+    state.practiceKind = 'growth';
+    state.practiceSource = asText(session.practiceSource, '');
+    state.practicePoint = asText(session.practicePoint, '');
+    state.practiceTopic = asText(session.practiceTopic, '');
+    state.practiceQuestionTexts = Array.isArray(session.selectedQuestionTexts)
+      ? session.selectedQuestionTexts.slice()
+      : [];
+    state.practiceSourceWeakPoint = asText(session.sourceWeakPoint, '');
+    state.practiceSourceQuestion = asText(session.sourceEvidenceQuestion, '');
+    state.practiceSourceReportId = asText(session.sourceReportId, '');
+    state.practicePointTotal = Array.isArray(session.selectedQuestions) ? session.selectedQuestions.length : 0;
+    state.practiceEvidence = session.sourceEvidenceQuestion ? {
+      reportFile: state.practiceSourceReportId,
+      weakPoint: state.practiceSourceWeakPoint,
+      question: state.practiceSourceQuestion,
+      verdict: '',
+      reason: '',
+      knowledge: ''
+    } : null;
+    state.practiceSession = session;
+    state.practiceSessionId = session.sessionId || '';
+  }
+
+  /** 新报告页「本次复练来源」 */
+  function practiceSourcePanel() {
+    var session = state.practiceSession;
+    var sessionLike = session || {
+      practiceSource: state.practiceSource,
+      sourceReportId: state.practiceSourceReportId,
+      sourceWeakPoint: state.practiceSourceWeakPoint,
+      sourceEvidenceQuestion: state.practiceSourceQuestion,
+      practicePoint: state.practicePoint,
+      practiceTopic: state.practiceTopic,
+      selectedQuestionTexts: state.practiceQuestionTexts,
+      completedAt: ''
+    };
+    if (!sessionLike.practicePoint && !sessionLike.sourceWeakPoint) {
+      return null;
+    }
+
+    var section = document.createElement('section');
+    section.className = 'panel practice-source-panel';
+    section.appendChild(panelTitle('本次复练来源'));
+
+    practiceSourceRow(section, '复练方式', sessionLike.practiceSource === 'manual' ? '手动选择考点' : '自动匹配');
+    practiceSourceRow(section, '原薄弱点', asText(sessionLike.sourceWeakPoint, ''));
+    practiceSourceRow(section, '原证据题干', asText(sessionLike.sourceEvidenceQuestion, ''));
+    practiceSourceRow(section, '原报告', asText(sessionLike.sourceReportId, '') ||
+      (sessionLike.sourceReportCreatedAt ? formatSessionTime(sessionLike.sourceReportCreatedAt) : ''));
+    practiceSourceRow(section, '本次考点', asText(sessionLike.practicePoint, ''));
+    practiceSourceRow(section, '复练题目数', String((sessionLike.selectedQuestionTexts || []).length));
+    practiceSourceRow(section, '完成时间', formatSessionTime(sessionLike.completedAt || sessionLike.updatedAt || ''));
+
+    var sourceId = asText(sessionLike.sourceReportId, '');
+    var available = !!sourceId &&
+      (!state.historyFiles.length || state.historyFiles.indexOf(sourceId) >= 0);
+    var viewBtn = document.createElement('button');
+    viewBtn.type = 'button';
+    viewBtn.className = 'btn btn-ghost btn-sm practice-source-open';
+    viewBtn.textContent = '查看原报告';
+    if (!available) {
+      viewBtn.disabled = true;
+      viewBtn.title = '原报告记录不可用';
+    } else {
+      viewBtn.addEventListener('click', function () {
+        openHistoryReport(sourceId, viewBtn);
+      });
+    }
+    section.appendChild(viewBtn);
+    if (!available) {
+      var miss = document.createElement('p');
+      miss.className = 'practice-source-missing';
+      miss.textContent = '原报告记录不可用（可能已被清理）。';
+      section.appendChild(miss);
+    }
+    return section;
+  }
+
+
   function practiceCompareStatus(source, after) {
     if (!after) {
-      return { key: 'unknown', text: '暂无法自动关联' };
+      return { key: 'unknown', text: '无法比较' };
     }
     if (scoreEvidenceState(after) === 'unanswered') {
       return { key: 'unanswered', text: '未作答' };
@@ -3367,11 +3699,16 @@
     if (v === 'pass') {
       return { key: 'improved', text: '改善' };
     }
-    if (v === 'partial' || v === 'fail') {
+    if (v === 'fail') {
+      var beforeVerdict = source ? asText(source.verdict, '').trim().toLowerCase() : '';
+      return beforeVerdict === 'pass'
+        ? { key: 'weak', text: '出现新问题' }
+        : { key: 'weak', text: '仍需加强' };
+    }
+    if (v === 'partial') {
       return { key: 'weak', text: '仍需加强' };
     }
-    var before = source ? asText(source.verdict, '').trim().toLowerCase() : '';
-    return { key: 'steady', text: before ? '持平（结论未标明）' : '持平' };
+    return { key: 'unknown', text: '无法比较（结论未标注）' };
   }
 
   function practiceCompareRow(label, value) {
@@ -3401,13 +3738,16 @@
 
     var section = document.createElement('section');
     section.className = 'panel practice-compare';
-    var compareTitle = state.practiceSourceWeakPoint ? '薄弱点复练前后对比' : '复练前后对比';
+    var compareTitle = state.practiceSourceWeakPoint
+      ? '薄弱点复练前后对比'
+      : (state.practicePoint ? '考点复练前后对比' : '复练前后对比');
     section.appendChild(panelTitle(compareTitle +
       (state.practicePoint ? '（' + state.practicePoint + '）' : '')));
 
     var note = document.createElement('p');
     note.className = 'practice-compare-note';
-    note.textContent = '报告未保存逐题分数与维度分数，以下仅对比结论、命中知识与理由，不展示分数变化。' +
+    note.textContent = '当前报告未记录逐题分数、维度权重和结构化得分，因此不展示具体分数变化；' +
+      '以下仅对比可识别的作答状态、结论、命中知识和扣分理由。' +
       (state.practiceSource === 'manual' ? '本次为手动选择考点复练。' : '');
     section.appendChild(note);
 
@@ -3423,13 +3763,13 @@
         return q === t || q.indexOf(t) >= 0 || t.indexOf(q) >= 0;
       });
     });
-    if (!matched.length && targets.length && evidence.length) {
-      // 兼容：新报告题干措辞不同，退回到本次报告的前几条证据
-      matched = evidence.slice(0, 3);
-    }
+    // 不做兜底：题干无法可靠对应时不生成“复练后题目”关联
+    var unmatched = !matched.length;
 
     var after = matched[0] || null;
-    var status = practiceCompareStatus(source, after);
+    var status = unmatched
+      ? { key: 'unknown', text: '无法比较' }
+      : practiceCompareStatus(source, after);
     var statusBadge = document.createElement('span');
     statusBadge.className = 'compare-status compare-status--' + status.key;
     statusBadge.textContent = status.text;
@@ -3457,10 +3797,11 @@
 
     if (source) {
       beforeCol.appendChild(practiceCompareRow('原薄弱方向', asText(source.weakPoint, '（未记录）')));
-      beforeCol.appendChild(practiceCompareRow('原题目', asText(source.question, '（未记录）')));
+      beforeCol.appendChild(practiceCompareRow('原题干/证据', asText(source.question, '（未记录）')));
+      beforeCol.appendChild(practiceCompareRow('原作答状态', practiceAnswerStateText(source)));
       beforeCol.appendChild(practiceCompareRow('原结论', verdictTextOf(source.verdict) || '（未标注）'));
-      beforeCol.appendChild(practiceCompareRow('扣分理由', asText(source.reason, '（未记录）')));
-      beforeCol.appendChild(practiceCompareRow('命中知识', asText(source.knowledge, '（未记录）')));
+      beforeCol.appendChild(practiceCompareRow('原扣分理由', asText(source.reason, '（未记录）')));
+      beforeCol.appendChild(practiceCompareRow('原命中知识', asText(source.knowledge, '（未记录）')));
       if (source.reportFile) {
         beforeCol.appendChild(practiceCompareRow('原报告', source.reportFile));
       }
@@ -3501,8 +3842,11 @@
           head.appendChild(ua);
         }
         card.appendChild(head);
-        card.appendChild(practiceCompareRow('理由', asText(item.reason, '（未记录）')));
-        card.appendChild(practiceCompareRow('命中知识', asText(item.knowledge, '（未记录）')));
+        card.appendChild(practiceCompareRow('复练作答状态', practiceAnswerStateText(item)));
+        card.appendChild(practiceCompareRow('复练理由', asText(item.reason, '（未记录）')));
+        card.appendChild(practiceCompareRow('复练命中知识', asText(item.knowledge, '（未记录）')));
+        var itemStatus = practiceCompareStatus(source, item);
+        card.appendChild(practiceCompareRow('变化状态', itemStatus.text));
         afterCol.appendChild(card);
       });
     } else {
@@ -3510,6 +3854,47 @@
     }
     grid.appendChild(afterCol);
     section.appendChild(grid);
+
+    if (unmatched && evidence.length) {
+      var unmatchedNote = document.createElement('p');
+      unmatchedNote.className = 'practice-compare-note';
+      unmatchedNote.textContent = '未找到可可靠对应的复练题目，因此不进行逐题关联；' +
+        '以下仅展示本次报告中可识别的复练结果（非逐题对应）。';
+      section.appendChild(unmatchedNote);
+
+      var summaryList = document.createElement('div');
+      summaryList.className = 'compare-col practice-compare-summary';
+      var summaryTitle = document.createElement('h4');
+      summaryTitle.className = 'compare-col-title';
+      summaryTitle.textContent = '本次报告证据（非逐题对应）';
+      summaryList.appendChild(summaryTitle);
+      evidence.slice(0, 3).forEach(function (item) {
+        var card = document.createElement('div');
+        card.className = 'compare-item';
+        var q = document.createElement('div');
+        q.className = 'compare-item-q';
+        q.textContent = asText(item.question, '（题干缺失）');
+        card.appendChild(q);
+        card.appendChild(practiceCompareRow('作答状态', practiceAnswerStateText(item)));
+        card.appendChild(practiceCompareRow('结论', verdictTextOf(item.verdict) || '（未标注）'));
+        card.appendChild(practiceCompareRow('理由', asText(item.reason, '（未记录）')));
+        card.appendChild(practiceCompareRow('命中知识', asText(item.knowledge, '（未记录）')));
+        summaryList.appendChild(card);
+      });
+      section.appendChild(summaryList);
+    }
+
+    if (source && after && !unmatched) {
+      var beforeQ = normalizeMatchText(source.question);
+      var afterQ = normalizeMatchText(after.question);
+      if (beforeQ && afterQ && beforeQ !== afterQ &&
+          beforeQ.indexOf(afterQ) < 0 && afterQ.indexOf(beforeQ) < 0) {
+        var diffNote = document.createElement('p');
+        diffNote.className = 'practice-compare-note';
+        diffNote.textContent = '同考点不同题：原题干与本次复练题干不同，按考点关联，不代表同一道题。';
+        section.appendChild(diffNote);
+      }
+    }
 
     if (!source) {
       var fallbackNote = document.createElement('p');
@@ -3764,6 +4149,7 @@
       var files = data && Array.isArray(data.reports)
         ? data.reports.filter(function (f) { return typeof f === 'string' && f.trim(); })
         : [];
+      state.historyFiles = files;
 
       box.textContent = '';
       if (!files.length) {
@@ -3778,6 +4164,21 @@
       box.textContent = '';
       box.appendChild(errorNode(err, loadHistory));
     }
+  }
+
+  async function loadReportFiles(force) {
+    if (!force && state.historyFiles.length) {
+      return state.historyFiles;
+    }
+    try {
+      var data = await apiFetch(ENDPOINTS.reports);
+      state.historyFiles = data && Array.isArray(data.reports)
+        ? data.reports.filter(function (f) { return typeof f === 'string' && f.trim(); })
+        : [];
+    } catch (err) {
+      // 列表加载失败时保留旧缓存，不阻塞成长报告
+    }
+    return state.historyFiles;
   }
 
   function historyButton(file) {
@@ -4049,6 +4450,234 @@
       visible.length + ' 份 · 更新于 ' + stamp;
   }
 
+  /* ===== 复练会话本地存储（最小字段：不含答案、语音、报告全文） ===== */
+  var PRACTICE_STORE_KEY = 'aiMockInterview.practiceSessions.v1';
+  var PRACTICE_STORE_LIMIT = 20;
+  var PRACTICE_ACTIVE_HOURS = 24;
+  var practiceStoreWarned = false;
+  var practiceStoreCorrupted = false;
+
+  function isoNow() {
+    return new Date().toISOString();
+  }
+
+  function practiceStoreRead() {
+    try {
+      var raw = window.localStorage.getItem(PRACTICE_STORE_KEY);
+      if (!raw) {
+        return { version: 1, sessions: [] };
+      }
+      var parsed = JSON.parse(raw);
+      if (!parsed || !Array.isArray(parsed.sessions)) {
+        throw new Error('bad shape');
+      }
+      return parsed;
+    } catch (err) {
+      practiceStoreCorrupted = true;
+      if (!practiceStoreWarned) {
+        practiceStoreWarned = true;
+        showToast('复练记录读取失败，已改用临时记录（不影响本次面试）。');
+      }
+      return { version: 1, sessions: [] };
+    }
+  }
+
+  function practiceStoreWrite(store) {
+    try {
+      var sessions = (store.sessions || []).filter(function (s) { return s && typeof s === 'object'; });
+      // 受保护记录：进行中的会话、已关联新报告的完成会话、当前会话
+      var protectedIds = Object.create(null);
+      sessions.forEach(function (s) {
+        if (s.status === 'active' || (s.status === 'completed' && s.newReportId)) {
+          protectedIds[s.sessionId] = true;
+        }
+      });
+      if (state.practiceSession && state.practiceSession.sessionId) {
+        protectedIds[state.practiceSession.sessionId] = true;
+      }
+
+      var keptIds = Object.create(null);
+      var protectedCount = 0;
+      sessions.forEach(function (s) {
+        if (protectedIds[s.sessionId]) {
+          keptIds[s.sessionId] = true;
+          protectedCount += 1;
+        }
+      });
+
+      // 受保护记录超过上限时不删除受保护记录，按需扩大上限（避免丢 active / 可用于对比的完成记录）
+      var limit = Math.max(PRACTICE_STORE_LIMIT, protectedCount);
+      var rest = sessions.filter(function (s) { return !protectedIds[s.sessionId]; });
+      var keepQuota = Math.max(0, limit - protectedCount);
+      if (keepQuota > 0) {
+        // 只从非保护记录中淘汰最旧记录，保留最新 keepQuota 条
+        rest.slice(-keepQuota).forEach(function (s) {
+          keptIds[s.sessionId] = true;
+        });
+      } else {
+        // keepQuota 为 0：受保护记录已达或超过上限。
+        // 为避免误删 active / 已关联报告 / 当前会话，暂不淘汰，直接保留全部记录；
+        // 这里刻意不走 slice(-0)（slice(-0) 等于 slice(0)，语义容易被误解）。
+        rest.forEach(function (s) {
+          keptIds[s.sessionId] = true;
+        });
+      }
+
+      var result = sessions.filter(function (s) { return keptIds[s.sessionId]; });
+      // 兜底：当前会话必须在写入结果中
+      if (state.practiceSession && state.practiceSession.sessionId &&
+          !keptIds[state.practiceSession.sessionId]) {
+        result.push(state.practiceSession);
+      }
+
+      window.localStorage.setItem(PRACTICE_STORE_KEY, JSON.stringify({ version: 1, sessions: result }));
+      return true;
+    } catch (err) {
+      if (!practiceStoreWarned) {
+        practiceStoreWarned = true;
+        showToast('复练记录保存失败（浏览器存储不可用）。');
+      }
+      return false;
+    }
+  }
+
+  function newPracticeSessionId() {
+    return 'practice-' + Date.now() + '-' + Math.random().toString(36).slice(2, 8);
+  }
+
+  /** 题干规范化：仅用于生成临时 ID 与匹配，不改变展示文本 */
+  function normalizeQuestionText(text) {
+    return asText(text, '')
+      .replace(/[\uFF01-\uFF5E]/g, function (ch) {
+        return String.fromCharCode(ch.charCodeAt(0) - 0xFEE0);
+      })
+      .replace(/\u3000/g, ' ')
+      .toLowerCase()
+      .replace(/\s+/g, ' ')
+      .trim()
+      .replace(/[，。！？、；：""''《》〈〉（）()【】\[\]{}<>·…—\-_,.!?;:'"`~@#$%^&*+=|\\/]/g, '');
+  }
+
+  function hashQuestionText(text) {
+    var s = normalizeQuestionText(text);
+    var h = 5381;
+    var i;
+    for (i = 0; i < s.length; i += 1) {
+      h = ((h << 5) + h + s.charCodeAt(i)) >>> 0;
+    }
+    return 'q-' + h.toString(36);
+  }
+
+  function questionStableId(q) {
+    var id = asText(q && (q.questionId || q.question_id || q.id || q.code), '');
+    return id || hashQuestionText(q && q.question);
+  }
+
+  /** 只保存题目可取得的字段，缺失一律空字符串 / null，不编造 */
+  function questionRecordOf(q, point) {
+    return {
+      questionId: questionStableId(q),
+      questionText: asText(q && q.question, ''),
+      point: asText(q && q.point, '') || asText(point, ''),
+      topic: asText(q && q.topic, ''),
+      category: asText(q && q.category, ''),
+      knowledge: asText(q && q.knowledge, ''),
+      difficulty: (q && q.difficulty !== undefined && q.difficulty !== null) ? String(q.difficulty) : null,
+      source: (q && q.source !== undefined && q.source !== null) ? String(q.source) : null
+    };
+  }
+
+  function savePracticeSession(session) {
+    if (!session) {
+      return null;
+    }
+    var store = practiceStoreRead();
+    var index = -1;
+    store.sessions.forEach(function (item, i) {
+      if (item && item.sessionId === session.sessionId) {
+        index = i;
+      }
+    });
+    if (index >= 0) {
+      store.sessions[index] = session;
+    } else {
+      store.sessions.push(session);
+    }
+    practiceStoreWrite(store);
+    state.practiceSession = session;
+    state.practiceSessionId = session.sessionId;
+    return session;
+  }
+
+  function updatePracticeSession(patch) {
+    if (!state.practiceSession) {
+      return null;
+    }
+    var session = state.practiceSession;
+    Object.keys(patch || {}).forEach(function (key) {
+      session[key] = patch[key];
+    });
+    session.updatedAt = isoNow();
+    return savePracticeSession(session);
+  }
+
+  function listPracticeSessions() {
+    return practiceStoreRead().sessions.filter(function (s) {
+      return s && typeof s === 'object' && typeof s.sessionId === 'string';
+    });
+  }
+
+  /** 未完成且时间未过期的复练会话（默认 24 小时内） */
+  function findActivePracticeSession() {
+    var now = Date.now();
+    var items = listPracticeSessions().filter(function (s) {
+      if (s.status !== 'active') {
+        return false;
+      }
+      var t = Date.parse(s.updatedAt || s.createdAt || '');
+      return isFinite(t) && (now - t) < PRACTICE_ACTIVE_HOURS * 3600 * 1000;
+    });
+    items.sort(function (a, b) {
+      return Date.parse(b.updatedAt || b.createdAt || '') - Date.parse(a.updatedAt || a.createdAt || '');
+    });
+    return items[0] || null;
+  }
+
+  /** 同一岗位 + 同一薄弱点的最近一次已完成复练 */
+  function findCompletedSession(job, weakPoint) {
+    var target = asText(weakPoint, '');
+    if (!target) {
+      return null;
+    }
+    var items = listPracticeSessions().filter(function (s) {
+      return s.status === 'completed' && s.job === job && s.sourceWeakPoint === target;
+    });
+    items.sort(function (a, b) {
+      return Date.parse(b.completedAt || b.updatedAt || '') - Date.parse(a.completedAt || a.updatedAt || '');
+    });
+    return items[0] || null;
+  }
+
+  function findSessionByReport(reportId) {
+    if (!reportId) {
+      return null;
+    }
+    var items = listPracticeSessions().filter(function (s) {
+      return s.status === 'completed' && s.newReportId === reportId;
+    });
+    return items[0] || null;
+  }
+
+  function formatSessionTime(value) {
+    var t = Date.parse(value || '');
+    if (!isFinite(t)) {
+      return '';
+    }
+    var d = new Date(t);
+    return d.getFullYear() + '-' + pad2(d.getMonth() + 1) + '-' + pad2(d.getDate()) +
+      ' ' + pad2(d.getHours()) + ':' + pad2(d.getMinutes());
+  }
+
   /* ===== 历史薄弱点定向复练（前端轻量闭环，不改后端接口） ===== */
   var GROWTH_PRACTICE_MAX_POINTS = 3;
   var GROWTH_PRACTICE_MAX_QUESTIONS = 5;
@@ -4315,6 +4944,44 @@
     var source = opts.source || (only && only.source) ||
       (practice.pointSources ? practice.pointSources[points[0]] : null) || null;
     var texts = questions.map(function (q) { return asText(q.question, '').trim(); }).filter(Boolean);
+    var records = questions.map(function (q) {
+      return questionRecordOf(q.ref, q.point || points[0]);
+    });
+    var sourceTime = source && source.reportFile ? parseReportTime(source.reportFile) : null;
+
+    var now = isoNow();
+    var session = {
+      sessionId: newPracticeSessionId(),
+      createdAt: now,
+      updatedAt: now,
+      status: 'active',
+      job: practice.job,
+      practiceKind: 'growth',
+      practiceSource: opts.manual ? 'manual' : 'auto',
+      sourceReportId: source ? asText(source.reportFile, '') : '',
+      sourceReportCreatedAt: sourceTime ? sourceTime.toISOString() : null,
+      sourceWeakPoint: asText(opts.weakPoint, '') || (source ? asText(source.weakPoint, '') : ''),
+      sourceEvidenceQuestion: source ? asText(source.question, '') : '',
+      sourceDirectionType: asText(opts.directionType, '') ||
+        ((source && source.weakPoint) ? 'weakpoint' : 'auto'),
+      practicePoint: points.join('、'),
+      practiceTopic: asText(opts.topic, '') || points[0],
+      selectedQuestions: records,
+      selectedQuestionTexts: texts,
+      originalSelectedQuestionTexts: texts.slice(),
+      missingQuestionCount: 0,
+      currentIndex: 0,
+      answeredIndexes: [],
+      skippedIndexes: [],
+      answeredCount: 0,
+      completedAt: null,
+      newReportId: null,
+      newReportCreatedAt: null,
+      comparisonAvailable: false,
+      comparisonNote: '当前报告没有逐题分数，只比较作答状态、结论、命中知识和扣分理由'
+    };
+    savePracticeSession(session);
+
     startInterview(
       { id: practice.job, name: JOB_NAME_FALLBACK[practice.job] || practice.job },
       {
@@ -4326,9 +4993,10 @@
         practiceQuestionTexts: texts,
         practiceEvidence: source,
         practiceSourceReportId: source ? asText(source.reportFile, '') : '',
-        practiceSourceWeakPoint: asText(opts.weakPoint, '') || (source ? asText(source.weakPoint, '') : ''),
+        practiceSourceWeakPoint: session.sourceWeakPoint,
         practiceSourceQuestion: source ? asText(source.question, '') : '',
-        practicePointTotal: opts.pointTotal || questions.length
+        practicePointTotal: opts.pointTotal || questions.length,
+        practiceSession: session
       }
     );
   }
@@ -4347,6 +5015,7 @@
     }
 
     try {
+      await loadReportFiles();
       var data = await fetchGrowthData(force);
       var filter = data.jobFilter || 'all';
       if (filter === 'java' || filter === 'web') {
@@ -4436,6 +5105,395 @@
     return section;
   }
 
+  /* ===== 复练会话恢复入口 ===== */
+  function completedSessionsFor(job, weakPoint) {
+    var target = asText(weakPoint, '');
+    if (!target) {
+      return [];
+    }
+    var items = listPracticeSessions().filter(function (s) {
+      return s.status === 'completed' && s.job === job && s.sourceWeakPoint === target;
+    });
+    items.sort(function (a, b) {
+      return Date.parse(b.completedAt || b.updatedAt || '') - Date.parse(a.completedAt || a.updatedAt || '');
+    });
+    return items;
+  }
+
+  function abandonPracticeSession(session) {
+    if (!session) {
+      return;
+    }
+    var latest = listPracticeSessions().filter(function (s) {
+      return s.sessionId === session.sessionId;
+    })[0] || session;
+    latest.status = 'abandoned';
+    latest.updatedAt = isoNow();
+    savePracticeSession(latest);
+    if (state.practiceSession && state.practiceSession.sessionId === latest.sessionId) {
+      state.practiceSession = null;
+      state.practiceSessionId = '';
+    }
+    refreshJobsResumeCard();
+    if (state.growth) {
+      renderGrowth(state.growth);
+    }
+  }
+
+  /** 岗位页恢复卡片：按最新 localStorage 重建，放弃 / 完成 / 关联后立即刷新 */
+  function refreshJobsResumeCard() {
+    var jobsView = el('view-jobs');
+    if (!jobsView) {
+      return;
+    }
+    var host = jobsView.querySelector('.practice-resume-host');
+    if (!host) {
+      host = document.createElement('div');
+      host.className = 'practice-resume-host';
+      jobsView.insertBefore(host, jobsView.firstChild);
+    }
+    host.textContent = '';
+
+    if (practiceStoreCorrupted) {
+      var storeWarn = document.createElement('p');
+      storeWarn.className = 'practice-store-warn';
+      storeWarn.textContent = '复练记录读取失败（本地存储内容损坏），已改用临时记录；不影响本次面试与成长报告。';
+      host.appendChild(storeWarn);
+    }
+
+    var active = findActivePracticeSession();
+    if (active) {
+      host.appendChild(practiceResumePanel(active));
+    }
+  }
+
+  async function resumePracticeSession(session) {
+    if (!session || !session.sessionId) {
+      showToast('复练记录无效，无法继续。');
+      return false;
+    }
+    // 以最新 localStorage 为准，避免使用页面内存中的过期对象
+    var latest = listPracticeSessions().filter(function (s) {
+      return s.sessionId === session.sessionId;
+    })[0] || null;
+    if (!latest) {
+      showToast('复练记录不存在或已被清理。');
+      refreshJobsResumeCard();
+      return false;
+    }
+    if (latest.status !== 'active') {
+      showToast('该复练已结束或已放弃，不能继续。');
+      refreshJobsResumeCard();
+      if (state.growth) {
+        renderGrowth(state.growth);
+      }
+      return false;
+    }
+    var updatedAt = Date.parse(latest.updatedAt || latest.createdAt || '');
+    if (!isFinite(updatedAt) || (Date.now() - updatedAt) > PRACTICE_ACTIVE_HOURS * 3600 * 1000) {
+      latest.status = 'abandoned';
+      latest.updatedAt = isoNow();
+      savePracticeSession(latest);
+      showToast('该复练已超过可恢复时间，已标记为放弃。');
+      refreshJobsResumeCard();
+      if (state.growth) {
+        renderGrowth(state.growth);
+      }
+      return false;
+    }
+
+    var job = asText(latest.job, '');
+    if (job !== 'java' && job !== 'web') {
+      showToast('复练记录的岗位不可用，请重新开始。');
+      return false;
+    }
+    var bank;
+    try {
+      bank = await loadJobQuestions(job);
+    } catch (err) {
+      showToast('题库加载失败，暂无法继续上次复练。');
+      return false;
+    }
+    var byText = Object.create(null);
+    bank.forEach(function (q) {
+      var key = normalizeQuestionText(q.question);
+      if (key && !byText[key]) {
+        byText[key] = q;
+      }
+    });
+
+    var originalTexts = Array.isArray(latest.selectedQuestionTexts) ? latest.selectedQuestionTexts.slice() : [];
+    var questions = [];
+    originalTexts.forEach(function (text) {
+      var hit = byText[normalizeQuestionText(text)];
+      if (hit) {
+        questions.push(hit);
+      }
+    });
+    var missingCount = originalTexts.length - questions.length;
+    if (!questions.length) {
+      showToast('原选择题目在当前题库中不存在，无法恢复；请重新选择考点。');
+      if (state.growth) {
+        renderGrowth(state.growth);
+      }
+      return false;
+    }
+    if (missingCount > 0) {
+      showToast('原选择中有 ' + missingCount + ' 道题在当前题库中不存在，已跳过。');
+    }
+
+    // 有效题目写回 session，保证来源卡片、进度与面试题数一致
+    var validRecords = questions.map(function (q) {
+      return questionRecordOf(q, latest.practicePoint);
+    });
+    var maxIndex = questions.length - 1;
+    var answeredIndexes = (Array.isArray(latest.answeredIndexes) ? latest.answeredIndexes : [])
+      .filter(function (idx) { return typeof idx === 'number' && idx >= 0 && idx <= maxIndex; });
+    var skippedIndexes = (Array.isArray(latest.skippedIndexes) ? latest.skippedIndexes : [])
+      .filter(function (idx) {
+        return typeof idx === 'number' && idx >= 0 && idx <= maxIndex &&
+          answeredIndexes.indexOf(idx) === -1;
+      });
+    var restoredIndex = Math.min(Math.max(Number(latest.currentIndex) || 0, 0), maxIndex);
+
+    // 刷新后内存里没有当前会话，直接写回最新对象并挂到 state，避免 updatePracticeSession 空转
+    latest.selectedQuestions = validRecords;
+    latest.selectedQuestionTexts = validRecords.map(function (r) { return r.questionText; });
+    latest.originalSelectedQuestionTexts = originalTexts;
+    latest.missingQuestionCount = missingCount;
+    latest.currentIndex = restoredIndex;
+    latest.answeredIndexes = answeredIndexes;
+    latest.skippedIndexes = skippedIndexes;
+    latest.answeredCount = answeredIndexes.length;
+    latest.updatedAt = isoNow();
+    savePracticeSession(latest);
+
+    startInterview(
+      { id: job, name: JOB_NAME_FALLBACK[job] || job },
+      {
+        questions: questions,
+        practicePoint: latest.practicePoint,
+        practiceKind: 'growth',
+        practiceSource: latest.practiceSource,
+        practiceTopic: latest.practiceTopic,
+        practiceQuestionTexts: validRecords.map(function (r) { return r.questionText; }),
+        practiceEvidence: latest.sourceEvidenceQuestion ? {
+          reportFile: latest.sourceReportId,
+          weakPoint: latest.sourceWeakPoint,
+          question: latest.sourceEvidenceQuestion,
+          verdict: '',
+          reason: '',
+          knowledge: ''
+        } : null,
+        practiceSourceReportId: latest.sourceReportId,
+        practiceSourceWeakPoint: latest.sourceWeakPoint,
+        practiceSourceQuestion: latest.sourceEvidenceQuestion,
+        practicePointTotal: validRecords.length,
+        practiceSession: state.practiceSession,
+        startIndex: restoredIndex
+      }
+    );
+    return true;
+  }
+
+  function practiceResumePanel(session) {
+    var section = document.createElement('section');
+    section.className = 'panel practice-resume';
+
+    var head = document.createElement('div');
+    head.className = 'practice-resume-head';
+    var title = document.createElement('strong');
+    title.textContent = '继续上次复练';
+    head.appendChild(title);
+    var time = document.createElement('span');
+    time.className = 'practice-resume-time';
+    time.textContent = formatSessionTime(session.updatedAt || session.createdAt);
+    head.appendChild(time);
+    section.appendChild(head);
+
+    var text = document.createElement('p');
+    text.className = 'practice-resume-text';
+    text.textContent = (JOB_NAME_FALLBACK[session.job] || session.job || '未知岗位') +
+      ' · 考点「' + asText(session.practicePoint, '未记录') + '」· ' +
+      ((session.selectedQuestionTexts || []).length) + ' 题';
+    section.appendChild(text);
+
+    if (session.missingQuestionCount > 0) {
+      var missingNote = document.createElement('p');
+      missingNote.className = 'practice-resume-warn';
+      missingNote.textContent = '原选择中有 ' + session.missingQuestionCount +
+        ' 道题在当前题库中不存在，已跳过。';
+      section.appendChild(missingNote);
+    }
+
+    // 题库已缓存时先判断可恢复题数；全部缺失则禁用恢复入口
+    var cachedBank = jobQuestionsCache[session.job] || [];
+    var matchable = null;
+    if (cachedBank.length) {
+      var cachedTexts = Object.create(null);
+      cachedBank.forEach(function (q) {
+        var key = normalizeQuestionText(q.question);
+        if (key) {
+          cachedTexts[key] = true;
+        }
+      });
+      matchable = (session.selectedQuestionTexts || []).filter(function (t) {
+        return cachedTexts[normalizeQuestionText(t)];
+      }).length;
+    }
+
+    var filter = state.growth ? state.growth.jobFilter : 'all';
+    if (filter !== 'all' && filter !== session.job) {
+      var warn = document.createElement('p');
+      warn.className = 'practice-resume-warn';
+      warn.textContent = '该复练属于「' + (JOB_NAME_FALLBACK[session.job] || session.job) +
+        '」岗位，继续后会切换到该岗位题库。';
+      section.appendChild(warn);
+    }
+
+    var actions = document.createElement('div');
+    actions.className = 'practice-resume-actions';
+
+    var resumeBtn = document.createElement('button');
+    resumeBtn.type = 'button';
+    resumeBtn.className = 'btn btn-primary btn-sm';
+    resumeBtn.textContent = '继续复练';
+    if (matchable === 0) {
+      resumeBtn.disabled = true;
+      resumeBtn.title = '原选择题目在当前题库中不存在，请重新选择考点';
+      var blocked = document.createElement('p');
+      blocked.className = 'practice-resume-warn';
+      blocked.textContent = '原选择题目在当前题库中不存在，无法继续；请重新选择考点。';
+      section.appendChild(blocked);
+    } else {
+      resumeBtn.addEventListener('click', function () {
+        resumeBtn.disabled = true;
+        resumePracticeSession(session).catch(function () {
+          resumeBtn.disabled = false;
+        });
+      });
+    }
+    actions.appendChild(resumeBtn);
+
+    var abandonBtn = document.createElement('button');
+    abandonBtn.type = 'button';
+    abandonBtn.className = 'btn btn-ghost btn-sm';
+    abandonBtn.textContent = '放弃复练';
+    abandonBtn.addEventListener('click', function () {
+      abandonPracticeSession(session);
+    });
+    actions.appendChild(abandonBtn);
+    section.appendChild(actions);
+
+    return section;
+  }
+
+  function unlinkedPracticePanel() {
+    var items = listPracticeSessions().filter(function (s) {
+      return s.status === 'completed' && !s.newReportId;
+    });
+    if (!items.length) {
+      return null;
+    }
+    var section = document.createElement('section');
+    section.className = 'panel practice-unlinked';
+    section.appendChild(panelTitle('关联复练报告'));
+
+    var desc = document.createElement('p');
+    desc.className = 'practice-resume-text';
+    desc.textContent = '有 ' + items.length + ' 次复练已完成，但尚未关联到新报告。请选择对应报告完成关联。';
+    section.appendChild(desc);
+
+    // 已被其他 session 关联的报告不能再被重复关联
+    var usedReports = Object.create(null);
+    listPracticeSessions().forEach(function (s) {
+      if (s.newReportId) {
+        usedReports[s.newReportId] = s.sessionId;
+      }
+    });
+    var files = state.historyFiles.filter(function (file) {
+      return !usedReports[file];
+    }).slice(0, 20);
+
+    items.slice(0, 3).forEach(function (session) {
+      var row = document.createElement('div');
+      row.className = 'practice-unlinked-row';
+
+      var text = document.createElement('span');
+      text.className = 'practice-done-text';
+      text.textContent = formatSessionTime(session.completedAt) + ' · ' +
+        asText(session.practicePoint, '未记录');
+      row.appendChild(text);
+
+      var select = document.createElement('select');
+      select.className = 'manual-search practice-unlinked-select';
+      files.forEach(function (file) {
+        var option = document.createElement('option');
+        option.value = file;
+        option.textContent = file;
+        select.appendChild(option);
+      });
+      row.appendChild(select);
+
+      var btn = document.createElement('button');
+      btn.type = 'button';
+      btn.className = 'btn btn-ghost btn-sm';
+      btn.textContent = '关联';
+      if (!files.length) {
+        btn.disabled = true;
+        btn.title = '暂无可关联报告（可能已被其他复练关联）';
+        var blocked = document.createElement('span');
+        blocked.className = 'practice-done-text';
+        blocked.textContent = '暂无可关联报告（可能已被其他复练关联）。';
+        row.appendChild(blocked);
+      } else {
+        btn.addEventListener('click', function () {
+          var chosen = select.value;
+          if (!chosen) {
+            return;
+          }
+          // 以最新存储为准，避免并发/重复关联
+          var latest = listPracticeSessions().filter(function (s) {
+            return s.sessionId === session.sessionId;
+          })[0] || null;
+          if (!latest) {
+            showToast('该复练记录已被清理，无法关联。');
+            return;
+          }
+          if (latest.newReportId === chosen) {
+            showToast('该报告已关联，无需重复操作。');
+            return;
+          }
+          var occupied = listPracticeSessions().some(function (s) {
+            return s.sessionId !== latest.sessionId && s.newReportId === chosen;
+          });
+          if (occupied) {
+            showToast('该报告已被另一次复练关联，请选择其他报告。');
+            if (state.growth) {
+              renderGrowth(state.growth);
+            }
+            return;
+          }
+          var t = parseReportTime(chosen);
+          latest.status = 'completed';
+          latest.completedAt = latest.completedAt || isoNow();
+          latest.newReportId = chosen;
+          latest.newReportCreatedAt = t ? t.toISOString() : isoNow();
+          latest.updatedAt = isoNow();
+          savePracticeSession(latest);
+          showToast('已关联复练报告：' + chosen);
+          refreshJobsResumeCard();
+          if (state.growth) {
+            renderGrowth(state.growth);
+          }
+        });
+      }
+      row.appendChild(btn);
+      section.appendChild(row);
+    });
+    return section;
+  }
+
   function renderGrowth(data) {
     var root = el('growth-root');
     root.textContent = '';
@@ -4452,6 +5510,15 @@
     };
 
     root.appendChild(growthFilterBar(filter, allReports, visible));
+
+    var activeSession = findActivePracticeSession();
+    if (activeSession) {
+      root.appendChild(practiceResumePanel(activeSession));
+    }
+    var unlinkedPanel = unlinkedPracticePanel();
+    if (unlinkedPanel) {
+      root.appendChild(unlinkedPanel);
+    }
 
     if (!allReports.length) {
       root.appendChild(growthEmptyPanel(filteredData, { filter: filter, allCount: 0 }));
@@ -5204,53 +6271,118 @@
     var groups = groupBankByPoint(bank);
     var selectedPoint = '';
 
+    var selected = [];
+
     function renderPreview() {
       preview.textContent = '';
       var qs = groups.get(selectedPoint) || [];
       if (!qs.length) {
         return;
       }
-      var picked = qs.slice(0, GROWTH_PRACTICE_MAX_QUESTIONS);
       var note = document.createElement('p');
       note.className = 'manual-preview-note';
-      note.textContent = '考点「' + selectedPoint + '」共 ' + qs.length + ' 题' +
-        (qs.length > picked.length ? '，按现有规则选取前 ' + picked.length + ' 道' : '') + '。';
+      note.textContent = '考点「' + selectedPoint + '」共 ' + qs.length + ' 题，最多选取 ' +
+        GROWTH_PRACTICE_MAX_QUESTIONS + ' 道；可在下方已选列表中移除。';
       preview.appendChild(note);
 
-      var ol = document.createElement('ol');
-      ol.className = 'manual-preview-list';
-      picked.forEach(function (q) {
-        var li = document.createElement('li');
-        li.textContent = asText(q.question, '（题干缺失）');
-        ol.appendChild(li);
-      });
-      preview.appendChild(ol);
+      var selectedTitle = document.createElement('h4');
+      selectedTitle.className = 'manual-selected-title';
+      selectedTitle.textContent = '已选题目（' + selected.length + '/' + GROWTH_PRACTICE_MAX_QUESTIONS + '）';
+      preview.appendChild(selectedTitle);
+
+      if (selected.length) {
+        var selectedList = document.createElement('ol');
+        selectedList.className = 'manual-selected-list';
+        selected.forEach(function (q, index) {
+          var li = document.createElement('li');
+          var text = document.createElement('span');
+          text.className = 'manual-selected-text';
+          text.textContent = asText(q.question, '（题干缺失）');
+          li.appendChild(text);
+          var remove = document.createElement('button');
+          remove.type = 'button';
+          remove.className = 'btn btn-ghost btn-sm manual-remove';
+          remove.textContent = '移除';
+          remove.addEventListener('click', function () {
+            selected.splice(index, 1);
+            renderPreview();
+          });
+          li.appendChild(remove);
+          selectedList.appendChild(li);
+        });
+        preview.appendChild(selectedList);
+      } else {
+        var emptySelected = document.createElement('p');
+        emptySelected.className = 'manual-status';
+        emptySelected.textContent = '还没有选择题目，请从下方题目列表加入。';
+        preview.appendChild(emptySelected);
+      }
+
+      var rest = qs.filter(function (q) { return selected.indexOf(q) === -1; });
+      if (rest.length) {
+        var restTitle = document.createElement('h4');
+        restTitle.className = 'manual-selected-title';
+        restTitle.textContent = '考点内其他题目';
+        preview.appendChild(restTitle);
+
+        var restList = document.createElement('div');
+        restList.className = 'manual-question-list';
+        rest.forEach(function (q) {
+          var row = document.createElement('div');
+          row.className = 'manual-question-row';
+          var text = document.createElement('span');
+          text.className = 'manual-question-text';
+          text.textContent = asText(q.question, '（题干缺失）');
+          row.appendChild(text);
+          var add = document.createElement('button');
+          add.type = 'button';
+          add.className = 'btn btn-ghost btn-sm';
+          add.textContent = '加入';
+          if (selected.length >= GROWTH_PRACTICE_MAX_QUESTIONS) {
+            add.disabled = true;
+            add.title = '最多选择 ' + GROWTH_PRACTICE_MAX_QUESTIONS + ' 道题';
+          } else {
+            add.addEventListener('click', function () {
+              selected.push(q);
+              renderPreview();
+            });
+          }
+          row.appendChild(add);
+          restList.appendChild(row);
+        });
+        preview.appendChild(restList);
+      }
 
       var actions = document.createElement('div');
       actions.className = 'manual-actions';
       var go = document.createElement('button');
       go.type = 'button';
       go.className = 'btn btn-primary btn-sm';
-      go.textContent = '开始定向复练（' + picked.length + ' 题）';
-      go.addEventListener('click', function () {
-        var questions = picked.map(function (q) {
-          return { question: asText(q.question, '').trim(), point: selectedPoint, ref: q };
-        }).filter(function (q) { return q.question; });
-        if (!questions.length) {
-          return;
-        }
-        startGrowthPractice(
-          { job: job, points: [selectedPoint], questions: questions, pointSources: Object.create(null) },
-          { points: [selectedPoint], questions: questions, source: sourceEvidence || null },
-          {
-            manual: true,
-            weakPoint: weakPoint,
-            topic: selectedPoint,
-            pointTotal: qs.length,
-            source: sourceEvidence || null
+      go.textContent = '开始定向复练（' + selected.length + ' 题）';
+      if (!selected.length) {
+        go.disabled = true;
+      } else {
+        go.addEventListener('click', function () {
+          var questions = selected.map(function (q) {
+            return { question: asText(q.question, '').trim(), point: selectedPoint, ref: q };
+          }).filter(function (q) { return q.question; });
+          if (!questions.length) {
+            return;
           }
-        );
-      });
+          startGrowthPractice(
+            { job: job, points: [selectedPoint], questions: questions, pointSources: Object.create(null) },
+            { points: [selectedPoint], questions: questions, source: sourceEvidence || null },
+            {
+              manual: true,
+              weakPoint: weakPoint,
+              topic: selectedPoint,
+              pointTotal: qs.length,
+              source: sourceEvidence || null,
+              directionType: 'weakpoint'
+            }
+          );
+        });
+      }
       actions.appendChild(go);
       preview.appendChild(actions);
     }
@@ -5294,6 +6426,7 @@
         btn.appendChild(count);
         btn.addEventListener('click', function () {
           selectedPoint = point;
+          selected = (groups.get(point) || []).slice(0, GROWTH_PRACTICE_MAX_QUESTIONS);
           Array.prototype.forEach.call(list.children, function (child) {
             child.classList.toggle('is-active', child === btn);
           });
@@ -5472,6 +6605,73 @@
 
       li.appendChild(actionRow);
 
+      // 已完成复练记录（同一岗位 + 同一薄弱点，仅展示最近一次）
+      if (item.kind === 'weakpoint' && (jobKey === 'java' || jobKey === 'web')) {
+        var doneSessions = completedSessionsFor(jobKey, item.title);
+        if (doneSessions.length) {
+          var latestDone = doneSessions[0];
+          var doneBox = document.createElement('div');
+          doneBox.className = 'practice-done';
+
+          var doneText = document.createElement('span');
+          doneText.className = 'practice-done-text';
+          doneText.textContent = '最近复练：' + formatSessionTime(latestDone.completedAt) +
+            ' · 考点「' + asText(latestDone.practicePoint, '未记录') + '」· ' +
+            ((latestDone.selectedQuestionTexts || []).length) + ' 题';
+          doneBox.appendChild(doneText);
+
+          var reportAvailable = !!latestDone.newReportId &&
+            (!state.historyFiles.length || state.historyFiles.indexOf(latestDone.newReportId) >= 0);
+
+          var viewBtn = document.createElement('button');
+          viewBtn.type = 'button';
+          viewBtn.className = 'btn btn-ghost btn-sm';
+          viewBtn.textContent = '查看复练报告';
+          if (reportAvailable) {
+            viewBtn.addEventListener('click', function () {
+              openHistoryReport(latestDone.newReportId, viewBtn);
+            });
+          } else {
+            viewBtn.disabled = true;
+            viewBtn.title = '复练报告记录不可用';
+          }
+          doneBox.appendChild(viewBtn);
+
+          var compareBtn = document.createElement('button');
+          compareBtn.type = 'button';
+          compareBtn.className = 'btn btn-ghost btn-sm';
+          compareBtn.textContent = '查看对比结果';
+          if (reportAvailable) {
+            compareBtn.addEventListener('click', function () {
+              openHistoryReport(latestDone.newReportId, compareBtn);
+            });
+          } else {
+            compareBtn.disabled = true;
+            compareBtn.title = '复练报告记录不可用';
+          }
+          doneBox.appendChild(compareBtn);
+          li.appendChild(doneBox);
+
+          if (doneSessions.length > 1) {
+            var doneHistory = document.createElement('details');
+            doneHistory.className = 'practice-done-history';
+            var summary = document.createElement('summary');
+            summary.textContent = '查看历史复练记录（' + doneSessions.length + '）';
+            doneHistory.appendChild(summary);
+            var ul = document.createElement('ul');
+            doneSessions.forEach(function (s) {
+              var item = document.createElement('li');
+              item.textContent = formatSessionTime(s.completedAt) + ' · ' +
+                asText(s.practicePoint, '未记录') + ' · ' +
+                ((s.selectedQuestionTexts || []).length) + ' 题';
+              ul.appendChild(item);
+            });
+            doneHistory.appendChild(ul);
+            li.appendChild(doneHistory);
+          }
+        }
+      }
+
       list.appendChild(li);
     });
     section.appendChild(list);
@@ -5528,6 +6728,9 @@
       });
     }
     applyTheme(storedTheme() || 'light');
+
+    // 刷新后：岗位页按最新 localStorage 重建未完成复练入口（不自动开始）
+    refreshJobsResumeCard();
 
     el('btn-submit').addEventListener('click', submitAnswer);
     el('btn-prev').addEventListener('click', goPrev);
