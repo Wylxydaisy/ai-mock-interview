@@ -182,8 +182,9 @@
 | `weaknesses` | 不足之处 | 报告页列表 |
 | `suggestions` | 改进建议 | 报告页列表 |
 | `evidence` | 评分依据（可追溯） | 展示"引用了哪句回答、为什么扣分、命中哪条知识" |
-| `mode` | `demo` 或 `real` | 当前是演示模式还是真实 AI |
+| `mode` | `demo`、`real` 或 `fallback` | 当前是演示模式、真实 AI 评分或本地规则兜底 |
 | `reportFile` | 落盘文件名 | 后端已把这份报告存到 `data/reports/`，前端一般不用管 |
+| `fallbackReason` | fallback 原因对象，仅 `mode=fallback` 时返回 | `type` 区分 `model_output_invalid`（模型已返回但格式校验失败）、`ai_call_failed`（模型调用失败）、`report_processing_failed`（模型返回并通过校验，但报告后续处理失败）；`message` 为最后一次失败的简要原因。旧报告可能没有此字段 |
 
 **scores 的四个 key 是英文，前端显示时映射成中文标签：**
 
