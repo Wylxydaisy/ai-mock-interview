@@ -3624,25 +3624,98 @@
     return !/^(无|未评估|无命中|（无命中）|\(无命中\)|空|暂无)$/.test(t);
   }
 
-  /** 历史 evidence.question 与题库题干反查：先精确 trim，再包含匹配 */
-  function matchQuestionPoint(bank, questionText) {
+  /**
+   * 薄弱方向关键词 → 题库关键词规则。
+   * evidence 命中任一“方向词”后，题库题干必须同时命中每组 bank 词之一，才算可靠匹配；
+   * 规则是白名单式的，不会因为单个常见词就误匹配。
+   */
+  var PRACTICE_KEYWORD_RULES = [
+    {
+      // “HashMap 扩容机制 / 哈希表扩容 / 扩容机制”归并为同一核心考点
+      evidence: ['扩容机制', '哈希表扩容', 'hashmap扩容', 'rehash', 'resize', '扩容'],
+      bank: [['扩容'], ['hashmap', '哈希表', '哈希']]
+    },
+    {
+      evidence: ['哈希冲突', 'hash冲突', '散列冲突'],
+      bank: [['冲突'], ['hashmap', '哈希表', '哈希']]
+    },
+    {
+      evidence: ['事件循环', 'eventloop', '微任务', '宏任务'],
+      bank: [['事件循环']]
+    }
+  ];
+
+  /** 匹配用归一化：去空白、标点、括号、引号，统一小写 */
+  function normalizeMatchText(text) {
+    return asText(text, '')
+      .toLowerCase()
+      .replace(/[\s\u3000]/g, '')
+      .replace(/[，。！？、；：""''《》〈〉（）()【】\[\]{}<>·…—\-_,.!?;:'"`~@#$%^&*+=|\\/]/g, '');
+  }
+
+  /** 历史 evidence.question 与题库题干反查：精确 → 包含 → 明确关键词规则 */
+  function matchQuestionPoint(bank, questionText, weakPointText) {
     var target = asText(questionText, '').trim();
-    if (!target) {
+    var targetNorm = normalizeMatchText(target);
+    var weakNorm = normalizeMatchText(weakPointText);
+    if (!targetNorm && !weakNorm) {
       return null;
     }
+
     var i;
+    // 1) 精确（trim 后逐字相等）
     for (i = 0; i < bank.length; i += 1) {
-      if (bank[i].question === target) {
+      if (target && bank[i].question === target) {
         return bank[i];
       }
     }
-    for (i = 0; i < bank.length; i += 1) {
-      var text = bank[i].question;
-      if (text.indexOf(target) >= 0 || target.indexOf(text) >= 0) {
-        return bank[i];
+    // 2) 归一化后相等 / 互相包含
+    if (targetNorm) {
+      for (i = 0; i < bank.length; i += 1) {
+        if (bank[i].norm === targetNorm) {
+          return bank[i];
+        }
+      }
+      for (i = 0; i < bank.length; i += 1) {
+        if (bank[i].norm.indexOf(targetNorm) >= 0 || targetNorm.indexOf(bank[i].norm) >= 0) {
+          return bank[i];
+        }
       }
     }
-    return null;
+
+    // 3) 明确关键词规则：方向词 + 题库关键词双重命中
+    var signature = targetNorm + '|' + weakNorm;
+    var best = null;
+    var bestScore = 0;
+    PRACTICE_KEYWORD_RULES.forEach(function (rule) {
+      var hitTerm = '';
+      rule.evidence.forEach(function (term) {
+        var normTerm = normalizeMatchText(term);
+        if (normTerm && signature.indexOf(normTerm) >= 0 && normTerm.length > hitTerm.length) {
+          hitTerm = normTerm;
+        }
+      });
+      if (!hitTerm) {
+        return;
+      }
+      bank.forEach(function (item) {
+        var allGroupsHit = rule.bank.every(function (group) {
+          return group.some(function (term) {
+            return item.norm.indexOf(normalizeMatchText(term)) >= 0;
+          });
+        });
+        if (!allGroupsHit) {
+          return;
+        }
+        // 方向词越长越具体，优先级越高
+        var score = hitTerm.length;
+        if (score > bestScore) {
+          best = item;
+          bestScore = score;
+        }
+      });
+    });
+    return best;
   }
 
   /** 按筛选后的报告聚合历史薄弱点 → 题库考点 → 复练题集；无映射返回 null */
@@ -3653,6 +3726,7 @@
     var bank = (jobQuestionsCache[job] || []).map(function (q) {
       return {
         question: asText(q.question, '').trim(),
+        norm: normalizeMatchText(q.question),
         point: asText(q.point, '').trim(),
         ref: q
       };
@@ -3665,14 +3739,15 @@
     var weakPointPoints = Object.create(null); // weakPoint -> { point: 次数 }
 
     reports.forEach(function (r) {
-      if (r.mode !== 'real') {
+      // 只统计真实模式，且报告岗位必须与当前筛选岗位一致
+      if (r.mode !== 'real' || r.job !== job) {
         return;
       }
       (r.evidence || []).forEach(function (ev) {
         if (!isUsableWeakPoint(ev.weakPoint)) {
           return;
         }
-        var hit = matchQuestionPoint(bank, ev.question);
+        var hit = matchQuestionPoint(bank, ev.question, ev.weakPoint);
         if (!hit || !hit.point) {
           return;
         }
@@ -4538,7 +4613,7 @@
       if (!only) {
         practiceBtn.disabled = true;
         practiceBtn.title = (jobKey === 'java' || jobKey === 'web')
-          ? '该方向暂无法映射到当前岗位题库的具体考点'
+          ? '当前题库未收录该方向的可复练题目，可先完成其他已匹配方向，或补充对应题库后再练习。'
           : '请先切换到具体岗位筛选，再使用定向复练';
       } else {
         practiceBtn.addEventListener('click', function () {
