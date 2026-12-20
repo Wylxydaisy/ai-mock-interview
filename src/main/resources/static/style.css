@@ -2623,6 +2623,208 @@ body {
   word-break: break-word;
 }
 
+/* ===== 复练记录中心 ===== */
+.practice-history-overlay {
+  position: fixed;
+  inset: 0;
+  z-index: 60;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 20px;
+  background: rgba(15, 23, 42, 0.45);
+}
+
+.practice-history-panel {
+  width: min(720px, 100%);
+  max-height: 88vh;
+  overflow-y: auto;
+  padding: 18px 20px;
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  box-shadow: var(--shadow);
+}
+
+.practice-history-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+}
+
+.practice-history-head h3 {
+  margin: 0;
+  font-size: 18px;
+}
+
+.practice-history-filters {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+  margin: 14px 0;
+}
+
+.practice-history-status-switch {
+  flex-wrap: wrap;
+}
+
+.practice-history-job-select {
+  width: auto;
+  min-width: 120px;
+}
+
+.practice-history-search {
+  flex: 1;
+  min-width: 180px;
+}
+
+.practice-history-list {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.practice-history-summary {
+  margin: 0;
+  font-size: 12px;
+  color: var(--text-muted);
+}
+
+.practice-history-card {
+  padding: 14px 16px;
+  background: var(--surface-alt);
+  border: 1px solid var(--border);
+  border-radius: 12px;
+}
+
+.practice-history-card-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.practice-history-badge {
+  padding: 2px 9px;
+  font-size: 12px;
+  font-weight: 700;
+  border: 1px solid var(--border);
+  border-radius: 999px;
+  color: var(--text-muted);
+  background: var(--surface);
+}
+
+.practice-history-badge--active {
+  color: var(--primary);
+  background: var(--primary-soft);
+  border-color: var(--primary-border);
+}
+
+.practice-history-badge--completed {
+  color: var(--success-strong);
+  background: var(--success-soft);
+  border-color: var(--success-soft);
+}
+
+.practice-history-badge--pending {
+  color: var(--warn-strong);
+  background: var(--warn-soft);
+  border-color: var(--warn-border);
+}
+
+.practice-history-badge--abandoned {
+  color: var(--text-muted);
+  background: var(--surface-alt);
+  border-color: var(--border);
+}
+
+.practice-history-method,
+.practice-history-job {
+  font-size: 12px;
+  color: var(--text-muted);
+}
+
+.practice-history-title {
+  margin: 8px 0 6px;
+  font-size: 15px;
+  word-break: break-word;
+}
+
+.practice-history-meta {
+  display: flex;
+  gap: 8px;
+  margin-top: 3px;
+  font-size: 12px;
+  line-height: 1.7;
+}
+
+.practice-history-meta-label {
+  flex: none;
+  color: var(--text-muted);
+}
+
+.practice-history-meta-value {
+  color: var(--text);
+  word-break: break-word;
+  overflow-wrap: anywhere;
+}
+
+.practice-history-actions {
+  display: flex;
+  gap: 8px;
+  flex-wrap: wrap;
+  margin-top: 10px;
+}
+
+.practice-history-note {
+  margin: 6px 0 0;
+  font-size: 12px;
+  line-height: 1.7;
+  color: var(--warn);
+}
+
+.practice-history-source,
+.practice-history-link {
+  margin-top: 10px;
+  padding: 10px 12px;
+  background: var(--surface);
+  border: 1px dashed var(--border);
+  border-radius: 10px;
+}
+
+.practice-history-link-search,
+.practice-history-link-select {
+  margin-top: 6px;
+}
+
+.practice-history-link-actions {
+  display: flex;
+  justify-content: flex-end;
+  margin-top: 8px;
+}
+
+@media (max-width: 640px) {
+  .practice-history-overlay {
+    padding: 10px;
+  }
+
+  .practice-history-panel {
+    padding: 14px;
+    max-height: 92vh;
+  }
+
+  .practice-history-filters {
+    align-items: stretch;
+  }
+
+  .practice-history-job-select,
+  .practice-history-search {
+    width: 100%;
+  }
+}
+
 .growth-caution {
   margin: 14px 0 0;
   padding: 10px 12px;
@@ -3195,8 +3397,30 @@ body {
   .practice-done .btn,
   .practice-done-history summary,
   .practice-source-open,
+  .practice-history-filters,
+  .practice-history-close,
+  .practice-history-actions,
+  .practice-history-link,
+  .practice-history-note,
   .msg-avatar {
     display: none !important;
+  }
+
+  /* 复练记录：打印时展开为普通内容，只保留记录信息 */
+  .practice-history-overlay {
+    position: static;
+    display: block;
+    padding: 0;
+    background: none;
+  }
+
+  .practice-history-panel {
+    width: 100%;
+    max-height: none;
+    overflow: visible;
+    padding: 0;
+    border: none;
+    box-shadow: none;
   }
 
   .wrap {

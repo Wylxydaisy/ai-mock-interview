@@ -130,6 +130,7 @@
     liveReport: null,               // 本次面试生成的报告
     growth: null,                   // 成长报告聚合结果缓存（前端缓存，刷新才重拉）
     historyFiles: [],               // 历史报告文件名缓存（判断原报告是否可打开）
+    practiceReportCandidates: null, // 复练记录中心：报告候选缓存（file/job/createdAt）
     voiceSupported: false,
     voiceMode: false,               // false=纯文字，true=纯语音（仅内存，切题保留）
     voiceSubmitting: false,         // 语音回答自动提交中
@@ -5494,6 +5495,609 @@
     return section;
   }
 
+  /* ===== 复练记录中心（只读/维护 localStorage 会话，不涉及后端） ===== */
+  var practiceCenter = { status: 'all', job: 'all', keyword: '' };
+  var practiceCenterDom = null;
+  var practiceCenterEscHandler = null;
+
+  function practiceHistoryStatusOf(session) {
+    if (!session) {
+      return { key: 'unknown', text: '未知状态' };
+    }
+    if (session.status === 'active') {
+      return { key: 'active', text: '进行中' };
+    }
+    if (session.status === 'completed') {
+      return session.newReportId
+        ? { key: 'completed', text: '已完成' }
+        : { key: 'pending', text: '待关联' };
+    }
+    if (session.status === 'abandoned') {
+      return { key: 'abandoned', text: '已放弃' };
+    }
+    return { key: 'unknown', text: '未知状态' };
+  }
+
+  function practiceHistoryCountsOf(session) {
+    var texts = Array.isArray(session.selectedQuestionTexts) ? session.selectedQuestionTexts : [];
+    var total = texts.length;
+    var missing = Math.max(0, Number(session.missingQuestionCount) || 0);
+    var valid = Math.max(0, total - missing);
+    var answeredFlags = Object.create(null);
+    (Array.isArray(session.answeredIndexes) ? session.answeredIndexes : []).forEach(function (idx) {
+      if (typeof idx === 'number' && idx >= 0 && idx < valid) {
+        answeredFlags[idx] = true;
+      }
+    });
+    var skipped = 0;
+    (Array.isArray(session.skippedIndexes) ? session.skippedIndexes : []).forEach(function (idx) {
+      if (typeof idx === 'number' && idx >= 0 && idx < valid && !answeredFlags[idx]) {
+        skipped += 1;
+      }
+    });
+    var answered = Object.keys(answeredFlags).length;
+    return {
+      total: total,
+      missing: missing,
+      valid: valid,
+      answered: answered,
+      skipped: skipped,
+      unanswered: Math.max(0, valid - answered - skipped)
+    };
+  }
+
+  function practiceHistorySortTime(session) {
+    return Date.parse(session.updatedAt || session.createdAt || '') || 0;
+  }
+
+  function sortedPracticeSessions() {
+    return listPracticeSessions().slice().sort(function (a, b) {
+      return practiceHistorySortTime(b) - practiceHistorySortTime(a);
+    });
+  }
+
+  function practiceHistoryMatches(session) {
+    var status = practiceHistoryStatusOf(session);
+    if (practiceCenter.status !== 'all' && status.key !== practiceCenter.status) {
+      return false;
+    }
+    if (practiceCenter.job !== 'all' && session.job !== practiceCenter.job) {
+      return false;
+    }
+    var keyword = normalizeMatchText(practiceCenter.keyword);
+    if (!keyword) {
+      return true;
+    }
+    var hay = [
+      session.practicePoint,
+      session.practiceTopic,
+      session.sourceWeakPoint,
+      session.sourceEvidenceQuestion,
+      session.newReportId,
+      session.job
+    ].join(' ');
+    return normalizeMatchText(hay).indexOf(keyword) >= 0;
+  }
+
+  function practiceHistoryMeta(parent, label, value, title) {
+    if (!value) {
+      return;
+    }
+    var row = document.createElement('div');
+    row.className = 'practice-history-meta';
+    var name = document.createElement('span');
+    name.className = 'practice-history-meta-label';
+    name.textContent = label;
+    var text = document.createElement('span');
+    text.className = 'practice-history-meta-value';
+    text.textContent = value;
+    if (title) {
+      text.title = title;
+    }
+    row.appendChild(name);
+    row.appendChild(text);
+    parent.appendChild(row);
+  }
+
+  function practiceHistoryTimeText(value) {
+    return formatSessionTime(value) || '未记录';
+  }
+
+  function practiceHistoryButton(text, variant, onClick, disabled, title) {
+    var btn = document.createElement('button');
+    btn.type = 'button';
+    btn.className = 'btn btn-sm ' + (variant || 'btn-ghost');
+    btn.textContent = text;
+    if (disabled) {
+      btn.disabled = true;
+      if (title) {
+        btn.title = title;
+      }
+    } else if (typeof onClick === 'function') {
+      btn.addEventListener('click', onClick);
+    }
+    return btn;
+  }
+
+  /** 报告候选：文件 / 岗位 / 时间（加载失败抛出，由调用方显示重试） */
+  async function loadPracticeReportCandidates(force) {
+    if (!force && state.practiceReportCandidates) {
+      return state.practiceReportCandidates;
+    }
+    var data = await apiFetch(ENDPOINTS.reportDetails);
+    var reports = (data && Array.isArray(data.reports)) ? data.reports : [];
+    state.practiceReportCandidates = reports
+      .filter(function (item) { return item && typeof item.file === 'string' && item.file; })
+      .map(function (item) {
+        return {
+          file: item.file,
+          job: asText(item.job, ''),
+          createdAt: asText(item.createdAt, '')
+        };
+      });
+    return state.practiceReportCandidates;
+  }
+
+  function practiceReportUsedByOther(sessionId, file) {
+    return listPracticeSessions().some(function (s) {
+      return s.sessionId !== sessionId && s.newReportId === file;
+    });
+  }
+
+  async function openPracticeLinkPanel(session, host) {
+    host.hidden = false;
+    host.textContent = '';
+    host.appendChild(stateNode('正在加载报告列表…'));
+
+    var candidates;
+    try {
+      candidates = await loadPracticeReportCandidates(true);
+    } catch (err) {
+      host.textContent = '';
+      host.appendChild(errorNode(new Error('报告列表加载失败，请重试。'), function () {
+        openPracticeLinkPanel(session, host);
+      }));
+      return;
+    }
+
+    var available = candidates.filter(function (item) {
+      return !practiceReportUsedByOther(session.sessionId, item.file);
+    });
+    if (!available.length) {
+      host.textContent = '';
+      host.appendChild(stateNode('暂无可关联报告（可能都已被其他复练关联）。'));
+      return;
+    }
+
+    host.textContent = '';
+    var search = document.createElement('input');
+    search.type = 'search';
+    search.className = 'manual-search practice-history-link-search';
+    search.placeholder = '搜索报告文件名或岗位';
+    host.appendChild(search);
+
+    var select = document.createElement('select');
+    select.className = 'manual-search practice-history-link-select';
+    host.appendChild(select);
+
+    function fillOptions() {
+      var keyword = normalizeMatchText(search.value);
+      var filtered = available.filter(function (item) {
+        if (!keyword) {
+          return true;
+        }
+        return normalizeMatchText(item.file + ' ' + item.job + ' ' + item.createdAt).indexOf(keyword) >= 0;
+      });
+      select.textContent = '';
+      filtered.forEach(function (item) {
+        var option = document.createElement('option');
+        option.value = item.file;
+        option.textContent = item.file + (item.job ? ' · ' + growthJobLabel(item.job) : '') +
+          (item.createdAt ? ' · ' + item.createdAt : '');
+        select.appendChild(option);
+      });
+      if (!filtered.length) {
+        var option = document.createElement('option');
+        option.value = '';
+        option.textContent = '没有匹配的报告';
+        select.appendChild(option);
+      }
+    }
+    fillOptions();
+    search.addEventListener('input', fillOptions);
+
+    var actions = document.createElement('div');
+    actions.className = 'practice-history-link-actions';
+    var confirmBtn = practiceHistoryButton('关联该报告', 'btn-primary', function () {
+      var chosen = select.value;
+      if (!chosen) {
+        showToast('请选择一份报告。');
+        return;
+      }
+      var latest = listPracticeSessions().filter(function (s) {
+        return s.sessionId === session.sessionId;
+      })[0] || null;
+      if (!latest) {
+        showToast('该复练记录已被清理，无法关联。');
+        return;
+      }
+      if (latest.newReportId === chosen) {
+        showToast('该报告已关联，无需重复操作。');
+        return;
+      }
+      if (practiceReportUsedByOther(latest.sessionId, chosen)) {
+        showToast('该报告已被另一次复练关联，请选择其他报告。');
+        return;
+      }
+      var candidate = candidates.filter(function (item) { return item.file === chosen; })[0] || null;
+      if (candidate && candidate.job && latest.job && candidate.job !== latest.job) {
+        var ok = window.confirm('该报告岗位为「' + growthJobLabel(candidate.job) +
+          '」，与本次复练岗位「' + growthJobLabel(latest.job) + '」不一致。仍要关联吗？');
+        if (!ok) {
+          return;
+        }
+      }
+      var time = candidate && candidate.createdAt ? new Date(candidate.createdAt) : parseReportTime(chosen);
+      latest.status = 'completed';
+      latest.completedAt = latest.completedAt || isoNow();
+      latest.newReportId = chosen;
+      latest.newReportCreatedAt = (time && isFinite(time.getTime())) ? time.toISOString() : isoNow();
+      latest.updatedAt = isoNow();
+      savePracticeSession(latest);
+      refreshJobsResumeCard();
+      if (state.growth) {
+        renderGrowth(state.growth);
+      }
+      showToast('已关联复练报告：' + chosen);
+      refreshPracticeHistoryList();
+    });
+    actions.appendChild(confirmBtn);
+    host.appendChild(actions);
+  }
+
+  function deletePracticeSessionFromCenter(session) {
+    if (!session) {
+      return;
+    }
+    var ok = window.confirm('删除后将无法继续恢复本次复练记录，也不会删除已生成的报告文件。');
+    if (!ok) {
+      return;
+    }
+    // 先清理内存引用，避免写入时的“当前会话兜底”把已删除记录重新写回
+    if (state.practiceSession && state.practiceSession.sessionId === session.sessionId) {
+      state.practiceSession = null;
+      state.practiceSessionId = '';
+    }
+    var store = practiceStoreRead();
+    store.sessions = (store.sessions || []).filter(function (s) {
+      return s && s.sessionId !== session.sessionId;
+    });
+    practiceStoreWrite(store);
+    refreshJobsResumeCard();
+    if (state.growth) {
+      renderGrowth(state.growth);
+    }
+    refreshPracticeHistoryList();
+    showToast('已删除复练记录。');
+  }
+
+  async function openPracticeReportFromCenter(file) {
+    if (!file) {
+      showToast('报告记录不可用。');
+      return;
+    }
+    try {
+      await loadReportFiles();
+    } catch (err) {
+      // 列表加载失败时仍尝试打开，失败由报告页提示
+    }
+    if (state.historyFiles.length && state.historyFiles.indexOf(file) < 0) {
+      showToast('报告记录不可用（文件可能已被清理）。');
+      return;
+    }
+    closePracticeHistory();
+    openHistoryReport(file);
+  }
+
+  function practiceHistoryCard(session) {
+    var status = practiceHistoryStatusOf(session);
+    var counts = practiceHistoryCountsOf(session);
+    var card = document.createElement('article');
+    card.className = 'practice-history-card practice-history-card--' + status.key;
+
+    var head = document.createElement('div');
+    head.className = 'practice-history-card-head';
+    var badge = document.createElement('span');
+    badge.className = 'practice-history-badge practice-history-badge--' + status.key;
+    badge.textContent = status.text;
+    head.appendChild(badge);
+
+    var method = document.createElement('span');
+    method.className = 'practice-history-method';
+    method.textContent = session.practiceSource === 'manual'
+      ? '手动选择考点'
+      : (session.practiceSource === 'auto' ? '自动匹配' : '方式未记录');
+    head.appendChild(method);
+
+    var job = document.createElement('span');
+    job.className = 'practice-history-job';
+    job.textContent = growthJobLabel(session.job) || '岗位未记录';
+    head.appendChild(job);
+    card.appendChild(head);
+
+    var title = document.createElement('h4');
+    title.className = 'practice-history-title';
+    title.textContent = asText(session.practicePoint, '考点未记录');
+    card.appendChild(title);
+
+    practiceHistoryMeta(card, '原薄弱点', asText(session.sourceWeakPoint, ''));
+    practiceHistoryMeta(card, '原证据题干', asText(session.sourceEvidenceQuestion, ''),
+      asText(session.sourceEvidenceQuestion, ''));
+    practiceHistoryMeta(card, '本次考点', asText(session.practiceTopic, ''));
+    practiceHistoryMeta(card, '题目', '共 ' + counts.total + ' 题 · 有效 ' + counts.valid +
+      ' 题 · 缺失 ' + counts.missing + ' 题');
+    practiceHistoryMeta(card, '进度', '已答 ' + counts.answered + ' · 已跳过 ' + counts.skipped +
+      ' · 未答 ' + counts.unanswered);
+    practiceHistoryMeta(card, '创建时间', practiceHistoryTimeText(session.createdAt));
+    practiceHistoryMeta(card, '最近更新', practiceHistoryTimeText(session.updatedAt));
+    practiceHistoryMeta(card, '完成时间', session.completedAt ? practiceHistoryTimeText(session.completedAt) : '');
+    practiceHistoryMeta(card, '关联报告', asText(session.newReportId, ''));
+
+    var sourceHost = document.createElement('div');
+    sourceHost.className = 'practice-history-source';
+    sourceHost.hidden = true;
+
+    var linkHost = document.createElement('div');
+    linkHost.className = 'practice-history-link';
+    linkHost.hidden = true;
+
+    var actions = document.createElement('div');
+    actions.className = 'practice-history-actions';
+
+    if (status.key === 'active') {
+      var cachedBank = jobQuestionsCache[session.job] || [];
+      var matchable = null;
+      if (cachedBank.length) {
+        var matchedCount = 0;
+        var normalizedSet = Object.create(null);
+        cachedBank.forEach(function (q) {
+          var key = normalizeQuestionText(q.question);
+          if (key) {
+            normalizedSet[key] = true;
+          }
+        });
+        (session.selectedQuestionTexts || []).forEach(function (text) {
+          if (normalizedSet[normalizeQuestionText(text)]) {
+            matchedCount += 1;
+          }
+        });
+        matchable = matchedCount;
+      }
+      var jobValid = session.job === 'java' || session.job === 'web';
+      var continueDisabled = !jobValid || matchable === 0;
+      var continueTitle = !jobValid ? '岗位信息不可用' :
+        (matchable === 0 ? '原选择题目在当前题库中不存在，请重新选择考点' : '');
+      actions.appendChild(practiceHistoryButton('继续复练', 'btn-primary', function () {
+        continuePracticeFromCenter(session);
+      }, continueDisabled, continueTitle));
+      actions.appendChild(practiceHistoryButton('放弃复练', 'btn-ghost', function () {
+        abandonPracticeSession(session);
+        refreshPracticeHistoryList();
+      }));
+      if (continueDisabled && continueTitle) {
+        var blockNote = document.createElement('p');
+        blockNote.className = 'practice-history-note';
+        blockNote.textContent = continueTitle;
+        card.appendChild(blockNote);
+      }
+    } else if (status.key === 'completed') {
+      actions.appendChild(practiceHistoryButton('查看复练报告', 'btn-ghost', function () {
+        openPracticeReportFromCenter(session.newReportId);
+      }));
+      actions.appendChild(practiceHistoryButton('查看前后对比', 'btn-ghost', function () {
+        openPracticeReportFromCenter(session.newReportId);
+      }));
+      if (session.sourceReportId) {
+        var sourceAvailable = !state.historyFiles.length ||
+          state.historyFiles.indexOf(session.sourceReportId) >= 0;
+        actions.appendChild(practiceHistoryButton('查看原报告', 'btn-ghost', function () {
+          openPracticeReportFromCenter(session.sourceReportId);
+        }, !sourceAvailable, '原报告记录不可用'));
+      }
+    } else if (status.key === 'pending') {
+      actions.appendChild(practiceHistoryButton('关联报告', 'btn-primary', function () {
+        openPracticeLinkPanel(session, linkHost);
+        linkHost.scrollIntoView({ block: 'nearest' });
+      }));
+    } else if (status.key === 'abandoned') {
+      actions.appendChild(practiceHistoryButton('查看来源', 'btn-ghost', function () {
+        sourceHost.hidden = !sourceHost.hidden;
+      }));
+    }
+
+    actions.appendChild(practiceHistoryButton('删除记录', 'btn-ghost', function () {
+      deletePracticeSessionFromCenter(session);
+    }));
+    card.appendChild(actions);
+
+    // 来源详情（复用已有字段，不编造）
+    if (status.key === 'abandoned') {
+      practiceHistoryMeta(sourceHost, '复练方式', session.practiceSource === 'manual' ? '手动选择考点' : '自动匹配');
+      practiceHistoryMeta(sourceHost, '原报告', asText(session.sourceReportId, ''));
+      practiceHistoryMeta(sourceHost, '原报告时间', session.sourceReportCreatedAt
+        ? practiceHistoryTimeText(session.sourceReportCreatedAt) : '');
+      practiceHistoryMeta(sourceHost, '原薄弱点', asText(session.sourceWeakPoint, ''));
+      practiceHistoryMeta(sourceHost, '原证据题干', asText(session.sourceEvidenceQuestion, ''));
+      practiceHistoryMeta(sourceHost, '本次考点', asText(session.practicePoint, ''));
+      card.appendChild(sourceHost);
+    }
+    card.appendChild(linkHost);
+
+    return card;
+  }
+
+  function refreshPracticeHistoryList() {
+    if (!practiceCenterDom || !practiceCenterDom.list) {
+      return;
+    }
+    var list = practiceCenterDom.list;
+    list.textContent = '';
+
+    if (practiceStoreCorrupted) {
+      var warn = document.createElement('p');
+      warn.className = 'practice-store-warn';
+      warn.textContent = '复练记录读取失败（本地存储内容损坏），已改用临时记录。';
+      list.appendChild(warn);
+    }
+
+    var all = sortedPracticeSessions();
+    if (!all.length) {
+      list.appendChild(stateNode('还没有复练记录。可从成长报告的「手动选择考点」或「复练该方向」开始一次定向复练。'));
+      return;
+    }
+    var visible = all.filter(practiceHistoryMatches);
+    var summary = document.createElement('p');
+    summary.className = 'practice-history-summary';
+    summary.textContent = '共 ' + visible.length + ' 条记录' + (visible.length !== all.length
+      ? '（全部 ' + all.length + ' 条）' : '');
+    list.appendChild(summary);
+
+    if (!visible.length) {
+      list.appendChild(stateNode('当前筛选条件下没有记录。'));
+      return;
+    }
+    visible.forEach(function (session) {
+      list.appendChild(practiceHistoryCard(session));
+    });
+  }
+
+  function openPracticeHistoryCenter() {
+    closePracticeHistory();
+    practiceCenter.status = 'all';
+    var growthFilter = state.growth ? state.growth.jobFilter : 'all';
+    practiceCenter.job = (growthFilter === 'java' || growthFilter === 'web') ? growthFilter : 'all';
+    practiceCenter.keyword = '';
+
+    var overlay = document.createElement('div');
+    overlay.className = 'practice-history-overlay';
+    overlay.addEventListener('click', function (event) {
+      if (event.target === overlay) {
+        closePracticeHistory();
+      }
+    });
+
+    var panel = document.createElement('div');
+    panel.className = 'practice-history-panel';
+    panel.setAttribute('role', 'dialog');
+    panel.setAttribute('aria-modal', 'true');
+    panel.setAttribute('aria-label', '复练记录中心');
+
+    var head = document.createElement('div');
+    head.className = 'practice-history-head';
+    var heading = document.createElement('h3');
+    heading.textContent = '复练记录中心';
+    head.appendChild(heading);
+
+    var closeBtn = document.createElement('button');
+    closeBtn.type = 'button';
+    closeBtn.className = 'btn btn-ghost btn-sm practice-history-close';
+    closeBtn.textContent = '关闭';
+    closeBtn.addEventListener('click', closePracticeHistory);
+    head.appendChild(closeBtn);
+    panel.appendChild(head);
+
+    var filters = document.createElement('div');
+    filters.className = 'practice-history-filters';
+
+    var statusGroup = document.createElement('div');
+    statusGroup.className = 'mode-switch practice-history-status-switch';
+    [['all', '全部'], ['active', '进行中'], ['completed', '已完成'],
+      ['pending', '未关联报告'], ['abandoned', '已放弃']].forEach(function (item) {
+      var btn = document.createElement('button');
+      btn.type = 'button';
+      btn.className = 'mode-btn' + (practiceCenter.status === item[0] ? ' is-active' : '');
+      btn.textContent = item[1];
+      btn.addEventListener('click', function () {
+        practiceCenter.status = item[0];
+        Array.prototype.forEach.call(statusGroup.children, function (child) {
+          child.classList.toggle('is-active', child === btn);
+        });
+        refreshPracticeHistoryList();
+      });
+      statusGroup.appendChild(btn);
+    });
+    filters.appendChild(statusGroup);
+
+    var jobSelect = document.createElement('select');
+    jobSelect.className = 'manual-search practice-history-job-select';
+    [['all', '全部岗位'], ['java', 'Java 后端'], ['web', 'Web 前端']].forEach(function (item) {
+      var option = document.createElement('option');
+      option.value = item[0];
+      option.textContent = item[1];
+      if (practiceCenter.job === item[0]) {
+        option.selected = true;
+      }
+      jobSelect.appendChild(option);
+    });
+    jobSelect.addEventListener('change', function () {
+      practiceCenter.job = jobSelect.value;
+      refreshPracticeHistoryList();
+    });
+    filters.appendChild(jobSelect);
+
+    var search = document.createElement('input');
+    search.type = 'search';
+    search.className = 'manual-search practice-history-search';
+    search.placeholder = '搜索考点、薄弱点、题干或报告';
+    search.addEventListener('input', function () {
+      practiceCenter.keyword = search.value;
+      refreshPracticeHistoryList();
+    });
+    filters.appendChild(search);
+    panel.appendChild(filters);
+
+    var list = document.createElement('div');
+    list.className = 'practice-history-list';
+    panel.appendChild(list);
+
+    overlay.appendChild(panel);
+    document.body.appendChild(overlay);
+    practiceCenterDom = { overlay: overlay, list: list };
+    practiceCenterEscHandler = function (event) {
+      if (event.key === 'Escape') {
+        closePracticeHistory();
+      }
+    };
+    document.addEventListener('keydown', practiceCenterEscHandler);
+    refreshPracticeHistoryList();
+  }
+
+  function continuePracticeFromCenter(session) {
+    if (!session) {
+      return;
+    }
+    resumePracticeSession(session).then(function (ok) {
+      if (ok) {
+        closePracticeHistory();
+      } else {
+        refreshPracticeHistoryList();
+      }
+    }).catch(function () {
+      showToast('继续复练失败，请重试。');
+    });
+  }
+
+  function closePracticeHistory() {
+    if (practiceCenterEscHandler) {
+      document.removeEventListener('keydown', practiceCenterEscHandler);
+      practiceCenterEscHandler = null;
+    }
+    if (practiceCenterDom && practiceCenterDom.overlay && practiceCenterDom.overlay.parentNode) {
+      practiceCenterDom.overlay.parentNode.removeChild(practiceCenterDom.overlay);
+    }
+    practiceCenterDom = null;
+  }
+
   function renderGrowth(data) {
     var root = el('growth-root');
     root.textContent = '';
@@ -5592,6 +6196,13 @@
         (oldCount ? '；已排除 ' + oldCount + ' 份未记录岗位的旧报告' : '');
     }
     bar.appendChild(note);
+
+    var historyBtn = document.createElement('button');
+    historyBtn.type = 'button';
+    historyBtn.className = 'btn btn-ghost btn-sm practice-history-open';
+    historyBtn.textContent = '复练记录';
+    historyBtn.addEventListener('click', openPracticeHistoryCenter);
+    bar.appendChild(historyBtn);
 
     return bar;
   }
