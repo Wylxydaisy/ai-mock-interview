@@ -639,9 +639,11 @@ public class AiClient {
         sb.append("- reason：不超过 80 字。verdict=pass 时写回答答对在哪里（得分依据），不要写扣分；其余情况写得分或扣分的具体原因。回答里有错误时，必须先指出错误的说法，再给出正确的说法（依据标准解释），不要只写“未提及”或“理解不够深入”；回答基本正确但不完整时，指出具体遗漏了哪个要点，只能引用给出的标准解释和知识条目里有的要点，不要扯到别的题目。\n");
         sb.append("- weakPoint：本题最薄弱的知识点，不超过 15 字；verdict=pass 或没有明显薄弱点时填“无”。\n");
         sb.append("- knowledge：填写上面第一个知识条目的编号和标题；没有知识条目则填“（无命中）”。\n");
-        sb.append("- suggestion：不超过 60 字。verdict=pass 时填“无”（答对不需要改进建议）；其余情况针对本题回答和薄弱点给出一条独立、可执行的改进建议，只围绕本题知识点，不要提及其他题目。\n\n");
+        sb.append("- suggestion：不超过 60 字。verdict=pass 时填“无”（答对不需要改进建议）；其余情况针对本题回答和薄弱点给出一条独立、可执行的改进建议，只围绕本题知识点，不要提及其他题目。\n");
+        sb.append("- score：本题得分，0-100 的整数；pass 通常 80-100，partial 通常 40-79，fail 通常 0-39，结合回答质量灵活判断。\n");
+        sb.append("- dimension：本题主要归属维度，只能是 technical/depth/logic/match 之一。概念、语法、基础原理选 technical；底层机制、原理深挖、深度追问选 depth；排错、推理、场景分析选 logic；项目经历、岗位职责、业务适配选 match。\n\n");
         sb.append("输出格式：{\"questionIndex\":").append(index)
-          .append(",\"question\":\"<题目原文>\",\"quote\":\"<回答原话片段>\",\"verdict\":\"<pass|partial|fail>\",\"reason\":\"<得分依据或扣分原因>\",\"weakPoint\":\"<本题薄弱知识点，答对填无>\",\"knowledge\":\"<知识条目编号和标题>\",\"suggestion\":\"<本题独立改进建议，答对填无>\"}\n");
+          .append(",\"question\":\"<题目原文>\",\"quote\":\"<回答原话片段>\",\"verdict\":\"<pass|partial|fail>\",\"score\":80,\"dimension\":\"<technical|depth|logic|match>\",\"reason\":\"<得分依据或扣分原因>\",\"weakPoint\":\"<本题薄弱知识点，答对填无>\",\"knowledge\":\"<知识条目编号和标题>\",\"suggestion\":\"<本题独立改进建议，答对填无>\"}\n");
         return sb.toString();
     }
 
@@ -655,6 +657,9 @@ public class AiClient {
         evidence.put("question", Objects.toString(answer.get("q"), ""));
         evidence.put("quote", text.isBlank() ? "（未作答）" : (text.length() > 40 ? text.substring(0, 40) + "…" : text));
         evidence.put("verdict", "unknown"); // 未拿到模型评价，无法判定对错
+        evidence.put("score", null); // 未评估时不编造逐题分数
+        evidence.put("scoreSource", "rule");
+        evidence.put("dimension", inferDimension(Objects.toString(answer.get("q"), "")));
         evidence.put("reason", reason);
         evidence.put("weakPoint", "未评估");
         evidence.put("knowledge", "（待回填）");
@@ -717,6 +722,18 @@ public class AiClient {
         if (isBlankValue(evidence.get("reason"))) { evidence.put("reason", "模型未提供本题评价原因，后端未生成模型结论（source=local）"); completed = true; }
         if (isBlankValue(evidence.get("weakPoint"))) { evidence.put("weakPoint", pass ? "无" : "未评估"); completed = true; }
         if (isBlankValue(evidence.get("knowledge"))) { evidence.put("knowledge", "（待回填）"); completed = true; }
+        Object scoreValue = evidence.get("score");
+        if (!(scoreValue instanceof Number)) {
+            evidence.put("score", scoreForVerdict(Objects.toString(evidence.get("verdict"), "unknown")));
+            evidence.put("scoreSource", "rule");
+            completed = true;
+        } else if (isBlankValue(evidence.get("scoreSource"))) {
+            evidence.put("scoreSource", "model");
+        }
+        if (isBlankValue(evidence.get("dimension"))) {
+            evidence.put("dimension", inferDimension(Objects.toString(answer.get("q"), "")));
+            completed = true;
+        }
         if (pass) {
             // 答对的题不生成“补充复习”类建议，缺省填“无”，前端据此隐藏该行
             if (isBlankValue(evidence.get("suggestion"))) {
@@ -763,6 +780,25 @@ public class AiClient {
         return advice.toString();
     }
     private static boolean isBlankValue(Object value) { return value == null || value.toString().isBlank(); }
+
+    /** 缺少模型逐题分数时按结论提供明确标注的规则分；unknown 保持 null。 */
+    static Integer scoreForVerdict(String verdict) {
+        return switch (verdict == null ? "unknown" : verdict) {
+            case "pass" -> 85;
+            case "partial" -> 60;
+            case "fail" -> 0;
+            default -> null;
+        };
+    }
+
+    /** 根据题目主要考察点归属一个维度；该归属用于统计，不改变整场四维总分。 */
+    static String inferDimension(String question) {
+        String q = question == null ? "" : question.toLowerCase(Locale.ROOT);
+        if (q.matches("(?s).*(项目|岗位|业务|团队|职责|经历|匹配|需求).*")) return "match";
+        if (q.matches("(?s).*(排查|定位|调试|故障|分析|场景|如何处理|怎么解决|设计方案).*")) return "logic";
+        if (q.matches("(?s).*(底层|原理|机制|为什么|深入|源码|执行过程|实现过程|内存模型).*")) return "depth";
+        return "technical";
+    }
 
     /** 通过 evidence.question 对应 answers，再检索知识；不再盲目按数组下标回填。 */
     @SuppressWarnings("unchecked")
@@ -1025,6 +1061,9 @@ public class AiClient {
                 ev.put("question", q);
                 ev.put("quote", ans.length() > 30 ? ans.substring(0, 30) + "…" : ans);
                 ev.put("verdict", blank || hitCount == 0 ? "fail" : "partial");
+                ev.put("score", score);
+                ev.put("scoreSource", "rule");
+                ev.put("dimension", inferDimension(q));
                 ev.put("reason", blank ? "回答为空" : (hitCount == 0 ? "回答未覆盖核心考点" : "涵盖了部分考点，可进一步深入"));
                 ev.put("weakPoint", hits.isEmpty() ? "相关基础知识" : hits.get(0).point());
                 ev.put("knowledge", hits.isEmpty() ? "（无命中）" : hits.get(0).reference());
