@@ -235,9 +235,11 @@ public class AiClient {
 
     /**
      * 追问点评：与生成四维分数完全隔离的独立一次调用。
-     * 把有作答的追问轮次汇总成一个 Prompt，一次请求，每轮输出一句点评（≤40 字）
-     * 和一个展示用 verdict（pass/partial/fail，仅供前端标亮）。
-     * 未作答是客观事实（trim 后为空），由程序本地判定为 unanswered，不送模型、不占用正向证据。
+     * 把所有追问轮次汇总成一个 Prompt，一次请求，每轮输出一句完整点评、一条参考要点
+     * 和一个展示用 verdict（pass/partial/fail，仅供前端标亮）。点评/要点都不按字符硬切，
+     * 简短由 Prompt 约束，后端只规整空白。
+     * 未作答是客观事实（trim 后为空），由程序本地判定为 unanswered；该轮仍送模型仅为取参考要点，
+     * 但 verdict/comment 强制本地值，不接受模型结果。
      * 不写回 scores/highlights/weaknesses，因此四维分数口径不变。
      * 失败隔离：超时/异常/解析失败一律保留"未生成点评"，绝不抛异常影响主报告（mode 仍为 real）。
      */
@@ -281,16 +283,18 @@ public class AiClient {
                     if (!k.isEmpty() && result.containsKey(k)) {
                         Map<String, String> item = result.get(k);
                         boolean unanswered = "unanswered".equals(item.get("verdict"));
-                        // 参考要点：所有轮次都接受（含未作答），仅依据追问问题，不评价用户
+                        // 参考要点：所有轮次都接受（含未作答），仅依据追问问题，不评价用户。
+                        // 只规整空白、不按字符硬切，允许多句完整表达（前端已支持多行完整显示）。
                         if (!correct.isEmpty()) {
-                            item.put("correct", clipComment(correct));
+                            item.put("correct", cleanText(correct));
                         }
                         // 未作答轮次：判定与点评强制本地值，不接受模型任何结果，杜绝“未解释 X”编造
                         if (unanswered) {
                             continue;
                         }
+                        // 点评：只规整空白、不按字符硬切，保留完整句子（简短由 Prompt 约束）
                         if (!c.isEmpty()) {
-                            item.put("comment", clipComment(c));
+                            item.put("comment", cleanText(c));
                         }
                         if (verdict.equals("pass") || verdict.equals("partial") || verdict.equals("fail")) {
                             item.put("verdict", verdict);
@@ -312,10 +316,9 @@ public class AiClient {
         return Objects.toString(t.get("qi"), "?") + "-" + Objects.toString(t.get("ti"), "?");
     }
 
-    /** 点评压到 40 字以内，控制输出体积 */
-    private static String clipComment(String s) {
-        String v = s == null ? "" : s.replaceAll("\\s+", " ").trim();
-        return v.length() <= 40 ? v : v.substring(0, 40);
+    /** 点评 / 参考要点共用：只把连续空白规整为单个空格，不按字符截断，保留完整句子 */
+    private static String cleanText(String s) {
+        return s == null ? "" : s.replaceAll("\\s+", " ").trim();
     }
 
     /** 模型偶尔用 ```json ... ``` 包裹返回值，剥离围栏后再交给 JSON 解析器 */
@@ -338,9 +341,9 @@ public class AiClient {
         sb.append("下面列出每道题的追问和候选人回答。请对每一轮回答各写一句点评、一个结论和一条参考回答要点。\n");
         sb.append("要求：\n");
         sb.append("1. verdict 只能是 pass（回答正确）、partial（部分正确）、fail（答错）三者之一，只用于展示，不参与任何评分。\n");
-        sb.append("2. 每轮只写一句点评，不超过 40 字，指出答得好或答错/遗漏的关键点。\n");
+        sb.append("2. 每轮写一句完整、简洁的点评，指出答得好或答错/遗漏的关键点；要写完整句子，不要写半句。\n");
         sb.append("3. 回答确实正确就写肯定，不要硬挑毛病；确实有错就指出错在哪。\n");
-        sb.append("4. correct 字段写这一轮追问的参考回答要点（不超过 40 字），供学习参考，必须基于技术事实、简洁准确，不要编造。\n");
+        sb.append("4. correct 字段写这一轮追问的参考回答要点，写 2～4 个简洁要点、用完整句子把关键结论说清楚（例如同时重写 equals 与 hashCode 要说明原因和后果），供学习参考，必须基于技术事实、准确，不要编造。\n");
         sb.append("5. 回答标注为“未作答”的轮次：comment 固定写“本题未作答”，verdict 固定写 fail；\n");
         sb.append("   correct 仍要写——只依据追问问题本身给出参考要点，不要评价候选人、不要写“未解释/未说明”。\n");
         sb.append("6. 必须覆盖列出的全部轮次，k 原样带回，不要漏项。\n");
