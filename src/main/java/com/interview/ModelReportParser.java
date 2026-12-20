@@ -3,6 +3,8 @@ package com.interview;
 import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.core.type.TypeReference;
 import com.fasterxml.jackson.databind.JsonNode;
+import com.fasterxml.jackson.databind.node.ArrayNode;
+import com.fasterxml.jackson.databind.node.ObjectNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 
 import java.util.LinkedHashMap;
@@ -125,10 +127,15 @@ public final class ModelReportParser {
         if (value == null || !value.isArray()) {
             throw new IllegalArgumentException(field + " 必须是字符串数组");
         }
+        ArrayNode cleaned = ((ObjectNode) root).putArray(field);
         for (int i = 0; i < value.size(); i++) {
             JsonNode item = value.get(i);
-            if (!item.isTextual() || item.asText().isBlank()) {
-                throw new IllegalArgumentException(field + "[" + i + "] 必须是非空字符串");
+            if (!item.isTextual()) {
+                throw new IllegalArgumentException(field + "[" + i + "] 必须是字符串");
+            }
+            // 模型用空字符串表示“没有内容”时按空数组处理，不让整份报告降级。
+            if (!item.asText().isBlank()) {
+                cleaned.add(item.asText());
             }
         }
     }
