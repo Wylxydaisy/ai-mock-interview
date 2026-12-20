@@ -1217,8 +1217,9 @@ body {
 .followup-line {
   margin: 5px 0;
   font-size: 13px;
-  line-height: 1.65;
+  line-height: 1.6;
   color: var(--text);
+  white-space: pre-wrap;      /* 保留回答/点评中的换行，长文本按多行展示 */
   word-break: break-word;
   overflow-wrap: anywhere;
 }
