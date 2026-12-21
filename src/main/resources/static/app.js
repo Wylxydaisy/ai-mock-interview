@@ -4659,14 +4659,11 @@
     return isFinite(n) && n > 0 ? n : null;
   }
 
-  /** 满分口径是否可比：任一侧缺失时沿用现有 mode/岗位兼容判断，不把缺失当满分 100 */
+  /** 满分口径是否可比：两侧都必须明确声明满分，且数值一致；缺失时只展示分数、不计算差值 */
   function maxScoreCompatible(a, b) {
     var ma = declaredMaxScore(a);
     var mb = declaredMaxScore(b);
-    if (ma === null || mb === null) {
-      return true;
-    }
-    return ma === mb;
+    return ma !== null && mb !== null && ma === mb;
   }
 
   /** 逐题分数文案：只有有效数字分才显示数字，未评分不按 0 分处理 */
@@ -4878,15 +4875,18 @@
     var diffValue = null;
 
     if (beforeScore !== null && afterScore !== null) {
-      if (!opts.sameJob || !opts.sameMode) {
-        text = '本题分数：' + beforeScore + ' → ' + afterScore + ' 分（' +
-          (!opts.sameJob ? '岗位不同' : '评分口径不同') + '，不计算差值）。';
+      if (!opts.sameJob) {
+        text = '本题分数：' + beforeScore + ' → ' + afterScore +
+          ' 分（岗位信息缺失或岗位不同，不计算差值）。';
+      } else if (!opts.sameMode) {
+        text = '本题分数：' + beforeScore + ' → ' + afterScore +
+          ' 分（评分来源未标注或评分模式不同，不计算差值）。';
       } else if (!pairComparable) {
         text = '本题分数：' + beforeScore + ' → ' + afterScore +
           ' 分（题目匹配不可信，不计算差值）。';
       } else if (!maxScoreCompatible(beforeItem, afterItem)) {
         text = '本题分数：' + beforeScore + ' → ' + afterScore +
-          ' 分（两次满分口径不一致，不计算差值）。';
+          ' 分（满分口径缺失或不一致，不计算差值）。';
       } else {
         diffValue = afterScore - beforeScore;
         text = '本题分数：' + beforeScore + ' → ' + afterScore + ' 分，差值 ' +
@@ -5044,12 +5044,19 @@
       }
 
       // 逐题分数：两侧都已评分、口径一致、匹配结论可信时才计算差值
-      var sameMode = ctx.original
-        ? asText(ctx.original.mode, 'unknown') === asText(report.mode, 'unknown')
-        : false;
-      var sameJob = ctx.original
-        ? asText(ctx.original.job, '') === asText(report.job, '')
-        : false;
+      var originalMode = asText(ctx.original && ctx.original.mode, '').trim().toLowerCase();
+      var currentMode = asText(report.mode, '').trim().toLowerCase();
+      var knownModes = ['real', 'demo', 'fallback'];
+      // 只有两侧模式都明确且一致时才允许进入差值计算；unknown 不视为相同模式。
+      var sameMode = !!ctx.original &&
+        knownModes.indexOf(originalMode) >= 0 &&
+        knownModes.indexOf(currentMode) >= 0 &&
+        originalMode === currentMode;
+      var originalJob = asText(ctx.original && ctx.original.job, '').trim();
+      var currentJob = asText(report.job, '').trim();
+      // 岗位信息缺失也不推定为相同岗位。
+      var sameJob = !!ctx.original && !!originalJob && !!currentJob &&
+        originalJob === currentJob;
       var scoreResult = buildPracticeScoreText(beforeItem, afterItem, {
         pairState: pair.state,
         sameMode: sameMode,
