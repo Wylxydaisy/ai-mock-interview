@@ -137,7 +137,7 @@
 |---|---|
 | `job` | 岗位，只允许 `java` / `web`（忽略大小写与首尾空格；缺省按 `java`） |
 | `answers` | 回答数组，每项 `q`=题目原文，`a`=学生回答；**不能为空**，且至少一条回答非空白 |
-| `answers[].questionId` | 可选。题库稳定 ID；新前端建议随题目一起传，后端会校验 ID 与题干一致。旧前端不传时，后端按题库题干精确匹配补齐 |
+| `answers[].questionId` | 可选。题库稳定 ID；新前端建议随题目一起传，后端以岗位范围内有效的题库 ID 为准。旧前端不传时，后端才按题库题干精确匹配补齐 |
 | `answers[].answerStatus` | 可选。当前仅 `skipped` 表示用户主动跳过；其他情况由后端按答案文本判定：有文本为 `answered`，空文本为 `unanswered`。C 接入跳过状态后传此字段 |
 
 **参数校验（2026-12-20 起）**：以下情况返回 HTTP 400，响应体 `{ "error": "...", "code": 400 }`，不落报告、不调用模型：
@@ -193,7 +193,7 @@
 | `evidence[].score` | 单题得分（整数或 null；正常 real/demo 口径为 0-100，fallback 口径封顶 50） | 模型未提供时按 verdict 规则兜底（pass=85、partial=60、fail=0、unknown=null）；报告页按评分模式显示对应满分 |
 | `evidence[].dimension` | 主归属维度：`technical` / `depth` / `logic` / `match` | 按题目主要考察点归属一个维度，用于统计参与题数和逐题均分 |
 | `evidence[].scoreSource` | `model` 或 `rule` | 标明逐题分数来自模型还是后端规则兜底 |
-| `evidence[].questionId` | 题库稳定 ID，例如 `java-005` | 前后两次练习按同一道题精确对齐；仅当题干能在题库精确匹配时提供，匹配不到为 `null` |
+| `evidence[].questionId` | 题库稳定 ID，例如 `java-005` | 前后两次练习按同一道题精确对齐；优先取本次提交的有效题库 ID；旧请求没有 ID 时按题干精确匹配，匹配不到为 `null` |
 | `evidence[].answerStatus` | `answered` / `unanswered` / `skipped` | 区分已答、空白未答和用户主动跳过；旧请求按答案文本判断，只有前端明确传 `skipped` 才标主动跳过 |
 | `evidence[].scoreStatus` | `real` / `demo` / `fallback` | 标明本条 evidence 所属报告的评分模式；未知模式不会伪装成以上任一状态 |
 | `evidence[].maxScore` | 整数，real/demo 为 100，fallback 为 50 | 展示得分/满分，并识别不同分制；real/demo 与 fallback 不能直接相减比较 |
