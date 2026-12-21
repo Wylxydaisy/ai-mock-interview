@@ -7027,10 +7027,41 @@
 
   function buildTrendChart(periods, granularity) {
     var unit = granularityUnitOf(granularity);
+
+    // X 轴标签宽度估算：字号 11px（.chart-axis），数字/字母、标点、全角符号分开算
+    function estimateLabelWidth(text) {
+      var total = 0;
+      String(text).split('').forEach(function (ch) {
+        if (ch === '.' || ch === ',' || ch === ':' || ch === "'") {
+          total += 3.2;
+        } else if (ch === '–' || ch === '—' || ch === '-') {
+          total += 10;
+        } else if (/[0-9A-Za-z]/.test(ch)) {
+          total += 6.2;
+        } else {
+          total += 11; // 中文等全角字符
+        }
+      });
+      return total;
+    }
+
+    var labelTexts = periods.map(function (p) {
+      return p.shortLabel == null ? '' : String(p.shortLabel);
+    });
+    var maxLabelWidth = labelTexts.reduce(function (max, text) {
+      return Math.max(max, estimateLabelWidth(text));
+    }, 0);
+
+    // 右边距按最长标签的一半 + 余量预留（下限 44），保证末位标签完整显示
+    var PAD = {
+      l: 46,
+      r: Math.max(44, Math.ceil(maxLabelWidth / 2) + 10),
+      t: 18,
+      b: 40
+    };
     // 数据点多时按点数加宽，外层容器横向滚动，避免标签重叠
-    var W = Math.max(720, periods.length * 72 + 64);
+    var W = Math.max(720, periods.length * 72 + PAD.l + PAD.r + 20);
     var H = 300;
-    var PAD = { l: 46, r: 18, t: 18, b: 40 };
     var innerW = W - PAD.l - PAD.r;
     var innerH = H - PAD.t - PAD.b;
 
@@ -7061,15 +7092,37 @@
       return n === 1 ? PAD.l + innerW / 2 : PAD.l + innerW * i / (n - 1);
     }
 
+    // 采样刻度：先按约 8 个标签取步长，末位单独补齐且避免与倒数第二个挨太近
     var step = Math.max(1, Math.ceil(n / 8));
-    periods.forEach(function (p, i) {
-      if (i % step !== 0 && i !== n - 1) {
-        return;
+    var labelIndexes = [];
+    for (var li = 0; li < n; li += step) {
+      labelIndexes.push(li);
+    }
+    if (labelIndexes[labelIndexes.length - 1] !== n - 1) {
+      var prevIndex = labelIndexes[labelIndexes.length - 1];
+      var lastGap = Math.abs(xAt(n - 1) - xAt(prevIndex));
+      if (labelIndexes.length > 1 && lastGap < maxLabelWidth * 1.15) {
+        labelIndexes[labelIndexes.length - 1] = n - 1;
+      } else {
+        labelIndexes.push(n - 1);
+      }
+    }
+
+    labelIndexes.forEach(function (i) {
+      var text = labelTexts[i];
+      var x = xAt(i);
+      var half = estimateLabelWidth(text) / 2;
+      // 靠近左右边界时改用 start / end 对齐，避免标签超出画布被裁切
+      var anchor = 'middle';
+      if (x - half < 2) {
+        anchor = 'start';
+      } else if (x + half > W - 2) {
+        anchor = 'end';
       }
       var label = svgEl('text', {
-        x: xAt(i), y: H - 14, class: 'chart-axis', 'text-anchor': 'middle'
+        x: x, y: H - 14, class: 'chart-axis', 'text-anchor': anchor
       });
-      label.textContent = p.shortLabel;
+      label.textContent = text;
       svg.appendChild(label);
     });
 
