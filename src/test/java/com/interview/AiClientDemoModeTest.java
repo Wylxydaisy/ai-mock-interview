@@ -32,6 +32,26 @@ class AiClientDemoModeTest {
     }
 
     @Test
+    void answerStatusUsesAnswerTextAndPreservesExplicitSkip() {
+        assertEquals("answered", AiClient.resolveAnswerStatus("有内容", ""));
+        assertEquals("answered", AiClient.resolveAnswerStatus("有内容", "unanswered"));
+        assertEquals("unanswered", AiClient.resolveAnswerStatus("  ", ""));
+        assertEquals("skipped", AiClient.resolveAnswerStatus("", "skipped"));
+        assertEquals("skipped", AiClient.resolveAnswerStatus("有内容", "SKIPPED"));
+    }
+
+    @Test
+    void scoreStatusAndMaximumScoreFollowReportMode() {
+        assertEquals("real", AiClient.scoreStatusForMode("real"));
+        assertEquals("demo", AiClient.scoreStatusForMode("demo"));
+        assertEquals("fallback", AiClient.scoreStatusForMode("fallback"));
+        assertEquals(100, AiClient.maxScoreForMode("real"));
+        assertEquals(100, AiClient.maxScoreForMode("demo"));
+        assertEquals(50, AiClient.maxScoreForMode("fallback"));
+        assertNull(AiClient.maxScoreForMode("unknown"));
+    }
+
+    @Test
     void demoFollowUpUsesKnowledgePointInsteadOfRepeatingQuestion() {
         AiClient ai = new AiClient(new AppConfig(), new KnowledgeBase());
         String question = "讲讲 Java 中 == 和 equals 的区别？";
