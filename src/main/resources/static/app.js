@@ -2880,7 +2880,8 @@
     var scoreGrid = document.createElement('div');
     scoreGrid.className = 'score-grid';
     DIMENSIONS.forEach(function (dim) {
-      scoreGrid.appendChild(scoreCard(dim[1], asScore(scores[dim[0]])));
+      var dimState = dimensionScoreState(report, scores, dim[0]);
+      scoreGrid.appendChild(scoreCard(dim[1], dimState, scores[dim[0]]));
     });
     scoreSection.appendChild(scoreGrid);
     root.appendChild(scoreSection);
@@ -2938,7 +2939,7 @@
     }
 
     // 对比数据异步填充，token 变化后旧结果自动丢弃
-    fillComparison(token, scores, fileName);
+    fillComparison(token, report, scores, fileName);
   }
 
   /** 岗位能力模型：两个岗位并列展示，当前岗位高亮 */
@@ -2995,8 +2996,8 @@
     return section;
   }
 
-  /** 与上一份历史报告对比四维分数；任何字段缺失都只给提示，不编造数值 */
-  async function fillComparison(token, currentScores, currentFile) {
+  /** 与上一份历史报告对比四维分数；缺失字段显示“无记录”，口径不同不计算差值 */
+  async function fillComparison(token, report, currentScores, currentFile, retryCount) {
     var body = el('compare-body');
     if (!body) {
       return;
@@ -3008,105 +3009,393 @@
     }
 
     try {
-      var listData = await apiFetch(ENDPOINTS.reports);
+      var detailsData = await apiFetch(ENDPOINTS.reportDetails);
       if (token !== reportRenderToken) {
         return;
       }
-      var files = listData && Array.isArray(listData.reports)
-        ? listData.reports.filter(function (f) { return typeof f === 'string' && f.trim(); })
+      var items = detailsData && Array.isArray(detailsData.reports)
+        ? detailsData.reports.filter(function (item) {
+          return item && typeof item.file === 'string' && item.file;
+        })
         : [];
+      // 时间优先取后端 createdAt，缺失时回退文件名内的时间戳
+      var itemTimeOf = function (item) {
+        if (item && item.createdAt) {
+          var parsed = new Date(item.createdAt);
+          if (isFinite(parsed.getTime())) {
+            return parsed;
+          }
+        }
+        return (item && parseReportTime(item.file)) || null;
+      };
+      items.sort(function (a, b) {
+        var ta = itemTimeOf(a);
+        var tb = itemTimeOf(b);
+        return (tb ? tb.getTime() : 0) - (ta ? ta.getTime() : 0);
+      });
 
-      var currentIndex = files.indexOf(currentFile);
-      var prevFile = currentIndex >= 0 ? files[currentIndex + 1] : files.filter(function (f) {
-        return f !== currentFile;
-      })[0];
+      var currentItem = items.filter(function (item) { return item.file === currentFile; })[0] || null;
+      var currentTime = itemTimeOf(currentItem) || parseReportTime(currentFile);
+
+      var prevItem = null;
+      for (var i = 0; i < items.length; i++) {
+        if (items[i].file === currentFile) {
+          continue;
+        }
+        var itemTime = itemTimeOf(items[i]);
+        if (!currentTime || (itemTime && itemTime.getTime() < currentTime.getTime())) {
+          prevItem = items[i];
+          break;
+        }
+      }
 
       body.textContent = '';
-      if (!prevFile) {
-        body.appendChild(stateNode('暂无可对比的历史报告（这是目前最早的一份）。'));
+      if (!prevItem) {
+        body.appendChild(stateNode('暂无可对比的历史报告（这是目前最早的一份，或没有更早的报告）。'));
         return;
       }
 
-      var prev = await apiFetch(ENDPOINTS.reportFile(prevFile));
-      if (token !== reportRenderToken) {
+      var prevScores = (prevItem.scores && typeof prevItem.scores === 'object') ? prevItem.scores : {};
+      var prevFile = prevItem.file;
+      var currentMode = asText(report.mode, 'unknown');
+      var prevMode = asText(prevItem.mode, 'unknown');
+      var currentJob = asText(report.job, '') || (currentItem ? asText(currentItem.job, '') : '');
+      var prevJob = asText(prevItem.job, '');
+      var sameJob = !(prevJob && currentJob) || prevJob === currentJob;
+
+      var meta = document.createElement('div');
+      meta.className = 'report-detail-compare-meta';
+      var metaParts = ['对比报告：' + prevFile];
+      var prevTime = prevItem.createdAt || (parseReportTime(prevFile)
+        ? formatSessionTime(parseReportTime(prevFile).toISOString()) : '');
+      metaParts.push(prevTime || '时间未记录');
+      metaParts.push(prevJob ? growthJobLabel(prevJob) : '岗位未记录');
+      meta.textContent = metaParts.join(' · ');
+      body.appendChild(meta);
+
+      if (!sameJob) {
+        var jobNote = document.createElement('p');
+        jobNote.className = 'report-detail-compare-note';
+        jobNote.textContent = '岗位不同，仅供参考：仅显示两次原始分数，不计算差值。';
+        body.appendChild(jobNote);
+      }
+
+      var hasPrevScores = Object.keys(prevScores).some(function (key) {
+        return isScoreValue(prevScores[key]);
+      });
+      if (!hasPrevScores) {
+        body.appendChild(stateNode('该历史报告缺少可比较的维度评分，无法计算差值（逐题分不能替代四维总分）。'));
         return;
       }
-      var prevScores = prev && prev.scores && typeof prev.scores === 'object' ? prev.scores : null;
-      if (!prevScores) {
-        body.appendChild(stateNode('上次报告（' + prevFile + '）缺少四维分数，无法对比。'));
-        return;
-      }
+
+      var sameCaliber = currentMode === prevMode;
+      var dimStates = {};
+      var hasUnscoredCurrent = false;
+      DIMENSIONS.forEach(function (dim) {
+        var dimState = dimensionScoreState(report, currentScores, dim[0]);
+        dimStates[dim[0]] = dimState;
+        if (dimState !== 'scored') {
+          hasUnscoredCurrent = true;
+        }
+      });
 
       var grid = document.createElement('div');
-      grid.className = 'compare-grid';
+      grid.className = 'compare-grid report-detail-compare-grid';
       DIMENSIONS.forEach(function (dim) {
-        grid.appendChild(compareItem(dim[1], asScore(currentScores[dim[0]]), asScore(prevScores[dim[0]])));
+        grid.appendChild(compareItem(
+          dim[1],
+          currentScores[dim[0]],
+          prevScores[dim[0]],
+          {
+            sameCaliber: sameCaliber,
+            sameJob: sameJob,
+            currentState: dimStates[dim[0]]
+          }
+        ));
       });
       body.appendChild(grid);
 
       var note = document.createElement('p');
-      note.className = 'compare-note';
-      note.textContent = '对比对象：' + prevFile + '（按报告文件名倒序取上一份）';
+      note.className = 'compare-note report-detail-compare-note';
+      var noteParts = [];
+      if (hasUnscoredCurrent) {
+        noteParts.push('本次存在未评分维度（未计入评分或无有效分数），这些维度不计算差值。');
+      }
+      if (sameCaliber) {
+        noteParts.push('评分口径：' + currentMode + '；差值 = 本次 − 上次（整场四维评价），仅代表两次整体评价的变化，不等同于逐题得分加权变化。');
+      } else {
+        noteParts.push('两次报告评分口径不同（本次 ' + currentMode + ' / 上次 ' + prevMode +
+          '），仅显示原始分数，不计算差值。');
+      }
+      note.textContent = noteParts.join(' ');
       body.appendChild(note);
     } catch (err) {
       if (token !== reportRenderToken) {
         return;
       }
       body.textContent = '';
-      body.appendChild(stateNode('读取历史报告失败：' + ((err && err.message) || '未知错误'), null));
+      var retry = function () {
+        fillComparison(token, report, currentScores, currentFile, (retryCount || 0) + 1);
+      };
+      body.appendChild(errorNode(new Error('历史报告信息加载失败：' + ((err && err.message) || '未知错误')), retry));
     }
   }
 
-  function compareItem(label, current, previous) {
+  /** 有效分数：必须是 0~100 的有限数；null / 空串 / 非法文本都返回 false（不当 0 分） */
+  function isScoreValue(value) {
+    if (value === null || value === undefined) {
+      return false;
+    }
+    if (typeof value === 'string' && !value.trim()) {
+      return false;
+    }
+    var n = typeof value === 'number' ? value : Number(value);
+    return isFinite(n) && n >= 0 && n <= 100;
+  }
+
+  /** 后端可选评分状态字段 → 'unscored' 未计分 / 'scored' 已计分 / '' 无法确认 */
+  function explicitScoreState(value) {
+    if (value === false) {
+      return 'unscored';
+    }
+    if (value === true) {
+      return 'scored';
+    }
+    var text = asText(value, '').trim().toLowerCase();
+    if (!text) {
+      return '';
+    }
+    if (text.indexOf('未计入') >= 0 || text.indexOf('未评分') >= 0 || text.indexOf('不计分') >= 0 ||
+        text.indexOf('无有效评分') >= 0 || text.indexOf('未作答') >= 0 || text.indexOf('跳过') >= 0 ||
+        /unscored|not[_\s-]?scored|skipped|unanswered|not[_\s-]?graded/.test(text)) {
+      return 'unscored';
+    }
+    if (text.indexOf('已计入') >= 0 || text.indexOf('已评分') >= 0 ||
+        /(^|[^a-z])scored|graded/.test(text)) {
+      return 'scored';
+    }
+    return '';
+  }
+
+  /** 报告级 / 维度级显式状态：优先读后端字段，字段不存在时返回空串（不猜测） */
+  function explicitScoreStateFor(report, dim) {
+    var keys = ['scoreStatus', 'scoringStatus', 'gradeStatus', 'scoringState', 'scoreState', 'scored'];
+    var i;
+    for (i = 0; i < keys.length; i++) {
+      var value = report ? report[keys[i]] : undefined;
+      if (value && typeof value === 'object' && !Array.isArray(value)) {
+        if (dim) {
+          var dimState = explicitScoreState(value[dim]);
+          if (dimState) {
+            return dimState;
+          }
+        }
+        continue;
+      }
+      var state = explicitScoreState(value);
+      if (state) {
+        return state;
+      }
+    }
+    if (dim) {
+      var maps = ['dimensionScoreStatus', 'dimensionStatus', 'scoreStates'];
+      for (i = 0; i < maps.length; i++) {
+        var map = report ? report[maps[i]] : undefined;
+        if (map && typeof map === 'object' && !Array.isArray(map)) {
+          var mapped = explicitScoreState(map[dim]);
+          if (mapped) {
+            return mapped;
+          }
+        }
+      }
+    }
+    return '';
+  }
+
+  /** 主问题证据（追问不计入维度题数与评分状态判断） */
+  function mainEvidenceOf(report) {
+    return (Array.isArray(report && report.evidence) ? report.evidence : []).filter(function (item) {
+      return item && typeof item === 'object';
+    });
+  }
+
+  /**
+   * 维度评分状态：
+   * scored=有有效数字分 / unscored=明确未计入评分 / missing=无有效分数 / unknown=0 分但无法确认
+   */
+  function dimensionScoreState(report, scores, dim) {
+    var raw = scores && typeof scores === 'object' ? scores[dim] : null;
+    var hasValue = isScoreValue(raw);
+    var explicit = explicitScoreStateFor(report, dim);
+    if (explicit === 'unscored') {
+      return 'unscored';
+    }
+    if (explicit === 'scored') {
+      return hasValue ? 'scored' : 'unscored';
+    }
+    if (!hasValue) {
+      return 'missing';
+    }
+    if (Math.round(Number(raw)) === 0) {
+      var allEvidence = mainEvidenceOf(report);
+      var dimEvidence = allEvidence.filter(function (item) {
+        return asText(item.dimension, '').trim() === dim;
+      });
+      // 维度证据缺失时退回整场证据判断，避免把旧报告的“真实 0 分”误判为未评分
+      var pool = dimEvidence.length ? dimEvidence : allEvidence;
+      if (!pool.length) {
+        return 'unknown';
+      }
+      var counted = pool.filter(function (item) {
+        var key = scoreQuestionStatus(item).key;
+        return key !== 'unanswered' && key !== 'skipped' && key !== 'missing';
+      }).length;
+      if (!counted) {
+        return 'unscored';
+      }
+    }
+    return 'scored';
+  }
+
+  /** 逐题评分状态：未作答/跳过/缺失/明确未计分时按“未评分”处理，不把缺失当 0 */
+  function questionScoreState(item) {
+    var key = scoreQuestionStatus(item).key;
+    if (key === 'unanswered' || key === 'skipped' || key === 'missing') {
+      return 'unscored';
+    }
+    var explicit = explicitScoreState(item && item.scoreStatus) ||
+      explicitScoreState(item && item.scoringStatus) ||
+      explicitScoreState(item && item.status);
+    if (explicit === 'unscored') {
+      return 'unscored';
+    }
+    var valid = item && typeof item.score === 'number' && isFinite(item.score) &&
+      Math.floor(item.score) === item.score && item.score >= 0 && item.score <= 100;
+    return valid ? 'scored' : 'missing';
+  }
+
+  /**
+   * 单个维度对比卡片。
+   * 差值只由“本次四维分 − 上次四维分”计算（均为有效数值时才计算），
+   * 不复用题量、权重、评分状态等其他字段，缺失/未评分/口径不同一律不计算差值。
+   */
+  function compareItem(label, current, previous, options) {
+    var opts = options || {};
+    var currentState = opts.currentState || (isScoreValue(current) ? 'scored' : 'missing');
+    var currentScored = currentState === 'scored' && isScoreValue(current);
+    var prevScored = isScoreValue(previous);
+    var currentValue = currentScored ? Math.round(Number(current)) : null;
+    var prevValue = prevScored ? Math.round(Number(previous)) : null;
+
     var item = document.createElement('div');
-    item.className = 'compare-item';
+    item.className = 'compare-item report-detail-compare-item';
 
     var name = document.createElement('span');
     name.className = 'compare-name';
     name.textContent = label;
     item.appendChild(name);
 
+    // 本次 / 上次都用带“分”的完整文案，避免只出现一个没有标签的数字
     var values = document.createElement('span');
-    values.className = 'compare-values';
-    values.textContent = '本次 ' + current + ' · 上次 ' + previous;
+    values.className = 'compare-values' + (currentScored ? '' : ' report-detail-compare-values--unscored');
+    values.textContent = '本次 ' + (currentScored ? currentValue + ' 分' : '未评分') +
+      ' · 上次 ' + (prevScored ? prevValue + ' 分' : '无记录');
     item.appendChild(values);
 
-    var diff = current - previous;
     var delta = document.createElement('span');
-    delta.className = 'delta ' + (diff > 0 ? 'delta--up' : (diff < 0 ? 'delta--down' : 'delta--flat'));
-    delta.textContent = diff > 0 ? '+' + diff : String(diff);
+    delta.className = 'delta';
+    var deltaText;
+    var deltaTitle;
+    var deltaKind = 'none';
+    if (!currentScored) {
+      deltaText = '无法比较';
+      deltaTitle = '本次该维度未评分或缺少有效分数，不计算差值';
+    } else if (!prevScored) {
+      deltaText = '无法比较';
+      deltaTitle = '上次该维度缺少有效分数，不计算差值';
+    } else if (opts.sameCaliber === false) {
+      deltaText = '口径不同';
+      deltaTitle = '两次报告评分口径不同，仅显示原始分数';
+    } else if (opts.sameJob === false) {
+      deltaText = '岗位不同';
+      deltaTitle = '两次报告岗位不同，仅显示原始分数';
+    } else {
+      var diff = currentValue - prevValue;
+      if (!isFinite(diff)) {
+        deltaText = '无法比较';
+        deltaTitle = '两侧分数无法解析，不计算差值';
+      } else if (diff > 0) {
+        deltaKind = 'up';
+        deltaText = '差值 +' + diff;
+        deltaTitle = '本次比上次高 ' + diff + ' 分';
+      } else if (diff < 0) {
+        deltaKind = 'down';
+        deltaText = '差值 ' + diff;
+        deltaTitle = '本次比上次低 ' + Math.abs(diff) + ' 分';
+      } else {
+        deltaKind = 'flat';
+        deltaText = '差值 0（持平）';
+        deltaTitle = '两次整场评价分数相同';
+      }
+    }
+
+    delta.classList.add('delta--' + deltaKind);
+    delta.textContent = deltaText;
+    if (deltaTitle) {
+      delta.title = deltaTitle;
+    }
     item.appendChild(delta);
 
     return item;
   }
 
-  function scoreCard(label, value) {
+  /** 四维分数卡片：只有后端返回有效数字分才显示数字；未评分用中性样式与虚线进度条 */
+  function scoreCard(label, state, value) {
     var card = document.createElement('div');
-    card.className = 'score-card';
+    card.className = 'score-card report-detail-score-card';
 
     var name = document.createElement('div');
     name.className = 'score-name';
     name.textContent = label;
 
     var val = document.createElement('div');
-    val.className = 'score-value';
-    val.textContent = String(value);
+    val.className = 'score-value report-detail-score-value';
 
+    var track = document.createElement('div');
+    track.className = 'bar-track';
+
+    card.appendChild(name);
+    card.appendChild(val);
+    card.appendChild(track);
+
+    if (state !== 'scored') {
+      card.classList.add('report-detail-score-card--unscored');
+      val.textContent = '未评分';
+      track.classList.add('report-detail-bar-track--empty');
+      var note = document.createElement('p');
+      note.className = 'report-detail-score-note';
+      note.textContent = state === 'unscored'
+        ? '本次未计入评分'
+        : (state === 'unknown' ? '无法确认评分，不按 0 分处理' : '无有效评分记录');
+      card.appendChild(note);
+      return card;
+    }
+
+    val.textContent = String(value);
     var unit = document.createElement('span');
     unit.className = 'score-unit';
     unit.textContent = '分';
     val.appendChild(unit);
 
-    var track = document.createElement('div');
-    track.className = 'bar-track';
+    if (Math.round(Number(value)) === 0) {
+      card.classList.add('report-detail-score-card--zero');
+    }
+
     var fill = document.createElement('div');
     fill.className = 'bar-fill';
     fill.style.width = value + '%';
     track.appendChild(fill);
 
-    card.appendChild(name);
-    card.appendChild(val);
-    card.appendChild(track);
     return card;
   }
 
@@ -3250,7 +3539,14 @@
       head.appendChild(name);
       var value = document.createElement('span');
       value.className = 'score-dim-value';
-      value.textContent = asScore(scores[dim[0]]) + ' 分（整场总分）';
+      var dimState = dimensionScoreState(report, scores, dim[0]);
+      if (dimState === 'scored') {
+        value.textContent = Math.round(Number(scores[dim[0]])) + ' 分（整场总分）';
+      } else {
+        value.classList.add('report-detail-dim-value--unscored');
+        value.textContent = dimState === 'unscored' ? '未评分（本次未计入评分）'
+          : (dimState === 'unknown' ? '未评分（无法确认，不按 0 分展示）' : '未评分（无有效分数）');
+      }
       head.appendChild(value);
       block.appendChild(head);
 
@@ -3260,16 +3556,59 @@
       var meta = document.createElement('p');
       meta.className = 'score-dim-meta';
       if (matched.length) {
-        var total = matched.reduce(function (sum, item) { return sum + item.score; }, 0);
-        var average = Math.round((total / matched.length) * 10) / 10;
-        meta.textContent = '主问题参与题数：' + matched.length + ' · 逐题均分：' + average +
-          ' 分（仅统计有合法 score 且 dimension=' + dim[0] + ' 的 evidence）';
+        var dimensionAnswered = 0;
+        var dimensionUnanswered = 0;
+        var dimensionSkipped = 0;
+        var dimensionSkippedKnown = 0;
+        var dimensionFollowUps = 0;
+        var dimensionScores = [];
+        matched.forEach(function (item) {
+          var itemState = scoreEvidenceState(item);
+          if (itemState === 'unanswered') {
+            dimensionUnanswered += 1;
+          } else {
+            dimensionAnswered += 1;
+          }
+          var skipStatus = scoreQuestionStatus(item);
+          if (skipStatus.key === 'skipped') {
+            dimensionSkipped += 1;
+            dimensionSkippedKnown += 1;
+          }
+          if (Array.isArray(item.followUps)) {
+            dimensionFollowUps += item.followUps.filter(function (round) {
+              return round && typeof round === 'object';
+            }).length;
+          }
+          if (questionScoreState(item) === 'scored') {
+            dimensionScores.push(item.score);
+          }
+        });
+        var total = dimensionScores.reduce(function (sum, value) { return sum + value; }, 0);
+        var average = dimensionScores.length
+          ? Math.round((total / dimensionScores.length) * 10) / 10
+          : null;
+        var statText = '主问题 ' + matched.length + ' 题 · 已答 ' + dimensionAnswered +
+          ' · 未答 ' + dimensionUnanswered + ' · 跳过 ' +
+          (dimensionSkippedKnown ? String(dimensionSkipped) : '未记录') +
+          ' · 追问 ' + dimensionFollowUps + ' 轮';
+        if (average !== null) {
+          statText += ' · 逐题平均分 ' + average + ' 分 · 最高 ' + Math.max.apply(null, dimensionScores) +
+            ' 分 · 最低 ' + Math.min.apply(null, dimensionScores) + ' 分';
+        } else {
+          statText += ' · 逐题平均分/最高/最低：无记录';
+        }
+        meta.textContent = statText + '（仅统计 score 合法且 dimension=' + dim[0] + ' 的 evidence）';
       } else {
         meta.textContent = dimensionsAvailable
-          ? '主问题参与题数：0 · 暂无该维度的有效逐题分数'
+          ? '主问题 0 题 · 已答 0 · 未答 0 · 跳过未记录 · 追问 0 轮 · 暂无该维度的有效逐题分数'
           : '当前报告没有可用的逐题 score / dimension 字段，旧报告或未评估题目不做推算。';
       }
       block.appendChild(meta);
+      var sourceHint = document.createElement('p');
+      sourceHint.className = 'score-dim-source';
+      sourceHint.textContent = '维度总分与数据来源：' + sourceLine +
+        '；逐题分数不参与总分合成（报告未保存权重与公式）。';
+      block.appendChild(sourceHint);
       body.appendChild(block);
     });
 
@@ -3329,8 +3668,8 @@
       }
       card.appendChild(headRow);
 
-      var scoreValid = typeof item.score === 'number' && isFinite(item.score) &&
-        Math.floor(item.score) === item.score && item.score >= 0 && item.score <= 100;
+      var questionState = questionScoreState(item);
+      var scoreValid = questionState === 'scored';
       var scoreSrc = asText(item.scoreSource, '').trim().toLowerCase();
       var scoreSrcText = scoreSrc === 'model' ? '大模型' : (scoreSrc === 'rule' ? '规则参考' : '未标注/旧报告');
       var dimensionNames = {
@@ -3340,11 +3679,37 @@
         match: '岗位匹配度'
       };
       var dimensionName = dimensionNames[asText(item.dimension, '').trim()] || '未记录';
+
+      var statusInfo = scoreQuestionStatus(item);
+      var tags = document.createElement('div');
+      tags.className = 'report-detail-tags';
+      var dimTag = document.createElement('span');
+      dimTag.className = 'report-detail-tag report-detail-tag--dim';
+      dimTag.textContent = '维度：' + dimensionName;
+      tags.appendChild(dimTag);
+      var statusTag = document.createElement('span');
+      statusTag.className = 'report-detail-tag report-detail-tag--status report-detail-tag--' + statusInfo.key;
+      statusTag.textContent = '状态：' + statusInfo.text;
+      tags.appendChild(statusTag);
+      var scoreTag = document.createElement('span');
+      scoreTag.className = 'report-detail-tag report-detail-tag--score';
+      if (questionState === 'scored') {
+        scoreTag.textContent = '得分：' + item.score + ' 分';
+      } else if (questionState === 'unscored') {
+        scoreTag.classList.add('report-detail-tag--unscored');
+        scoreTag.textContent = '得分：未评分（不计分）';
+      } else {
+        scoreTag.classList.add('report-detail-tag--unscored');
+        scoreTag.textContent = '得分：无有效分数';
+      }
+      tags.appendChild(scoreTag);
+      card.appendChild(tags);
+
       var meta = document.createElement('p');
       meta.className = 'score-q-meta';
-      meta.textContent = '逐题得分：' + (scoreValid
+      meta.textContent = '逐题得分：' + (questionState === 'scored'
           ? (questionScoreMax ? item.score + ' / ' + questionScoreMax + ' 分' : item.score + ' 分（满分口径未标注）')
-          : '暂无') +
+          : (questionState === 'unscored' ? '未评分（本题未计入评分，不按 0 分处理）' : '暂无有效分数')) +
         ' · 主归属维度：' + dimensionName +
         ' · 分数来源：' + scoreSrcText +
         ' · 命中知识：' + asText(item.knowledge, '（未记录）') +
@@ -3359,8 +3724,26 @@
 
       var extra = document.createElement('p');
       extra.className = 'score-q-extra';
-      if (scoreValid && dimensionNames[asText(item.dimension, '').trim()]) {
+      var weightParts = [];
+      if (isScoreValue(item.weight)) {
+        weightParts.push('题目在维度内权重 ' + item.weight + '%');
+      }
+      if (isScoreValue(item.dimensionWeight)) {
+        weightParts.push('维度权重 ' + item.dimensionWeight + '%');
+      }
+      if (typeof item.dimensionContribution === 'number' && isFinite(item.dimensionContribution)) {
+        weightParts.push('折算到维度贡献 ' + item.dimensionContribution + ' 分');
+      }
+      if (typeof item.totalContribution === 'number' && isFinite(item.totalContribution)) {
+        weightParts.push('折算到总分贡献 ' + item.totalContribution + ' 分');
+      }
+      if (weightParts.length) {
+        extra.textContent = '报告提供的权重/折算：' + weightParts.join(' · ') +
+          '；未提供的字段不推算。';
+      } else if (scoreValid && dimensionNames[asText(item.dimension, '').trim()]) {
         extra.textContent = '本题分数仅用于逐题展示及所属维度的题数/均分统计；报告未保存题目权重、维度权重和总分合成公式，因此不计算本题对四维总分的贡献。';
+      } else if (questionState === 'unscored') {
+        extra.textContent = '本题未计入评分（未作答、跳过或报告注明未评分），不按 0 分处理，也不推算维度/总分贡献。';
       } else {
         extra.textContent = '该题缺少有效的逐题分数或维度字段（常见于旧报告、未评估题目），不推算、不补造。';
       }
@@ -3372,6 +3755,30 @@
     body.appendChild(list);
     details.appendChild(body);
     return details;
+  }
+
+  /** 逐题状态：已回答 / 未回答 / 跳过 / 题目缺失 / 无法解析（无字段时不伪造） */
+  function scoreQuestionStatus(item) {
+    if (!asText(item.question, '')) {
+      return { key: 'missing', text: '题目缺失' };
+    }
+    var verdict = asText(item.verdict, '').trim().toLowerCase();
+    var statusField = asText(item.status, '').trim().toLowerCase();
+    if (statusField === 'skipped' || statusField === 'skip' || item.skipped === true || verdict === 'skipped') {
+      return { key: 'skipped', text: '跳过' };
+    }
+    if (verdict === 'unanswered' || scoreEvidenceState(item) === 'unanswered') {
+      return { key: 'unanswered', text: '未回答' };
+    }
+    // 结论为答错但原话/主回答都为空：按未作答处理，避免把“没答”当 0 分
+    if (verdict === 'fail' && !asText(item.quote, '').trim() && !asText(item.mainAnswer, '').trim()) {
+      return { key: 'unanswered', text: '未回答' };
+    }
+    if (verdict === 'pass' || verdict === 'partial' || verdict === 'fail' || verdict === 'ok' ||
+        scoreEvidenceState(item) === 'answered') {
+      return { key: 'answered', text: '已回答' };
+    }
+    return { key: 'unparsed', text: '无法解析' };
   }
 
   function listPanel(title, items) {

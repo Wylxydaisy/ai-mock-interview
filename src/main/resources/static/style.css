@@ -1152,6 +1152,14 @@ body {
   color: var(--text-muted);
 }
 
+/* 缺失值 / 口径不同：中性小字，不暗示涨跌 */
+.delta--none {
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--text-muted);
+  white-space: nowrap;
+}
+
 .compare-note {
   margin: 10px 0 0;
   font-size: 12px;
@@ -1991,6 +1999,184 @@ body {
 
 .score-q-extra {
   color: var(--warn);
+}
+
+/* ===== 报告详情：对比信息 / 维度统计 / 逐题标签（report-detail-*） ===== */
+/* 四维卡片：未评分（中性灰 + 虚线进度条）与真实 0 分（警示色）区分 */
+.report-detail-score-card--unscored .report-detail-score-value {
+  font-size: 22px;
+  color: var(--text-muted);
+}
+
+.report-detail-score-note {
+  margin: 6px 0 0;
+  font-size: 12px;
+  line-height: 1.6;
+  color: var(--text-muted);
+  word-break: break-word;
+}
+
+.report-detail-bar-track--empty {
+  background: transparent;
+  border: 1px dashed var(--muted);
+  opacity: 0.7;
+}
+
+.report-detail-score-card--zero .report-detail-score-value {
+  color: var(--danger);
+}
+
+.report-detail-score-card--zero .bar-fill {
+  background: var(--danger);
+}
+
+.report-detail-compare-values--unscored {
+  color: var(--text-muted);
+}
+
+.report-detail-dim-value--unscored {
+  color: var(--text-muted);
+  font-weight: 600;
+}
+
+.report-detail-tag--unscored {
+  color: var(--text-muted);
+  background: var(--surface-alt);
+  border-style: dashed;
+}
+
+.report-detail-compare-meta {
+  margin: 0 0 8px;
+  font-size: 12px;
+  line-height: 1.7;
+  color: var(--text-muted);
+  word-break: break-word;
+}
+
+.report-detail-compare-note {
+  margin: 6px 0 0;
+  font-size: 12px;
+  line-height: 1.7;
+  color: var(--warn-strong);
+  word-break: break-word;
+}
+
+.report-detail-compare-grid {
+  margin-top: 10px;
+}
+
+/* 对比卡片：显式恢复两列布局（后定义的 .compare-item 为块级；用复合选择器提升优先级） */
+.compare-grid .report-detail-compare-item {
+  display: grid;
+  grid-template-columns: 1fr auto;
+  align-items: center;
+  gap: 4px 10px;
+  margin-top: 0;
+  padding: 12px 14px;
+  background: var(--surface-alt);
+}
+
+.compare-grid .report-detail-compare-item .compare-values {
+  grid-column: 1 / 2;
+  font-size: 13px;
+  color: var(--text-muted);
+}
+
+.compare-grid .report-detail-compare-item .delta {
+  grid-row: 1 / 3;
+  grid-column: 2 / 3;
+  align-self: center;
+  text-align: right;
+  font-size: 14px;
+  white-space: nowrap;
+}
+
+/* 无法比较 / 口径不同 / 岗位不同：小字中性色，避免被误读成差值为 0 */
+.compare-grid .report-detail-compare-item .delta--none {
+  font-size: 12px;
+  font-weight: 600;
+}
+
+.score-dim-source {
+  margin: 4px 0 0;
+  font-size: 12px;
+  line-height: 1.7;
+  color: var(--text-muted);
+  word-break: break-word;
+}
+
+.report-detail-tags {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-top: 8px;
+}
+
+.report-detail-tag {
+  display: inline-flex;
+  align-items: center;
+  padding: 2px 8px;
+  font-size: 12px;
+  line-height: 1.6;
+  color: var(--text-muted);
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: 999px;
+  word-break: break-word;
+}
+
+.report-detail-tag--dim {
+  color: var(--primary-strong);
+  background: var(--primary-soft);
+  border-color: var(--primary-border);
+}
+
+.report-detail-tag--score {
+  color: var(--text);
+  font-weight: 600;
+}
+
+.report-detail-tag--answered {
+  color: var(--success-strong);
+  background: var(--success-soft);
+  border-color: var(--success-border);
+}
+
+.report-detail-tag--unanswered,
+.report-detail-tag--missing {
+  color: var(--danger);
+  background: var(--danger-soft);
+  border-color: var(--danger-border);
+}
+
+.report-detail-tag--skipped {
+  color: var(--warn-strong);
+  background: var(--warn-soft);
+  border-color: var(--warn-border);
+}
+
+.report-detail-tag--unparsed {
+  color: var(--text-muted);
+  background: var(--surface-alt);
+  border-color: var(--border);
+}
+
+/* 375px 小屏：对比卡片改为单列，避免分值被挤压 */
+@media (max-width: 480px) {
+  .compare-grid .report-detail-compare-item {
+    grid-template-columns: 1fr;
+    gap: 6px;
+  }
+
+  .compare-grid .report-detail-compare-item .delta {
+    grid-row: auto;
+    grid-column: 1 / -1;
+    text-align: left;
+  }
+
+  .report-detail-tags {
+    gap: 4px;
+  }
 }
 
 .trend-chart {
@@ -3461,6 +3647,40 @@ body {
   .bubble {
     background: #fff;
     box-shadow: none;
+  }
+
+  /* 报告详情新增元素：打印时用白底 + 灰边，保留状态文字可读性 */
+  .report-detail-compare-item {
+    background: #fff;
+    border-color: #ccc;
+    break-inside: avoid;
+    page-break-inside: avoid;
+  }
+
+  .report-detail-compare-meta,
+  .report-detail-compare-note,
+  .score-dim-source {
+    color: #333;
+  }
+
+  .report-detail-tags {
+    break-inside: avoid;
+    page-break-inside: avoid;
+  }
+
+  .report-detail-tag {
+    background: #fff;
+    border-color: #ccc;
+  }
+
+  /* 未评分进度条与真实 0 分在打印时仍可区分 */
+  .report-detail-bar-track--empty {
+    border-color: #999;
+    opacity: 1;
+  }
+
+  .report-detail-score-card--zero .report-detail-score-value {
+    color: #b91c1c;
   }
 
   /* 打印时折叠区保持折叠态，只留 summary，避免报告被拉长 */
