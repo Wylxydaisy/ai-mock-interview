@@ -113,6 +113,7 @@
     answers: Object.create(null),   // 题号 -> 最终回答（含后续追问回答）
     mainAnswers: Object.create(null), // 题号 -> 首次主回答（不追问覆盖）
     drafts: Object.create(null),    // 题号 -> textarea 草稿
+    skippedIndexes: [],             // 题号列表：用户主动跳过（进入下一题/上一题且本题无有效回答）
     practicePoint: '',              // 专项复练的考点（空表示完整面试）
     practiceKind: '',               // ''=普通/准备页复练，'growth'=历史薄弱点复练
     practiceSource: '',             // 'auto'=自动匹配，'manual'=手动选择考点
@@ -920,6 +921,7 @@
     state.answers = Object.create(null);
     state.mainAnswers = Object.create(null);
     state.drafts = Object.create(null);
+    state.skippedIndexes = [];
     state.practicePoint = preset ? asText(opts.practicePoint, '') : '';
     state.practiceKind = preset ? asText(opts.practiceKind, '') : '';
     state.practiceSource = preset ? asText(opts.practiceSource, '') : '';
@@ -1475,6 +1477,7 @@
 
     pushMessage('user', answer);
     state.answers[state.index] = answer; // 记录本题最新一次回答（含追问回答）
+    clearQuestionSkipped(state.index);   // 补答后不再是“主动跳过”
     var existingMain = state.mainAnswers[state.index];
     if (!(typeof existingMain === 'string' && existingMain.trim())) {
       state.mainAnswers[state.index] = answer; // 首次提交作为主回答，后续追问不覆盖
@@ -1549,7 +1552,20 @@
     state.drafts[state.index] = el('answer-input').value;
   }
 
-  function markPracticeSkip(index) {
+  /**
+   * 记录“用户主动跳过”：进入下一题/上一题且本题没有有效回答。
+   * 普通面试只记在内存（state.skippedIndexes），复练会话同时写回本地会话快照。
+   */
+  function markQuestionSkipped(index) {
+    if (mainAnswerText(index)) {
+      return;
+    }
+    if (!Array.isArray(state.skippedIndexes)) {
+      state.skippedIndexes = [];
+    }
+    if (state.skippedIndexes.indexOf(index) === -1) {
+      state.skippedIndexes.push(index);
+    }
     if (!state.practiceSession) {
       return;
     }
@@ -1568,12 +1584,30 @@
     }
   }
 
+  /** 本题补答后撤销“跳过”标记，避免状态残留 */
+  function clearQuestionSkipped(index) {
+    if (Array.isArray(state.skippedIndexes)) {
+      var pos = state.skippedIndexes.indexOf(index);
+      if (pos >= 0) {
+        state.skippedIndexes.splice(pos, 1);
+      }
+    }
+    if (state.practiceSession && Array.isArray(state.practiceSession.skippedIndexes)) {
+      var left = state.practiceSession.skippedIndexes.filter(function (idx) {
+        return idx !== index;
+      });
+      if (left.length !== state.practiceSession.skippedIndexes.length) {
+        updatePracticeSession({ skippedIndexes: left });
+      }
+    }
+  }
+
   function goPrev() {
     if (state.busy || state.index <= 0) {
       return;
     }
     saveCurrentQuestionState();
-    markPracticeSkip(state.index);
+    markQuestionSkipped(state.index);
     haltVoice(); // 切换题目时停止识别，避免语音结果落到另一题
     state.index -= 1;
     renderQuestion();
@@ -1588,7 +1622,7 @@
     }
     saveCurrentQuestionState();
     keepTypedAnswer();
-    markPracticeSkip(state.index);
+    markQuestionSkipped(state.index);
     haltVoice();
     state.index += 1;
     renderQuestion();
@@ -1605,6 +1639,7 @@
     state.answers = Object.create(null);
     state.mainAnswers = Object.create(null);
     state.drafts = Object.create(null);
+    state.skippedIndexes = [];
     state.practicePoint = '';
     state.practiceKind = '';
     state.practiceSource = '';
@@ -2638,42 +2673,40 @@
   /* ===== 视图三：评估报告 ===== */
   /**
    * 从本题 threads 中按顺序提取追问轮次（面试官追问 + 我的回答）。
-   * 文本去重，空文本跳过；不含参考要点等任何隐藏字段。
+   * 配对与去重按消息下标 + role 判断，不再用文本 value 当唯一 key：
+   * 用户重复同一段回答、或回答恰好与某条追问文本相同时都不会被丢弃。
+   * role=error 等界面提示不是对话轮次，不进入 turns（也不会被当成题干）。
    */
   function extractFollowUpTurns(msgs) {
     var list = Array.isArray(msgs) ? msgs : [];
     var turns = [];
-    var seen = Object.create(null);
+    var used = Object.create(null);
 
-    function take(text) {
-      var value = asText(text, '').trim();
-      if (!value || seen[value]) {
-        return '';
-      }
-      seen[value] = true;
-      return value;
+    function roleOf(msg) {
+      return asText(msg && msg.role, '').trim().toLowerCase();
     }
 
     for (var i = 0; i < list.length; i++) {
       var msg = list[i];
-      if (!msg || msg.role !== 'ai') {
+      if (!msg || roleOf(msg) !== 'ai' || used['m' + i]) {
         continue;
       }
-      var question = take(msg.text);
+      var question = asText(msg.text, '').trim();
+      used['m' + i] = true;
       var reply = '';
       for (var j = i + 1; j < list.length; j++) {
         var next = list[j];
-        if (!next) {
+        if (!next || used['m' + j]) {
           continue;
         }
-        if (next.role === 'ai') {
+        var nextRole = roleOf(next);
+        if (nextRole === 'ai') {
           break;
         }
-        if (next.role === 'user') {
-          reply = take(next.text);
-          if (reply) {
-            i = j; // 已配对，跳过这条回答，避免下一轮重复配对
-          }
+        if (nextRole === 'user') {
+          reply = asText(next.text, '').trim();
+          used['m' + j] = true;
+          i = j; // 已配对，跳过这条回答，避免下一轮重复配对
           break;
         }
       }
@@ -2717,6 +2750,27 @@
     return parts.join('\n');
   }
 
+  /** 本题作答状态：answered / unanswered / skipped（skipped 只有前端知道） */
+  function questionAnswerStatus(index) {
+    if (mainAnswerText(index)) {
+      return 'answered';
+    }
+    var skipped = Array.isArray(state.skippedIndexes) ? state.skippedIndexes : [];
+    var sessionSkipped = state.practiceSession && Array.isArray(state.practiceSession.skippedIndexes)
+      ? state.practiceSession.skippedIndexes
+      : [];
+    if (skipped.indexOf(index) >= 0 || sessionSkipped.indexOf(index) >= 0) {
+      return 'skipped';
+    }
+    return 'unanswered';
+  }
+
+  /** 真实题目 ID：只用题目自带字段，前端不生成、不伪造 id */
+  function reportQuestionId(question) {
+    return asText(question && (question.questionId || question.question_id || question.id || question.code), '')
+      .trim();
+  }
+
   async function finishInterview() {
     if (state.busy) {
       return;
@@ -2726,23 +2780,33 @@
     haltVoice();
     keepTypedAnswer();
 
-    var answers = state.questions
-      .map(function (q, i) {
-        var turns = extractFollowUpTurns(state.threads[i]).map(function (t) {
-          return { q: t.question, a: t.answer };
-        });
-        return {
-          q: asText(q && q.question, ''),
-          a: buildAnswerText(i),
-          turns: turns,
-          mainAnswer: mainAnswerText(i) // 纯主回答，单独落盘供报告页展示（a 仍只送模型）
-        };
-      })
-      .filter(function (item) {
-        return item.a.trim() !== '';
+    // 提交范围：已作答 + 主动跳过 +（复练子集内）未作答的题；普通面试未接触的题不上报
+    var practiceScope = !!(state.practicePoint || state.practiceKind);
+    var answers = [];
+    state.questions.forEach(function (q, i) {
+      var answerStatus = questionAnswerStatus(i);
+      if (answerStatus === 'unanswered' && !practiceScope) {
+        return;
+      }
+      var turns = extractFollowUpTurns(state.threads[i]).map(function (t) {
+        return { q: t.question, a: t.answer };
       });
+      var item = {
+        q: asText(q && q.question, ''),
+        a: buildAnswerText(i),
+        turns: turns,
+        mainAnswer: mainAnswerText(i), // 纯主回答，单独落盘供报告页展示（a 仍只送模型）
+        answerStatus: answerStatus
+      };
+      var questionId = reportQuestionId(q);
+      if (questionId) {
+        item.questionId = questionId;
+      }
+      answers.push(item);
+    });
 
-    if (!answers.length) {
+    var hasAnyText = answers.some(function (item) { return item.a.trim() !== ''; });
+    if (!hasAnyText) {
       showToast('请先至少完成一道题的回答。');
       return;
     }
@@ -3481,8 +3545,12 @@
     return card;
   }
 
-  /** 单题是否作答：优先 verdict，其次原话/主回答，再退回理由文案 */
+  /** 单题是否作答：优先 answerStatus，其次 verdict，再退回原话/主回答与理由文案 */
   function scoreEvidenceState(item) {
+    var answerStatus = asText(item && (item.answerStatus || item.answer_status), '').trim().toLowerCase();
+    if (answerStatus === 'skipped' || answerStatus === 'unanswered') {
+      return 'unanswered';
+    }
     var v = asText(item.verdict, '').trim().toLowerCase();
     if (v === 'unanswered') {
       return 'unanswered';
@@ -3844,6 +3912,17 @@
     if (!asText(item.question, '')) {
       return { key: 'missing', text: '题目缺失' };
     }
+    // 后端 evidence.answerStatus 是显式状态，优先于任何文本推断
+    var answerStatus = asText(item.answerStatus || item.answer_status, '').trim().toLowerCase();
+    if (answerStatus === 'skipped') {
+      return { key: 'skipped', text: '主动跳过' };
+    }
+    if (answerStatus === 'unanswered') {
+      return { key: 'unanswered', text: '未回答' };
+    }
+    if (answerStatus === 'answered') {
+      return { key: 'answered', text: '已回答' };
+    }
     var verdict = asText(item.verdict, '').trim().toLowerCase();
     var statusField = asText(item.status, '').trim().toLowerCase();
     if (statusField === 'skipped' || statusField === 'skip' || item.skipped === true || verdict === 'skipped') {
@@ -4138,9 +4217,32 @@
   }
 
   /**
+   * 两段题干是否可视为同一题内容。
+   * 归一化后完全相等 → 一致；短题包含关系且长度接近、或相似度达到模糊阈值 → 视为一致；
+   * 文本缺失时不做冲突判定（返回 true，交由“待确认”标记处理）。
+   */
+  function questionTextConsistent(a, b) {
+    var na = normalizeMatchText(a);
+    var nb = normalizeMatchText(b);
+    if (!na || !nb) {
+      return true;
+    }
+    if (na === nb) {
+      return true;
+    }
+    var shortSide = Math.min(na.length, nb.length);
+    var longSide = Math.max(na.length, nb.length) || 1;
+    if (shortSide >= 8 && (na.indexOf(nb) >= 0 || nb.indexOf(na) >= 0) && shortSide / longSide >= 0.6) {
+      return true;
+    }
+    return questionSimilarity(na, nb) >= 0.8;
+  }
+
+  /**
    * 在一组 evidence 中查找目标题目。
-   * 返回 { state: 'exact'|'fuzzy'|'none', item, by }：
+   * 返回 { state: 'exact'|'conflict'|'fuzzy'|'none', item, by }：
    * 优先级：稳定 ID → 归一化题干完全相等 → 包含关系 / 高相似度（标记 fuzzy）。
+   * questionId 命中但题干明显不一致时返回 conflict，调用方不得据此计算差值。
    */
   function findEvidenceForQuestion(evidence, questionText, stableId) {
     var list = Array.isArray(evidence) ? evidence.filter(function (item) {
@@ -4150,6 +4252,9 @@
     if (targetId) {
       var byId = list.filter(function (item) { return evidenceStableId(item) === targetId; })[0];
       if (byId) {
+        if (!questionTextConsistent(byId.question, questionText)) {
+          return { state: 'conflict', item: byId, by: 'id' };
+        }
         return { state: 'exact', item: byId, by: 'id' };
       }
     }
@@ -4202,16 +4307,25 @@
       return normalizeMatchText(text);
     }).filter(Boolean);
 
-    var best = null;
+    // 1) questionId 精确匹配优先；id 命中但题干明显不一致时返回 conflict（不计算差值）
+    var idHit = null;
     list.forEach(function (item) {
       var id = evidenceStableId(item);
-      if (id && idSet[id]) {
-        best = { state: 'exact', item: item, by: 'id' };
-        return;
+      if (!idHit && id && idSet[id]) {
+        idHit = item;
       }
-      if (best && best.state === 'exact' && best.by === 'id') {
-        return;
-      }
+    });
+    if (idHit) {
+      var consistent = !normTargets.length || normTargets.some(function (target) {
+        return questionTextConsistent(idHit.question, target);
+      });
+      return consistent
+        ? { state: 'exact', item: idHit, by: 'id' }
+        : { state: 'conflict', item: idHit, by: 'id' };
+    }
+
+    var best = null;
+    list.forEach(function (item) {
       var q = normalizeMatchText(item.question);
       if (!q) {
         return;
@@ -4238,6 +4352,59 @@
       }
     });
     return best;
+  }
+
+  /**
+   * 复练前后配对结论：questionId 优先，其次是题干。
+   * state：'id' 精确（ID 一致）/ 'text' 精确（题干一致）/ 'fuzzy' 模糊待确认 /
+   *        'conflict' ID 相同但内容不一致 / 'different' 两侧 ID 不同 / 'topic' 同考点不同题 / 'none'
+   */
+  function practicePairMatch(beforeItem, afterItem, baseMatch) {
+    var base = baseMatch && typeof baseMatch === 'object' ? baseMatch : { state: 'none' };
+    if (!beforeItem || !afterItem) {
+      return { state: 'none' };
+    }
+    var beforeId = evidenceStableId(beforeItem);
+    var afterId = evidenceStableId(afterItem);
+    if (beforeId && afterId) {
+      if (beforeId !== afterId) {
+        return { state: 'different' };
+      }
+      if (!questionTextConsistent(beforeItem.question, afterItem.question)) {
+        return { state: 'conflict' };
+      }
+      return { state: 'id' };
+    }
+    if (base.state === 'exact' && base.by === 'text') {
+      return { state: 'text' };
+    }
+    if (base.state === 'fuzzy') {
+      return { state: 'fuzzy', score: base.score };
+    }
+    return { state: 'topic' };
+  }
+
+  /** 报告声明的逐题满分：未声明返回 null（不默认 100） */
+  function declaredMaxScore(item) {
+    if (!item || typeof item !== 'object') {
+      return null;
+    }
+    var raw = item.maxScore !== undefined ? item.maxScore : item.max_score;
+    if (raw === null || raw === undefined || (typeof raw === 'string' && !raw.trim())) {
+      return null;
+    }
+    var n = Number(raw);
+    return isFinite(n) && n > 0 ? n : null;
+  }
+
+  /** 满分口径是否可比：任一侧缺失时沿用现有 mode/岗位兼容判断，不把缺失当满分 100 */
+  function maxScoreCompatible(a, b) {
+    var ma = declaredMaxScore(a);
+    var mb = declaredMaxScore(b);
+    if (ma === null || mb === null) {
+      return true;
+    }
+    return ma === mb;
   }
 
   /** 逐题分数文案：只有有效数字分才显示数字，未评分不按 0 分处理 */
@@ -4269,15 +4436,34 @@
     return parts.length ? parts.join(' · ') : '';
   }
 
+  /** 逐题作答状态 key：answered / unanswered / skipped / ''（无法确认，不猜测） */
+  function answerStatusKeyOf(item) {
+    if (!item) {
+      return '';
+    }
+    var raw = asText(item.answerStatus || item.answer_status, '').trim().toLowerCase();
+    if (raw === 'answered' || raw === 'unanswered' || raw === 'skipped') {
+      return raw;
+    }
+    var key = scoreQuestionStatus(item).key;
+    if (key === 'answered' || key === 'unanswered' || key === 'skipped') {
+      return key;
+    }
+    return '';
+  }
+
   function practiceAnswerStateText(item) {
     if (!item) {
       return '未记录';
     }
-    var state = scoreEvidenceState(item);
-    if (state === 'unanswered') {
+    var key = answerStatusKeyOf(item);
+    if (key === 'skipped') {
+      return '主动跳过';
+    }
+    if (key === 'unanswered') {
       return '未作答';
     }
-    if (state === 'answered') {
+    if (key === 'answered') {
       var v = asText(item.verdict, '').trim().toLowerCase();
       var label = v === 'pass' ? '回答正确' : (v === 'partial' ? '部分正确' : (v === 'fail' ? '答错' : ''));
       return label ? '已作答（' + label + '）' : '已作答（结论未标注）';
@@ -4374,7 +4560,11 @@
     if (!after) {
       return { key: 'unknown', text: '无法比较' };
     }
-    if (scoreEvidenceState(after) === 'unanswered') {
+    var afterKey = answerStatusKeyOf(after);
+    if (afterKey === 'skipped') {
+      return { key: 'unanswered', text: '本次主动跳过' };
+    }
+    if (afterKey === 'unanswered' || scoreEvidenceState(after) === 'unanswered') {
       return { key: 'unanswered', text: '未作答' };
     }
     var v = asText(after.verdict, '').trim().toLowerCase();
@@ -4405,6 +4595,64 @@
     row.appendChild(name);
     row.appendChild(text);
     return row;
+  }
+
+  /**
+   * 复练前后逐题分数文案：只有两侧都有效已评分、岗位/评分口径/满分口径一致、
+   * 且匹配结论可信时才计算差值；skipped / unanswered 不按 0 分处理。
+   * 返回 { text, diff }，diff 为 null 表示本次没有计算差值。
+   */
+  function buildPracticeScoreText(beforeItem, afterItem, options) {
+    var opts = options || {};
+    var pairState = asText(opts.pairState, 'none');
+    var beforeScore = beforeItem && questionScoreState(beforeItem) === 'scored' && isScoreValue(beforeItem.score)
+      ? Math.round(Number(beforeItem.score)) : null;
+    var afterScore = afterItem && questionScoreState(afterItem) === 'scored' && isScoreValue(afterItem.score)
+      ? Math.round(Number(afterItem.score)) : null;
+    var beforeAnswerKey = answerStatusKeyOf(beforeItem);
+    var afterAnswerKey = answerStatusKeyOf(afterItem);
+    var pairComparable = pairState === 'id' || pairState === 'text' || pairState === 'fuzzy';
+    var text = '';
+    var diffValue = null;
+
+    if (beforeScore !== null && afterScore !== null) {
+      if (!opts.sameJob || !opts.sameMode) {
+        text = '本题分数：' + beforeScore + ' → ' + afterScore + ' 分（' +
+          (!opts.sameJob ? '岗位不同' : '评分口径不同') + '，不计算差值）。';
+      } else if (!pairComparable) {
+        text = '本题分数：' + beforeScore + ' → ' + afterScore +
+          ' 分（题目匹配不可信，不计算差值）。';
+      } else if (!maxScoreCompatible(beforeItem, afterItem)) {
+        text = '本题分数：' + beforeScore + ' → ' + afterScore +
+          ' 分（两次满分口径不一致，不计算差值）。';
+      } else {
+        diffValue = afterScore - beforeScore;
+        text = '本题分数：' + beforeScore + ' → ' + afterScore + ' 分，差值 ' +
+          (diffValue > 0 ? '+' + diffValue : (diffValue < 0 ? String(diffValue) : '0（持平）')) +
+          (pairState === 'fuzzy' ? '（题目为模糊匹配，差值仅供参考）。' : '。');
+      }
+    } else if (afterScore !== null) {
+      if (beforeAnswerKey === 'skipped') {
+        text = '原状态：主动跳过；本次状态：已作答并评分（' + afterScore +
+          ' 分）。跳过不按 0 分计算，因此不显示提高分数。';
+      } else if (beforeAnswerKey === 'unanswered') {
+        text = '原状态：未作答；本次状态：已作答并评分（' + afterScore +
+          ' 分）。原题未作答不按 0 分处理，因此不计算差值。';
+      } else {
+        text = '本题分数：原报告无有效逐题分 → ' + afterScore + ' 分（无法计算差值）。';
+      }
+    } else if (beforeScore !== null) {
+      if (afterAnswerKey === 'skipped') {
+        text = '本题分数：' + beforeScore + ' 分 → 本次主动跳过（不按 0 分计算，不计算差值）。';
+      } else if (afterAnswerKey === 'unanswered') {
+        text = '本题分数：' + beforeScore + ' 分 → 本次未作答（不按 0 分计算，不计算差值）。';
+      } else {
+        text = '本题分数：' + beforeScore + ' 分 → 新报告无有效逐题分（无法计算差值）。';
+      }
+    } else if (beforeItem || afterItem) {
+      text = '本题分数：两侧均无有效逐题分，不计算差值。';
+    }
+    return { text: text, diff: diffValue };
   }
 
   /**
@@ -4450,8 +4698,9 @@
     section.appendChild(body);
 
     function computeMatches() {
+      // 复练前证据自带 questionId 时优先按 ID 匹配（两侧都有 ID 才可能命中）
       ctx.afterMatch = sourceQuestionText
-        ? findEvidenceForQuestion(evidence, sourceQuestionText, '')
+        ? findEvidenceForQuestion(evidence, sourceQuestionText, sourceQuestionId)
         : { state: 'none', item: null, by: '' };
       if (!ctx.afterMatch || ctx.afterMatch.state === 'none') {
         ctx.afterMatch = matchPracticeEvidence(evidence, targetTexts, targetIds);
@@ -4489,11 +4738,10 @@
         .filter(function (item) { return item && typeof item === 'object'; });
       var beforeItem = ctx.match && ctx.match.state !== 'none' ? ctx.match.item : null;
       var afterItem = ctx.afterMatch && ctx.afterMatch.state !== 'none' ? ctx.afterMatch.item : null;
-      var beforeQText = normalizeMatchText(beforeItem ? beforeItem.question : sourceQuestionText);
-      var afterQText = normalizeMatchText(afterItem ? afterItem.question : '');
-      var crossQuestion = !!(beforeItem && afterItem && beforeQText && afterQText && beforeQText !== afterQText);
+      var pair = practicePairMatch(beforeItem, afterItem, ctx.afterMatch);
+      var crossQuestion = pair.state === 'topic' || pair.state === 'different';
 
-      // 匹配状态：精确 / 模糊待确认 / 未匹配 / 原报告缺逐题 / 新报告缺逐题
+      // 匹配状态：questionId 精确 / 题干精确 / 模糊待确认 / ID 冲突 / 未匹配 / 报告缺逐题
       var matchBadge;
       if (ctx.loading) {
         matchBadge = { key: 'unknown', text: '正在读取原报告…' };
@@ -4503,14 +4751,22 @@
         matchBadge = { key: 'unknown', text: '原报告不可用（仅展示会话记录的薄弱点）' };
       } else if (sourceFile && !originalEvidence.length) {
         matchBadge = { key: 'unknown', text: '原报告缺逐题数据' };
-      } else if (beforeItem && ctx.match.state === 'exact' && crossQuestion) {
-        matchBadge = { key: 'weak', text: '原题已精确匹配；复练题为同考点不同题' };
-      } else if (beforeItem && ctx.match.state === 'exact') {
-        matchBadge = { key: 'steady', text: '已精确匹配原题' };
-      } else if (beforeItem && ctx.match.state === 'fuzzy') {
+      } else if (!beforeItem) {
+        matchBadge = { key: 'unknown', text: '未匹配到原题' };
+      } else if (!afterItem) {
+        matchBadge = { key: 'unknown', text: '新报告中未匹配到原题' };
+      } else if (pair.state === 'id') {
+        matchBadge = { key: 'steady', text: '已精确匹配（questionId 一致）' };
+      } else if (pair.state === 'text') {
+        matchBadge = { key: 'steady', text: '已精确匹配（题干一致）' };
+      } else if (pair.state === 'conflict') {
+        matchBadge = { key: 'weak', text: '题目 ID 相同但内容不一致，待确认' };
+      } else if (pair.state === 'different') {
+        matchBadge = { key: 'weak', text: '题目 ID 不同，非同一题' };
+      } else if (pair.state === 'fuzzy') {
         matchBadge = { key: 'weak', text: '模糊匹配待确认' };
       } else {
-        matchBadge = { key: 'unknown', text: '未匹配到原题' };
+        matchBadge = { key: 'weak', text: '同考点不同题（按考点关联）' };
       }
       var statusBadge = document.createElement('span');
       statusBadge.className = 'compare-status compare-status--' + matchBadge.key;
@@ -4525,47 +4781,29 @@
         body.appendChild(changeBadge);
       }
 
-      // 逐题分数：只有两侧都是有效数字分，且评分口径与岗位一致时才计算差值
-      var beforeScore = beforeItem && questionScoreState(beforeItem) === 'scored' && isScoreValue(beforeItem.score)
-        ? Math.round(Number(beforeItem.score)) : null;
-      var afterScore = afterItem && questionScoreState(afterItem) === 'scored' && isScoreValue(afterItem.score)
-        ? Math.round(Number(afterItem.score)) : null;
-      var scoreText = '';
-      if (beforeScore !== null && afterScore !== null) {
-        var sameMode = ctx.original
-          ? asText(ctx.original.mode, 'unknown') === asText(report.mode, 'unknown')
-          : false;
-        var sameJob = ctx.original
-          ? asText(ctx.original.job, '') === asText(report.job, '')
-          : false;
-        if (sameMode && sameJob && !crossQuestion) {
-          var diff = afterScore - beforeScore;
-          scoreText = '本题分数：' + beforeScore + ' → ' + afterScore + ' 分，差值 ' +
-            (diff > 0 ? '+' + diff : (diff < 0 ? String(diff) : '0（持平）')) + '。';
-        } else if (sameMode && sameJob) {
-          scoreText = '本题分数：' + beforeScore + ' → ' + afterScore +
-            ' 分（原题与本次复练题不同，不计算差值）。';
-        } else {
-          scoreText = '本题分数：' + beforeScore + ' → ' + afterScore + ' 分（' +
-            (!sameJob ? '岗位不同' : '评分口径不同') + '，不计算差值）。';
-        }
-      } else if (afterScore !== null) {
-        scoreText = '本题分数：原报告无有效逐题分 → ' + afterScore + ' 分（无法计算差值）。';
-      } else if (beforeScore !== null) {
-        scoreText = '本题分数：' + beforeScore + ' 分 → 新报告无有效逐题分（无法计算差值）。';
-      } else if (beforeItem || afterItem) {
-        scoreText = '本题分数：两侧均无有效逐题分，不计算差值。';
-      }
-      if (scoreText) {
+      // 逐题分数：两侧都已评分、口径一致、匹配结论可信时才计算差值
+      var sameMode = ctx.original
+        ? asText(ctx.original.mode, 'unknown') === asText(report.mode, 'unknown')
+        : false;
+      var sameJob = ctx.original
+        ? asText(ctx.original.job, '') === asText(report.job, '')
+        : false;
+      var scoreResult = buildPracticeScoreText(beforeItem, afterItem, {
+        pairState: pair.state,
+        sameMode: sameMode,
+        sameJob: sameJob
+      });
+      if (scoreResult.text) {
         var scoreLine = document.createElement('p');
         scoreLine.className = 'practice-compare-score';
-        scoreLine.textContent = scoreText;
+        scoreLine.textContent = scoreResult.text;
         body.appendChild(scoreLine);
       }
 
       var note = document.createElement('p');
       note.className = 'practice-compare-note';
-      note.textContent = '逐题分数只来自报告实际保存的 score；差值仅在两侧都匹配到题目、分数有效且评分口径与岗位一致时计算。' +
+      note.textContent = '逐题分数与状态只来自报告实际保存的 score / answerStatus；' +
+        'skipped、unanswered、未评分、满分口径不一致或题目匹配不可信时都不计算差值。' +
         (state.practiceSource === 'manual' ? '本次为手动选择考点复练。' : '');
       body.appendChild(note);
 
@@ -4585,7 +4823,9 @@
       } else if (beforeItem) {
         beforeCol.appendChild(practiceCompareRow('匹配状态', ctx.match.state === 'fuzzy'
           ? '模糊匹配待确认（题干相似度 ' + Math.round((ctx.match.score || 0) * 100) + '%）'
-          : '已精确匹配'));
+          : (ctx.match.state === 'conflict'
+            ? '题目 ID 相同但内容不一致，待确认'
+            : (ctx.match.by === 'id' ? '已精确匹配（questionId 一致）' : '已精确匹配（题干一致）'))));
         beforeCol.appendChild(practiceCompareRow('原题干', asText(beforeItem.question,
           sourceQuestionText || '（未记录）')));
         beforeCol.appendChild(practiceCompareRow('原作答状态', practiceAnswerStateText(beforeItem)));
@@ -4648,7 +4888,9 @@
           }
           card.appendChild(head);
           card.appendChild(practiceCompareRow('匹配状态',
-            entry.state === 'exact' ? '已精确匹配' : '模糊匹配待确认'));
+            entry.state === 'exact'
+              ? (entry.by === 'id' ? '已精确匹配（questionId 一致）' : '已精确匹配（题干一致）')
+              : (entry.state === 'conflict' ? '题目 ID 相同但内容不一致，待确认' : '模糊匹配待确认')));
           card.appendChild(practiceCompareRow('复练作答状态', practiceAnswerStateText(item)));
           card.appendChild(practiceCompareRow('复练作答内容',
             asText(item.quote, '') || asText(item.mainAnswer, '') || '（报告未保存作答原文）'));
@@ -4705,11 +4947,21 @@
       if (beforeItem && afterItem) {
         var beforeQ = normalizeMatchText(beforeItem.question || sourceQuestionText);
         var afterQ = normalizeMatchText(afterItem.question);
-        if (ctx.match.state === 'fuzzy') {
+        if (pair.state === 'fuzzy') {
           var fuzzyNote = document.createElement('p');
           fuzzyNote.className = 'practice-compare-note';
-          fuzzyNote.textContent = '模糊匹配只按题干相似度关联，需人工确认是否为同一道题；未确认前不把逐题差值当作确定结论。';
+          fuzzyNote.textContent = '模糊匹配只按题干相似度关联，需人工确认是否为同一道题；即使给出差值，也仅作参考，不能当作确定的成绩提升。';
           body.appendChild(fuzzyNote);
+        } else if (pair.state === 'conflict') {
+          var conflictNote = document.createElement('p');
+          conflictNote.className = 'practice-compare-note';
+          conflictNote.textContent = '两次报告的 questionId 相同，但题干内容明显不一致，已标记“待确认”，不计算分数差值。';
+          body.appendChild(conflictNote);
+        } else if (pair.state === 'different') {
+          var idNote = document.createElement('p');
+          idNote.className = 'practice-compare-note';
+          idNote.textContent = '两侧 questionId 不同，按不同题目处理，不计算分数差值。';
+          body.appendChild(idNote);
         } else if (beforeQ && afterQ && beforeQ !== afterQ) {
           var diffNote = document.createElement('p');
           diffNote.className = 'practice-compare-note';
