@@ -4544,6 +4544,77 @@ body {
   }
 }
 
+/* ===== 中断恢复：温和提示条 + “等待 AI 判断被刷新”后的安全操作 ===== */
+.resume-banner {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 10px;
+  margin: 0 0 12px;
+  padding: 10px 12px;
+  font-size: 13px;
+  line-height: 1.65;
+  color: var(--primary-strong);
+  background: var(--primary-soft);
+  border: 1px solid var(--primary-border);
+  border-radius: 10px;
+}
+
+.resume-banner-text {
+  flex: 1 1 260px;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.resume-banner-actions {
+  display: inline-flex;
+  flex: none;
+  gap: 6px;
+}
+
+/* 深色模式下提示条依赖主题 token；边框加粗一点，避免只靠颜色区分 */
+[data-theme="dark"] .resume-banner {
+  border-color: var(--primary-border);
+}
+
+.resume-notice {
+  margin: 0 0 12px;
+  padding: 10px 12px;
+  font-size: 13px;
+  line-height: 1.7;
+  color: var(--warn-strong);
+  background: var(--warn-soft);
+  border: 1px solid var(--warn-border);
+  border-radius: 10px;
+}
+
+.resume-notice-text {
+  margin: 0 0 8px;
+  overflow-wrap: anywhere;
+}
+
+.resume-notice-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+@media (max-width: 640px) {
+  .resume-banner-actions {
+    width: 100%;
+  }
+
+  .resume-banner-actions .btn {
+    flex: 1 1 auto;
+    min-height: 40px;
+  }
+
+  .resume-notice-actions .btn {
+    flex: 1 1 auto;
+    min-height: 40px;
+  }
+}
+
 /* ===== 复练前后「差异摘要」 ===== */
 .diff-summary {
   margin: 4px 0 12px;
@@ -4846,6 +4917,8 @@ body {
   .interview-progress,
   .question-nav,
   .retry-bar,
+  .resume-banner,
+  .resume-notice,
   .confirm-dialog,
   .growth-filter-bar,
   .growth-actions,

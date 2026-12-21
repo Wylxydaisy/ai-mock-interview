@@ -187,6 +187,26 @@
       <div id="practice-banner" class="banner banner--practice" hidden></div>
       <div id="focus-banner" class="banner banner--focus" hidden></div>
 
+      <!-- 刷新恢复提示：只声明“已恢复草稿”，不承诺追问状态已完成 -->
+      <div id="resume-banner" class="resume-banner" role="status" aria-live="polite" hidden>
+        <span class="resume-banner-text">检测到上次未完成的答题内容，已恢复草稿；部分追问状态可能需要重新判断。</span>
+        <span class="resume-banner-actions">
+          <button id="btn-resume-keep" class="btn btn-ghost btn-sm" type="button">继续作答</button>
+          <button id="btn-resume-discard" class="btn btn-ghost btn-sm" type="button">重新开始</button>
+        </span>
+      </div>
+
+      <!-- AI 判断中被刷新：不自动重发，只提供人工确认后的三个安全操作 -->
+      <div id="resume-notice" class="resume-notice" role="status" aria-live="polite" hidden>
+        <p id="resume-notice-text" class="resume-notice-text"></p>
+        <div class="resume-notice-actions">
+          <button id="btn-resume-judge" class="btn btn-ghost btn-sm" type="button"
+            title="用已恢复的回答重新请求一次追问判断">重新判断追问</button>
+          <button id="btn-resume-answer" class="btn btn-ghost btn-sm" type="button">重新作答</button>
+          <button id="btn-resume-skip" class="btn btn-ghost btn-sm" type="button">跳过此题</button>
+        </div>
+      </div>
+
       <!-- 实时进度：只表示当前前端会话状态（切题 / 提交 / 跳过 / 恢复会话都会同步刷新） -->
       <div id="interview-progress" class="interview-progress" hidden
         title="进度来自当前前端会话；复练会话只保存已答与跳过索引，答案本身不落盘">

@@ -716,6 +716,510 @@
     }
   }
 
+  /* ===== 答题中断恢复 =====
+     只保存前端能确认的状态（岗位 / 题目 / 题号 / 已提交回答 / 草稿 / 跳过 / 气泡 / 追问跳过 / 复练关联）。
+     追问内容与“等待 AI 判断”由后端决定，刷新后不自动重发请求，只在 wasBusy 时提示用户确认。 */
+  var INTERVIEW_SNAPSHOT_KEY = 'aiMockInterview.interviewDraft.v1';
+  var INTERVIEW_SNAPSHOT_HOURS = 24;
+  var interviewSnapshotTimer = null;
+  var interviewSnapshotRestoring = false;
+  var interviewSnapshotWarned = false;
+  var resumeNoticeIndex = -1;   // 快照里“刷新时正在等待 AI”的题号
+  var resumeNoticePhase = '';   // 该次等待是首答（answer）还是追问（followup）
+
+  /** 只保留非空字符串，避免把 null / 对象写进快照 */
+  function snapshotTextMap(source) {
+    var out = Object.create(null);
+    if (!source || typeof source !== 'object') {
+      return out;
+    }
+    Object.keys(source).forEach(function (key) {
+      var value = source[key];
+      if (typeof value === 'string' && value.trim()) {
+        out[key] = value;
+      }
+    });
+    return out;
+  }
+
+  /** 气泡只保留 ai / user；错误提示是临时 UI，不作为恢复内容 */
+  function snapshotThreadMap(source) {
+    var out = Object.create(null);
+    if (!source || typeof source !== 'object') {
+      return out;
+    }
+    Object.keys(source).forEach(function (key) {
+      var list = source[key];
+      if (!Array.isArray(list)) {
+        return;
+      }
+      var kept = [];
+      list.forEach(function (msg) {
+        if (!msg || typeof msg !== 'object') {
+          return;
+        }
+        var role = msg.role === 'user' ? 'user' : (msg.role === 'ai' ? 'ai' : '');
+        var text = asText(msg.text, '');
+        if (!role || !text.trim()) {
+          return;
+        }
+        var item = { role: role, text: text };
+        if (msg.note) {
+          item.note = true;
+        }
+        kept.push(item);
+      });
+      if (kept.length) {
+        out[key] = kept;
+      }
+    });
+    return out;
+  }
+
+  function interviewSnapshotPayload() {
+    if (!state.jobId || !Array.isArray(state.questions) || !state.questions.length || state.liveReport) {
+      return null;
+    }
+    return {
+      version: 1,
+      savedAt: isoNow(),
+      jobId: state.jobId,
+      jobName: state.jobName,
+      questions: state.questions,
+      index: state.index,
+      answers: snapshotTextMap(state.answers),
+      mainAnswers: snapshotTextMap(state.mainAnswers),
+      drafts: snapshotTextMap(state.drafts),
+      skippedIndexes: Array.isArray(state.skippedIndexes) ? state.skippedIndexes.slice() : [],
+      threads: snapshotThreadMap(state.threads),
+      followUpSkipped: Object.keys(state.followUpSkipped || {}).filter(function (key) {
+        return state.followUpSkipped[key] === true;
+      }),
+      focusPlan: Array.isArray(state.focusPlan) ? state.focusPlan : null,
+      practice: {
+        point: state.practicePoint,
+        kind: state.practiceKind,
+        source: state.practiceSource,
+        topic: state.practiceTopic,
+        questionTexts: state.practiceQuestionTexts,
+        evidence: state.practiceEvidence,
+        sourceReportId: state.practiceSourceReportId,
+        sourceWeakPoint: state.practiceSourceWeakPoint,
+        sourceQuestion: state.practiceSourceQuestion,
+        pointTotal: state.practicePointTotal,
+        sessionId: state.practiceSessionId
+      },
+      // 只有“正在等 AI 判断回答 / 追问”才需要刷新后提示确认；
+      // 生成报告期间的 busy 不代表某道题提交状态未知，不做成恢复提示。
+      wasBusy: !!state.busy && !!state.busyPhase,
+      busyPhase: state.busyPhase || ''
+    };
+  }
+
+  function saveInterviewSnapshot() {
+    if (interviewSnapshotRestoring) {
+      return;
+    }
+    // 只在答题页可见时保存：查看历史报告 / 岗位选择页不再写入旧面试快照
+    var view = el('view-interview');
+    if (!view || view.hidden) {
+      return;
+    }
+    var payload = interviewSnapshotPayload();
+    if (!payload) {
+      return;
+    }
+    // 当前题的未提交文本还在 textarea 里，单独带上，避免只保存已切走的草稿
+    var input = el('answer-input');
+    var currentDraft = input ? input.value : '';
+    if (typeof currentDraft === 'string' && currentDraft.trim()) {
+      payload.currentDraft = currentDraft;
+    }
+    try {
+      window.localStorage.setItem(INTERVIEW_SNAPSHOT_KEY, JSON.stringify(payload));
+    } catch (err) {
+      if (!interviewSnapshotWarned) {
+        interviewSnapshotWarned = true;
+        recordDiagnostic('interview-snapshot-write', {
+          path: INTERVIEW_SNAPSHOT_KEY,
+          code: (err && err.name) || 'WRITE_FAILED',
+          message: '本次答题进度无法写入本地存储'
+        });
+        showToast('浏览器本地存储不可用或空间不足，刷新后可能无法恢复本次答题进度；当前作答仍可继续。');
+      }
+    }
+  }
+
+  function scheduleInterviewSnapshot(delay) {
+    if (interviewSnapshotRestoring) {
+      return;
+    }
+    if (interviewSnapshotTimer) {
+      clearTimeout(interviewSnapshotTimer);
+    }
+    interviewSnapshotTimer = setTimeout(function () {
+      interviewSnapshotTimer = null;
+      saveInterviewSnapshot();
+    }, typeof delay === 'number' ? delay : 400);
+  }
+
+  function clearInterviewSnapshot() {
+    if (interviewSnapshotTimer) {
+      clearTimeout(interviewSnapshotTimer);
+      interviewSnapshotTimer = null;
+    }
+    try {
+      window.localStorage.removeItem(INTERVIEW_SNAPSHOT_KEY);
+    } catch (e) {
+      // 存储不可用时忽略：没有可清理的内容
+    }
+  }
+
+  function readInterviewSnapshot() {
+    var raw;
+    try {
+      raw = window.localStorage.getItem(INTERVIEW_SNAPSHOT_KEY);
+    } catch (err) {
+      recordDiagnostic('interview-snapshot-read', {
+        path: INTERVIEW_SNAPSHOT_KEY,
+        code: (err && err.name) || 'UNAVAILABLE',
+        message: '本地存储不可用，跳过答题进度恢复'
+      });
+      return null; // 隐私模式：不提示，直接按新面试开始
+    }
+    if (!raw) {
+      return null;
+    }
+    var parsed = null;
+    var broken = false;
+    try {
+      parsed = JSON.parse(raw);
+      if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed) ||
+          Number(parsed.version) !== 1 || !asText(parsed.jobId, '') ||
+          !Array.isArray(parsed.questions) || !parsed.questions.length) {
+        broken = true;
+      }
+    } catch (e) {
+      broken = true;
+    }
+    if (broken) {
+      var removed = false;
+      try {
+        window.localStorage.removeItem(INTERVIEW_SNAPSHOT_KEY);
+        removed = true;
+      } catch (e) {
+        removed = false;
+      }
+      recordDiagnostic('interview-snapshot-read', {
+        path: INTERVIEW_SNAPSHOT_KEY,
+        code: 'BAD_DATA',
+        message: '答题草稿数据损坏，已清理'
+      });
+      showToast(removed
+        ? '上次的答题草稿数据已损坏，已自动清理，不影响重新开始面试。'
+        : '本地答题草稿无法读取（可能是隐私模式或存储被限制），已忽略。');
+      return null;
+    }
+    var savedAt = Date.parse(asText(parsed.savedAt, ''));
+    if (!isFinite(savedAt) || (Date.now() - savedAt) > INTERVIEW_SNAPSHOT_HOURS * 3600 * 1000) {
+      try {
+        window.localStorage.removeItem(INTERVIEW_SNAPSHOT_KEY);
+      } catch (e) {
+        // 过期数据清理失败不影响本次面试
+      }
+      return null;
+    }
+    return parsed;
+  }
+
+  function hideResumeBanner() {
+    var banner = el('resume-banner');
+    if (banner) {
+      banner.hidden = true;
+    }
+  }
+
+  function hideResumeNotice() {
+    var notice = el('resume-notice');
+    if (notice) {
+      notice.hidden = true;
+    }
+    resumeNoticeIndex = -1;
+    resumeNoticePhase = '';
+  }
+
+  /** “等待 AI 判断时被刷新”：明确说明无法确认，只提供人工确认后的操作 */
+  function showResumeNotice(busyPhase) {
+    var notice = el('resume-notice');
+    var text = el('resume-notice-text');
+    if (!notice || !text) {
+      return;
+    }
+    var followupPhase = busyPhase === 'followup';
+    var hasAnswer = !!mainAnswerText(state.index);
+    text.textContent = followupPhase
+      ? '上次刷新时正在等待 AI 判断追问，无法确认服务端是否已完成这次判断。请先确认本题状态，再选择下面的操作。'
+      : '上次刷新时正在提交回答，无法确认服务端是否已保存。请先确认本题状态，再选择下面的操作。';
+    var judgeBtn = el('btn-resume-judge');
+    if (judgeBtn) {
+      // 没有可重放的回答文本时，只保留“重新作答 / 跳过此题”
+      judgeBtn.hidden = !hasAnswer;
+      judgeBtn.disabled = !hasAnswer;
+    }
+    notice.hidden = false;
+  }
+
+  /** 清空某一题在前端恢复出的回答 / 气泡 / 草稿（不触碰其它题） */
+  function discardQuestionState(index) {
+    delete state.answers[index];
+    delete state.mainAnswers[index];
+    delete state.threads[index];
+    delete state.drafts[index];
+    delete state.followUpSkipped[index];
+    clearRetry();
+    if (index === state.index) {
+      var input = el('answer-input');
+      if (input) {
+        input.value = '';
+      }
+    }
+    clearQuestionSkipped(index);
+  }
+
+  function currentResumeIndex() {
+    return resumeNoticeIndex >= 0 ? resumeNoticeIndex : state.index;
+  }
+
+  function resumeJudgeFollowUp() {
+    if (state.busy) {
+      return;
+    }
+    var index = currentResumeIndex();
+    if (index !== state.index) {
+      showToast('请先在题目导航中回到这道题，再重新判断追问。');
+      return;
+    }
+    var answer = typeof state.answers[index] === 'string' ? state.answers[index].trim() : '';
+    if (!answer) {
+      showToast('本题没有可重放的回答文本，请选择「重新作答」。');
+      return;
+    }
+    var phase = resumeNoticePhase;
+    hideResumeNotice();
+    // repeat：回答与气泡已恢复，不重复写入；只重新请求一次追问判断
+    sendAnswer(answer, { repeat: true, replyingToFollowUp: phase === 'followup' });
+  }
+
+  function resumeRetryAnswer() {
+    if (state.busy) {
+      return;
+    }
+    var index = currentResumeIndex();
+    if (index !== state.index) {
+      showToast('请先在题目导航中回到这道题，再重新作答。');
+      return;
+    }
+    askConfirm({
+      title: '重新作答本题',
+      text: '将清空本题已恢复的回答与追问记录。若上次提交其实已经成功，重新提交可能产生重复记录，请确认后再继续。',
+      cancel: '取消',
+      ok: '清空并重新作答',
+      cancelPrimary: true
+    }).then(function (confirmed) {
+      if (!confirmed) {
+        return;
+      }
+      discardQuestionState(index);
+      hideResumeNotice();
+      renderQuestion();
+      var input = el('answer-input');
+      if (input) {
+        input.focus();
+      }
+      showToast('已清空本题，可重新作答。');
+      scheduleInterviewSnapshot(0);
+    });
+  }
+
+  function resumeSkipQuestion() {
+    if (state.busy) {
+      return;
+    }
+    var index = currentResumeIndex();
+    if (index !== state.index) {
+      showToast('请先在题目导航中回到这道题，再跳过。');
+      return;
+    }
+    askConfirm({
+      title: '跳过本题',
+      text: '将丢弃本题已恢复的回答，并把本题记为跳过（不计入报告中的回答）。是否继续？',
+      cancel: '取消',
+      ok: '跳过本题',
+      cancelPrimary: true
+    }).then(function (confirmed) {
+      if (!confirmed) {
+        return;
+      }
+      discardQuestionState(index);
+      markQuestionSkipped(index);
+      hideResumeNotice();
+      if (index + 1 < state.questions.length) {
+        state.index = index + 1;
+        renderQuestion();
+        showToast('已跳过本题，进入下一题。');
+      } else {
+        renderQuestion();
+        showToast('已跳过本题，这是最后一题，可点击「结束并生成报告」。');
+      }
+      scheduleInterviewSnapshot(0);
+    });
+  }
+
+  /**
+   * 用快照恢复答题页。busy 一律恢复为 false：
+   * 绝不把“等待 AI 判断”的 loading 状态永久留在页面上。
+   */
+  function restoreInterviewSnapshot(snap) {
+    if (!snap) {
+      return false;
+    }
+    var questions = snap.questions.filter(function (q) {
+      return q && typeof q === 'object' && asText(q.question, '');
+    });
+    if (!questions.length) {
+      clearInterviewSnapshot();
+      return false;
+    }
+
+    interviewSnapshotRestoring = true;
+    try {
+      state.jobId = asText(snap.jobId, '');
+      if (!state.jobId) {
+        return false;
+      }
+      state.jobName = asText(snap.jobName, '') || JOB_NAME_FALLBACK[state.jobId] || state.jobId;
+      state.questions = questions;
+      state.index = Math.min(Math.max(Number(snap.index) || 0, 0), questions.length - 1);
+      state.answers = snapshotTextMap(snap.answers);
+      state.mainAnswers = snapshotTextMap(snap.mainAnswers);
+      state.drafts = snapshotTextMap(snap.drafts);
+      state.threads = snapshotThreadMap(snap.threads);
+
+      state.followUpSkipped = Object.create(null);
+      (Array.isArray(snap.followUpSkipped) ? snap.followUpSkipped : []).forEach(function (key) {
+        var idx = Number(key);
+        if (idx >= 0 && idx < questions.length) {
+          state.followUpSkipped[idx] = true;
+        }
+      });
+
+      state.skippedIndexes = [];
+      (Array.isArray(snap.skippedIndexes) ? snap.skippedIndexes : []).forEach(function (key) {
+        var idx = Number(key);
+        if (idx >= 0 && idx < questions.length && state.skippedIndexes.indexOf(idx) === -1) {
+          state.skippedIndexes.push(idx);
+        }
+      });
+
+      // 当前题的 textarea 内容优先于 drafts，避免互相覆盖
+      var currentDraft = typeof snap.currentDraft === 'string' ? snap.currentDraft : '';
+      if (currentDraft.trim()) {
+        state.drafts[state.index] = currentDraft;
+      } else {
+        delete state.drafts[state.index];
+      }
+
+      var practice = (snap.practice && typeof snap.practice === 'object') ? snap.practice : {};
+      state.practicePoint = asText(practice.point, '');
+      state.practiceKind = asText(practice.kind, '');
+      state.practiceSource = asText(practice.source, '');
+      state.practiceTopic = asText(practice.topic, '');
+      state.practiceQuestionTexts = Array.isArray(practice.questionTexts) ? practice.questionTexts.slice() : [];
+      state.practiceEvidence = (practice.evidence && typeof practice.evidence === 'object') ? practice.evidence : null;
+      state.practiceSourceReportId = asText(practice.sourceReportId, '');
+      state.practiceSourceWeakPoint = asText(practice.sourceWeakPoint, '');
+      state.practiceSourceQuestion = asText(practice.sourceQuestion, '');
+      state.practicePointTotal = Number(practice.pointTotal) || 0;
+      // 复练会话以本地存储中的记录为准，避免快照与存储里出现两份不一致的会话
+      state.practiceSession = null;
+      state.practiceSessionId = asText(practice.sessionId, '');
+      if (state.practiceSessionId) {
+        state.practiceSession = listPracticeSessions().filter(function (item) {
+          return item.sessionId === state.practiceSessionId;
+        })[0] || null;
+        if (!state.practiceSession) {
+          state.practiceSessionId = '';
+        }
+      }
+
+      state.focusPlan = Array.isArray(snap.focusPlan) ? snap.focusPlan : null;
+      state.liveReport = null;
+      state.busy = false;
+      state.busyPhase = '';
+      state.retryContext = null;
+
+      hideResumeNotice();
+      clearRetry();
+
+      el('job-badge').textContent = state.jobName;
+      el('progress').textContent = '';
+      el('answer-box').hidden = false;
+      renderPracticeBanner(state.practicePoint, questions.length, state.practiceKind);
+      renderFocusBanner();
+      showView('interview');
+      renderQuestion();
+    } finally {
+      interviewSnapshotRestoring = false;
+    }
+
+    var pendingAny = Object.keys(state.threads).some(function (key) {
+      return hasPendingFollowUp(Number(key));
+    });
+    var draftAny = Object.keys(state.drafts).some(function (key) {
+      return typeof state.drafts[key] === 'string' && state.drafts[key].trim();
+    });
+    // 有草稿 / 待回答追问 / 刷新时正在等待 AI：都要提示，不伪装成完整恢复
+    if (snap.wasBusy || pendingAny || draftAny) {
+      var banner = el('resume-banner');
+      if (banner) {
+        banner.hidden = false;
+      }
+    }
+    if (snap.wasBusy) {
+      resumeNoticeIndex = state.index;
+      resumeNoticePhase = asText(snap.busyPhase, '');
+      showResumeNotice(resumeNoticePhase);
+    }
+    // 恢复完成后刷新一次 savedAt，并让 wasBusy 不再重复提示（等待状态已交还给用户确认）
+    scheduleInterviewSnapshot();
+    return true;
+  }
+
+  /** 页面初始化时尝试恢复：任何异常都退回岗位选择，不让页面崩溃 */
+  function restoreInterviewOnLoad() {
+    var snap = readInterviewSnapshot();
+    if (!snap) {
+      return;
+    }
+    try {
+      restoreInterviewSnapshot(snap);
+    } catch (err) {
+      clearInterviewSnapshot();
+      recordDiagnostic('interview-snapshot-restore', {
+        path: INTERVIEW_SNAPSHOT_KEY,
+        code: (err && err.name) || 'RESTORE_FAILED',
+        message: '恢复答题进度失败，已回到岗位选择'
+      });
+      showToast('上次的答题进度无法恢复，已回到岗位选择。');
+      try {
+        resetInterview();
+      } catch (e) {
+        // 恢复失败后的清理也失败时，保持岗位页可用
+      }
+      showView('jobs');
+    }
+  }
+
   /* ===== 视图一：岗位选择 ===== */
   async function loadJobs() {
     var box = el('jobs-list');
@@ -1298,6 +1802,7 @@
   async function startInterview(job, options) {
     haltVoice(); // 进入新面试前先收口语音，避免上一轮识别残留
     haltSpeech(); // 停止上一轮播报
+    clearInterviewSnapshot(); // 新面试开始即作废上一场的恢复快照，避免刷新后串场
     var opts = options || {};
     var preset = Array.isArray(opts.questions) && opts.questions.length ? opts.questions : null;
 
@@ -1703,6 +2208,7 @@
       );
       speakCurrentQuestion();
     }
+    scheduleInterviewSnapshot(); // 切题 / 恢复后同步落盘，刷新能回到同一题
   }
 
   function renderThread() {
@@ -1973,6 +2479,7 @@
     }
     state.threads[state.index].push(msg);
     renderThread();
+    scheduleInterviewSnapshot(); // 追问 / 回答气泡一并保存，刷新后能显示已完成的追问轮次
   }
 
   var CHAT_HISTORY_ROUNDS = 3;      // 最多保留最近 3 轮
@@ -2267,6 +2774,7 @@
     showToast('已跳过本轮追问，可进入下一题。');
     updateAnswerPrompt();
     updateProgress();
+    scheduleInterviewSnapshot(0); // “跳过追问”标记要能刷新后恢复，避免再次追问
   }
 
   /**
@@ -2610,6 +3118,9 @@
     haltVoiceAnswer();
     haltVoice();
     setBusy(false);
+    clearInterviewSnapshot(); // 放弃本次面试：连恢复快照一起清掉
+    hideResumeBanner();
+    hideResumeNotice();
   }
 
   // 页面内自定义确认弹窗（原生 <dialog>），替代浏览器原生 confirm
@@ -2740,6 +3251,13 @@
     // 主按钮文案、下一题与跳过追问的可用性、动态提示统一由状态机刷新
     updateAnswerPrompt();
     updateProgress();
+
+    // 等待 AI 判断时立即落盘 wasBusy，刷新后才能提示“无法确认是否已提交”
+    if (value) {
+      saveInterviewSnapshot();
+    } else {
+      scheduleInterviewSnapshot();
+    }
   }
 
   /* ===== 语音识别（浏览器原生 SpeechRecognition，纯语音模式使用） ===== */
@@ -2919,6 +3437,9 @@
       input.value = appendDictationText(base, spoken);
       state.drafts[state.index] = input.value;
     }
+    if (commit && spoken) {
+      scheduleInterviewSnapshot(); // 语音输入的文字也要能刷新后恢复为草稿
+    }
     updateDictationUI();
     if (!commit) {
       setDictationStatus('已取消语音输入，未写入文本。', '');
@@ -3016,6 +3537,7 @@
       if (spoken && input) {
         input.value = appendDictationText(input.value, spoken);
         state.drafts[state.index] = input.value;
+        scheduleInterviewSnapshot();
       }
       if (failed) {
         setDictationStatus(failed, 'error');
@@ -3838,6 +4360,7 @@
         finalText += finalChunk;
       }
       input.value = baseText + finalText + interim;
+      scheduleInterviewSnapshot(); // 连续语音识别中随时刷新也不丢已识别内容
     };
 
     recognition.onerror = function (event) {
@@ -3867,6 +4390,7 @@
 
       if (finalText) {
         input.value = baseText + finalText;
+        scheduleInterviewSnapshot();
         setVoiceStatus('识别完成，可继续编辑后提交。', '');
       } else if (!hasError) {
         setVoiceStatus('未获取到语音内容，可重试或直接输入文字。', 'warn');
@@ -4063,6 +4587,9 @@
       state.growth = null; // 新报告落盘后让成长报告缓存失效
       renderReport(state.liveReport, { source: 'live' });
       loadHistory();
+      clearInterviewSnapshot(); // 报告已生成：不再需要中断恢复快照
+      hideResumeBanner();
+      hideResumeNotice();
 
       // 复练会话完成：写回新报告关联（仅前端本地存储）
       var finishedSessionId = state.practiceSession ? state.practiceSession.sessionId : state.practiceSessionId;
@@ -10254,7 +10781,45 @@
     // 输入变化时同步“未提交 / 已输入”等提示与主按钮状态
     el('answer-input').addEventListener('input', function () {
       updateAnswerPrompt();
+      scheduleInterviewSnapshot(); // 未提交草稿实时落盘（防抖）
     });
+
+    // 中断恢复提示条与“等待 AI 判断被刷新”后的安全操作
+    var resumeKeepBtn = el('btn-resume-keep');
+    if (resumeKeepBtn) {
+      resumeKeepBtn.addEventListener('click', hideResumeBanner);
+    }
+    var resumeDiscardBtn = el('btn-resume-discard');
+    if (resumeDiscardBtn) {
+      resumeDiscardBtn.addEventListener('click', function () {
+        askConfirm({
+          title: '重新开始面试',
+          text: '将清空已恢复的草稿、回答与追问记录，并回到岗位选择。是否继续？',
+          cancel: '保留恢复内容',
+          ok: '重新开始',
+          cancelPrimary: true
+        }).then(function (confirmed) {
+          if (!confirmed) {
+            return;
+          }
+          resetInterview();
+          showView('jobs');
+          loadJobs();
+        });
+      });
+    }
+    var resumeJudgeBtn = el('btn-resume-judge');
+    if (resumeJudgeBtn) {
+      resumeJudgeBtn.addEventListener('click', resumeJudgeFollowUp);
+    }
+    var resumeAnswerBtn = el('btn-resume-answer');
+    if (resumeAnswerBtn) {
+      resumeAnswerBtn.addEventListener('click', resumeRetryAnswer);
+    }
+    var resumeSkipBtn = el('btn-resume-skip');
+    if (resumeSkipBtn) {
+      resumeSkipBtn.addEventListener('click', resumeSkipQuestion);
+    }
     el('btn-finish').addEventListener('click', finishInterview);
     el('btn-reselect').addEventListener('click', reselectJob);
     el('btn-history-refresh').addEventListener('click', loadHistory);
@@ -10339,6 +10904,9 @@
     setBusy(false);
     setupHomeBanner();
     setupGuide();
+    // 刷新 / 关闭页面前同步保存一次，避免防抖窗口内的输入丢失
+    window.addEventListener('pagehide', saveInterviewSnapshot);
+    restoreInterviewOnLoad(); // 有可恢复的答题进度时直接进入答题页并给出温和提示
     loadJobs();
   }
 
