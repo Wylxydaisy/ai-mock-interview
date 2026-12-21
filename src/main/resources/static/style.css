@@ -37,6 +37,13 @@
   --toast-text: #ffffff;
   --dialog-bg: #ffffff;
 
+  /* 弹层（modal）：浅色用不透明卡片 + 柔和遮罩，避免底层内容透出 */
+  --modal-overlay: rgba(15, 23, 42, 0.45);
+  --modal-surface: #ffffff;
+  --modal-surface-soft: #f8faff;
+  --modal-border: #e6eaf2;
+  --modal-shadow: 0 24px 60px -20px rgba(15, 23, 42, 0.45);
+
   /* 页头与主题切换器（浅色：浅灰白底 + 深色文字） */
   --header-bg: linear-gradient(180deg, #ffffff 0%, #f2f5fb 100%);
   --header-border: #e6eaf2;
@@ -107,6 +114,13 @@
   --toast-bg: rgba(15, 23, 42, 0.96);
   --toast-text: #f1f5f9;
   --dialog-bg: #0e1424;
+
+  /* 弹层：深色下遮罩加深、弹窗用不透明表面色，禁止透出底层报告内容 */
+  --modal-overlay: rgba(7, 10, 22, 0.68);
+  --modal-surface: #0e1424;
+  --modal-surface-soft: #141b2d;
+  --modal-border: rgba(255, 255, 255, 0.14);
+  --modal-shadow: 0 28px 70px -24px rgba(0, 0, 0, 0.8);
 
   --header-bg:
     radial-gradient(760px 220px at 10% 0%, rgba(129, 140, 248, 0.22), transparent 65%),
@@ -3045,23 +3059,28 @@ body {
 .practice-history-overlay {
   position: fixed;
   inset: 0;
-  z-index: 60;
+  /* 高于 Toast(60) 与普通内容/成长报告卡片，低于确认弹窗(80) */
+  z-index: 70;
+  isolation: isolate;
   display: flex;
   align-items: center;
   justify-content: center;
   padding: 20px;
-  background: rgba(15, 23, 42, 0.45);
+  background: var(--modal-overlay);
 }
 
 .practice-history-panel {
+  position: relative;
   width: min(720px, 100%);
   max-height: 88vh;
   overflow-y: auto;
+  overscroll-behavior: contain; /* 弹窗内滚动不外溢到页面 */
   padding: 18px 20px;
-  background: var(--surface);
-  border: 1px solid var(--border);
+  /* 深色下也使用不透明表面色，避免继承半透明 --surface 后透出底层内容 */
+  background: var(--modal-surface);
+  border: 1px solid var(--modal-border);
   border-radius: var(--radius);
-  box-shadow: var(--shadow);
+  box-shadow: var(--modal-shadow);
 }
 
 .practice-history-head {
@@ -3098,6 +3117,13 @@ body {
   min-width: 180px;
 }
 
+/* 弹层内输入框 / 下拉 / 分段切换：显式不透明底，避免深色下与底层内容叠加 */
+.practice-history-panel .manual-search,
+.practice-history-panel .mode-switch {
+  background: var(--modal-surface-soft);
+  border-color: var(--modal-border);
+}
+
 .practice-history-list {
   display: flex;
   flex-direction: column;
@@ -3112,8 +3138,8 @@ body {
 
 .practice-history-card {
   padding: 14px 16px;
-  background: var(--surface-alt);
-  border: 1px solid var(--border);
+  background: var(--modal-surface-soft);
+  border: 1px solid var(--modal-border);
   border-radius: 12px;
 }
 
@@ -3128,10 +3154,10 @@ body {
   padding: 2px 9px;
   font-size: 12px;
   font-weight: 700;
-  border: 1px solid var(--border);
+  border: 1px solid var(--modal-border);
   border-radius: 999px;
   color: var(--text-muted);
-  background: var(--surface);
+  background: var(--modal-surface-soft);
 }
 
 .practice-history-badge--active {
@@ -3207,8 +3233,8 @@ body {
 .practice-history-link {
   margin-top: 10px;
   padding: 10px 12px;
-  background: var(--surface);
-  border: 1px dashed var(--border);
+  background: var(--modal-surface-soft);
+  border: 1px dashed var(--modal-border);
   border-radius: 10px;
 }
 
@@ -4146,6 +4172,7 @@ body {
     max-height: none;
     overflow: visible;
     padding: 0;
+    background: none;
     border: none;
     box-shadow: none;
   }
