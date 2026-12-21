@@ -236,6 +236,286 @@
     return Math.max(0, Math.min(100, Math.round(n)));
   }
 
+  /* ===== Markdown 安全渲染（报告类文本的唯一入口） =====
+     只解析受控的 Markdown 子集，并且全部用 DOM API 生成节点，不拼 innerHTML：
+     1) 普通文本一律走 createTextNode，天然转义，不会被当作 HTML 执行；
+     2) 链接只允许 http / https / mailto，javascript:、data: 等危险链接按纯文本展示；
+     3) 不支持原始 HTML、script、iframe、事件属性，出现时只当普通文字输出；
+     4) 支持：代码块、行内代码、粗体、斜体、删除线、有序/无序列表、标题、引用、分隔线、段落与换行。 */
+  var MD_FENCE_LINE = /^\s*```([A-Za-z0-9_+-]*)\s*$/;
+  var MD_HEADING_LINE = /^\s{0,3}(#{1,6})\s+(.*?)\s*#*\s*$/;
+  var MD_UL_LINE = /^\s{0,3}[-*+]\s+(.*)$/;
+  var MD_OL_LINE = /^\s{0,3}(\d{1,3})[.)]\s+(.*)$/;
+  var MD_QUOTE_LINE = /^\s{0,3}>\s?(.*)$/;
+  var MD_HR_LINE = /^\s{0,3}(?:-{3,}|\*{3,}|_{3,})\s*$/;
+  var MD_INLINE = /(`[^`\n]*`|\*\*[^*\n]+\*\*|__[^_\n]+__|~~[^~\n]+~~|\*[^*\n]+\*|_[^_\n]+_|\[[^\]\n]*\]\([^)\s]*\))/g;
+
+  /** 链接白名单：只放行 http/https/mailto，其它（含相对路径与伪协议）返回空串 */
+  function markdownSafeHref(raw) {
+    var href = String(raw === null || raw === undefined ? '' : raw).trim();
+    if (!href) {
+      return '';
+    }
+    if (/^https?:\/\/\S+$/i.test(href) || /^mailto:\S+$/i.test(href)) {
+      return href;
+    }
+    return '';
+  }
+
+  /** 行内语法：行内代码 / 粗体 / 删除线 / 斜体 / 链接；递归解析，文本节点天然转义 */
+  function appendMarkdownInline(parent, text) {
+    var source = String(text === null || text === undefined ? '' : text);
+    // 每次都用独立的 RegExp：递归解析粗体/斜体时不会互相重置 lastIndex
+    var pattern = new RegExp(MD_INLINE.source, 'g');
+    var last = 0;
+    var match;
+    while ((match = pattern.exec(source)) !== null) {
+      if (match.index > last) {
+        parent.appendChild(document.createTextNode(source.slice(last, match.index)));
+      }
+      var token = match[0];
+      var head = token.slice(0, 2);
+      if (token.charAt(0) === '`') {
+        var code = document.createElement('code');
+        code.className = 'md-code';
+        code.textContent = token.slice(1, -1);
+        parent.appendChild(code);
+      } else if (head === '**' || head === '__') {
+        var strong = document.createElement('strong');
+        strong.className = 'md-strong';
+        appendMarkdownInline(strong, token.slice(2, -2));
+        parent.appendChild(strong);
+      } else if (head === '~~') {
+        var del = document.createElement('del');
+        del.className = 'md-del';
+        appendMarkdownInline(del, token.slice(2, -2));
+        parent.appendChild(del);
+      } else if (token.charAt(0) === '[') {
+        var split = token.indexOf('](');
+        var label = token.slice(1, split);
+        var href = markdownSafeHref(token.slice(split + 2, -1));
+        if (href) {
+          var link = document.createElement('a');
+          link.className = 'md-link';
+          link.href = href;
+          link.target = '_blank';
+          link.rel = 'noopener noreferrer';
+          link.textContent = label || href;
+          parent.appendChild(link);
+        } else {
+          // 危险或未知协议：不生成 <a>，按原文展示
+          parent.appendChild(document.createTextNode(token));
+        }
+      } else {
+        var em = document.createElement('em');
+        em.className = 'md-em';
+        appendMarkdownInline(em, token.slice(1, -1));
+        parent.appendChild(em);
+      }
+      last = match.index + token.length;
+    }
+    if (last < source.length) {
+      parent.appendChild(document.createTextNode(source.slice(last)));
+    }
+  }
+
+  /** 按行切块：代码块 / 标题 / 引用 / 列表 / 分隔线 / 段落 */
+  function markdownBlocks(text) {
+    var lines = String(text === null || text === undefined ? '' : text)
+      .replace(/\r\n?/g, '\n')
+      .split('\n');
+    var blocks = [];
+    var i = 0;
+    while (i < lines.length) {
+      var line = lines[i];
+      if (!line.trim()) {
+        i += 1;
+        continue;
+      }
+
+      var fence = line.match(MD_FENCE_LINE);
+      if (fence) {
+        var codeLines = [];
+        i += 1;
+        while (i < lines.length && !MD_FENCE_LINE.test(lines[i])) {
+          codeLines.push(lines[i]);
+          i += 1;
+        }
+        if (i < lines.length) {
+          i += 1; // 跳过结束围栏
+        }
+        blocks.push({ type: 'code', lang: fence[1] || '', text: codeLines.join('\n') });
+        continue;
+      }
+
+      var heading = line.match(MD_HEADING_LINE);
+      if (heading) {
+        blocks.push({ type: 'heading', level: Math.min(heading[1].length, 4), text: heading[2] });
+        i += 1;
+        continue;
+      }
+
+      if (MD_HR_LINE.test(line)) {
+        blocks.push({ type: 'hr' });
+        i += 1;
+        continue;
+      }
+
+      if (MD_QUOTE_LINE.test(line)) {
+        var quoteLines = [];
+        while (i < lines.length && MD_QUOTE_LINE.test(lines[i])) {
+          quoteLines.push(lines[i].match(MD_QUOTE_LINE)[1]);
+          i += 1;
+        }
+        blocks.push({ type: 'quote', lines: quoteLines });
+        continue;
+      }
+
+      if (MD_UL_LINE.test(line)) {
+        var ulItems = [];
+        while (i < lines.length && MD_UL_LINE.test(lines[i])) {
+          ulItems.push(lines[i].match(MD_UL_LINE)[1]);
+          i += 1;
+        }
+        blocks.push({ type: 'ul', items: ulItems });
+        continue;
+      }
+
+      if (MD_OL_LINE.test(line)) {
+        var olItems = [];
+        while (i < lines.length && MD_OL_LINE.test(lines[i])) {
+          olItems.push(lines[i].match(MD_OL_LINE)[2]);
+          i += 1;
+        }
+        blocks.push({ type: 'ol', items: olItems });
+        continue;
+      }
+
+      var paragraph = [line];
+      i += 1;
+      while (i < lines.length && lines[i].trim() &&
+        !MD_FENCE_LINE.test(lines[i]) && !MD_HEADING_LINE.test(lines[i]) &&
+        !MD_UL_LINE.test(lines[i]) && !MD_OL_LINE.test(lines[i]) &&
+        !MD_QUOTE_LINE.test(lines[i]) && !MD_HR_LINE.test(lines[i])) {
+        paragraph.push(lines[i]);
+        i += 1;
+      }
+      blocks.push({ type: 'paragraph', lines: paragraph });
+    }
+    return blocks;
+  }
+
+  function appendMarkdownParagraph(parent, lines, tagName) {
+    var p = document.createElement(tagName || 'p');
+    p.className = 'md-p';
+    lines.forEach(function (line, index) {
+      if (index) {
+        p.appendChild(document.createElement('br'));
+      }
+      appendMarkdownInline(p, line);
+    });
+    parent.appendChild(p);
+    return p;
+  }
+
+  function appendMarkdownBlocks(parent, blocks) {
+    blocks.forEach(function (block) {
+      if (block.type === 'code') {
+        var pre = document.createElement('pre');
+        pre.className = 'md-pre';
+        if (block.lang) {
+          pre.setAttribute('data-lang', block.lang);
+        }
+        var code = document.createElement('code');
+        code.className = 'md-code-block';
+        code.textContent = block.text;
+        pre.appendChild(code);
+        parent.appendChild(pre);
+        return;
+      }
+      if (block.type === 'heading') {
+        var heading = document.createElement('h5');
+        heading.className = 'md-heading md-heading--' + block.level;
+        appendMarkdownInline(heading, block.text);
+        parent.appendChild(heading);
+        return;
+      }
+      if (block.type === 'hr') {
+        var hr = document.createElement('hr');
+        hr.className = 'md-hr';
+        parent.appendChild(hr);
+        return;
+      }
+      if (block.type === 'quote') {
+        var quote = document.createElement('blockquote');
+        quote.className = 'md-quote';
+        appendMarkdownParagraph(quote, block.lines);
+        parent.appendChild(quote);
+        return;
+      }
+      if (block.type === 'ul' || block.type === 'ol') {
+        var list = document.createElement(block.type === 'ul' ? 'ul' : 'ol');
+        list.className = 'md-list';
+        block.items.forEach(function (item) {
+          var li = document.createElement('li');
+          appendMarkdownInline(li, item);
+          list.appendChild(li);
+        });
+        parent.appendChild(list);
+        return;
+      }
+      appendMarkdownParagraph(parent, block.lines || []);
+    });
+  }
+
+  /**
+   * 统一渲染入口：返回一个节点。
+   * 只有单个段落时用 <p>（可继续复用原有的 p 样式），含代码块/列表/多段落时用 <div>。
+   */
+  function renderMarkdown(text, className) {
+    var blocks = markdownBlocks(text);
+    var inlineOnly = blocks.length === 0 ||
+      (blocks.length === 1 && blocks[0].type === 'paragraph');
+    var node = document.createElement(inlineOnly ? 'p' : 'div');
+    node.className = 'md' + (inlineOnly ? ' md--inline' : '') + (className ? ' ' + className : '');
+    if (!blocks.length) {
+      return node;
+    }
+    if (inlineOnly) {
+      var lines = blocks[0].lines || [];
+      lines.forEach(function (line, index) {
+        if (index) {
+          node.appendChild(document.createElement('br'));
+        }
+        appendMarkdownInline(node, line);
+      });
+      return node;
+    }
+    appendMarkdownBlocks(node, blocks);
+    return node;
+  }
+
+  /** 追加渲染：已有标签行（如“你的回答：”）后面接 Markdown 内容时使用，父容器需为 div */
+  function appendMarkdown(parent, text) {
+    var blocks = markdownBlocks(text);
+    var inlineOnly = blocks.length === 0 ||
+      (blocks.length === 1 && blocks[0].type === 'paragraph');
+    if (!inlineOnly) {
+      appendMarkdownBlocks(parent, blocks);
+      return;
+    }
+    var wrap = document.createElement('span');
+    wrap.className = 'md md--inline';
+    var lines = blocks.length ? blocks[0].lines : [];
+    lines.forEach(function (line, index) {
+      if (index) {
+        wrap.appendChild(document.createElement('br'));
+      }
+      appendMarkdownInline(wrap, line);
+    });
+    parent.appendChild(wrap);
+  }
+
   /* ===== 视图切换 ===== */
   var VIEWS = ['jobs', 'prep', 'interview', 'report', 'growth'];
 
@@ -990,6 +1270,10 @@
 
       if (!list.length) {
         el('progress').textContent = '';
+        var emptyProgress = el('interview-progress');
+        if (emptyProgress) {
+          emptyProgress.hidden = true;
+        }
         card.textContent = '';
         card.appendChild(emptyStateBox(EMPTY_IMAGES.match, '该岗位暂时没有可用题目。', 'plain'));
         return;
@@ -1001,6 +1285,10 @@
       renderQuestion();
     } catch (err) {
       el('progress').textContent = '';
+      var errorProgress = el('interview-progress');
+      if (errorProgress) {
+        errorProgress.hidden = true;
+      }
       card.textContent = '';
       card.appendChild(errorNode(err, function () {
         // 重试时带上原 opts，保留专项复练 / 重点题序上下文
@@ -1015,11 +1303,18 @@
     }
   }
 
-  /** 面试进度：当前岗位在顶部徽标，这里显示第 X/总题 与已答数 */
+  /**
+   * 面试进度：只读取当前前端会话状态（切题 / 提交 / 跳过 / 恢复会话后都会重新计算），
+   * 不猜测后端是否已持久化；顶部保留“第 X / Y 题”的紧凑文案，详细进度放在独立进度块。
+   */
   function updateProgress() {
     var total = state.questions.length;
+    var block = el('interview-progress');
     if (!total) {
       el('progress').textContent = '';
+      if (block) {
+        block.hidden = true;
+      }
       return;
     }
     var flags = Object.create(null);
@@ -1038,21 +1333,53 @@
       });
     }
     var answered = Object.keys(flags).length;
-    var skipped = 0;
+
+    // 主动跳过：内存（普通面试）+ 复练会话快照（刷新后仍能恢复），已作答的不再算跳过
+    var skippedFlags = Object.create(null);
+    var skippedSources = [state.skippedIndexes];
     if (state.practiceSession && Array.isArray(state.practiceSession.skippedIndexes)) {
-      var skippedFlags = Object.create(null);
-      state.practiceSession.skippedIndexes.forEach(function (idx) {
+      skippedSources.push(state.practiceSession.skippedIndexes);
+    }
+    skippedSources.forEach(function (list) {
+      if (!Array.isArray(list)) {
+        return;
+      }
+      list.forEach(function (idx) {
         if (typeof idx === 'number' && idx >= 0 && idx < total && !flags[idx]) {
           skippedFlags[idx] = true;
         }
       });
-      skipped = Object.keys(skippedFlags).length;
+    });
+    var skipped = Object.keys(skippedFlags).length;
+    var unanswered = Math.max(0, total - answered - skipped);
+
+    el('progress').textContent = '第 ' + (state.index + 1) + ' / ' + total + ' 题';
+
+    if (!block) {
+      return;
     }
-    var text = '第 ' + (state.index + 1) + ' / ' + total + ' 题 · 已答 ' + answered + ' 题';
-    if (state.practiceSession) {
-      text += ' · 已跳过 ' + skipped + ' 题 · 未作答 ' + (total - answered - skipped) + ' 题';
+    block.hidden = false;
+
+    var current = state.questions[state.index] || {};
+    var pointText = asText(current.point, '未标注考点');
+    el('ip-step').textContent = '第 ' + (state.index + 1) + ' / ' + total + ' 题';
+    el('ip-point').textContent = (state.practicePoint && state.practicePoint !== pointText)
+      ? '复练考点：' + state.practicePoint + ' · 本题考点：' + pointText
+      : '本题考点：' + pointText;
+
+    var track = el('ip-track');
+    var fill = el('ip-fill');
+    if (track) {
+      track.setAttribute('aria-valuemax', String(total));
+      track.setAttribute('aria-valuenow', String(state.index + 1));
     }
-    el('progress').textContent = text;
+    if (fill) {
+      fill.style.width = Math.round(((state.index + 1) / total) * 100) + '%';
+    }
+    el('ip-answered').textContent = '已答 ' + answered;
+    el('ip-skipped').textContent = '已跳过 ' + skipped;
+    el('ip-unanswered').textContent = '未答 ' + unanswered;
+    el('ip-left').textContent = '预计剩余 ' + unanswered + ' 题';
   }
 
   /** 专项复练提示条：只在复练时显示，普通面试隐藏 */
@@ -1669,6 +1996,10 @@
 
     el('job-badge').textContent = '岗位';
     el('progress').textContent = '';
+    var resetProgress = el('interview-progress');
+    if (resetProgress) {
+      resetProgress.hidden = true;
+    }
     renderPracticeBanner('', 0);
     el('question-card').textContent = '';
     el('thread').textContent = '';
@@ -4128,10 +4459,11 @@
         (rounds.length ? ' · 追问 ' + rounds.length + ' 轮（未作答 ' + unansweredRounds + '）' : '');
       card.appendChild(meta);
 
-      var reason = document.createElement('p');
+      var reason = document.createElement('div');
       reason.className = 'score-q-reason';
-      reason.textContent = (state === 'unanswered' ? '未作答说明：' : '得分依据 / 扣分理由：') +
-        asText(item.reason, '（报告未提供理由）');
+      reason.appendChild(document.createTextNode(
+        state === 'unanswered' ? '未作答说明：' : '得分依据 / 扣分理由：'));
+      appendMarkdown(reason, asText(item.reason, '（报告未提供理由）'));
       card.appendChild(reason);
 
       var extra = document.createElement('p');
@@ -4224,7 +4556,7 @@
     ul.className = 'list';
     items.forEach(function (text) {
       var li = document.createElement('li');
-      li.textContent = text;
+      appendMarkdown(li, text);
       ul.appendChild(li);
     });
     panel.appendChild(ul);
@@ -4305,29 +4637,35 @@
     var body = document.createElement('div');
     body.className = 'reference-body';
 
-    // 优先按换行分段；只有一行且较长时，再按分号拆成条目
-    var lines = text.split(/\r?\n+/).map(function (s) { return s.trim(); }).filter(Boolean);
-    if (lines.length === 1) {
-      var parts = lines[0].split(/[；;]/).map(function (s) { return s.trim(); }).filter(Boolean);
-      if (parts.length > 1 && text.length > 60) {
-        lines = parts;
-      }
-    }
-
-    if (lines.length > 1) {
-      var ol = document.createElement('ol');
-      ol.className = 'reference-list';
-      lines.forEach(function (line) {
-        var li = document.createElement('li');
-        li.textContent = line;
-        ol.appendChild(li);
-      });
-      body.appendChild(ol);
+    // 含代码块 / 列表 / 标题等块级 Markdown 时整体交给统一渲染器；
+    // 否则保留原有的“按换行分段、单行按分号拆条目”排版。
+    var richBlocks = markdownBlocks(text);
+    var structured = richBlocks.length > 1 ||
+      (richBlocks.length === 1 && richBlocks[0].type !== 'paragraph');
+    if (structured) {
+      body.appendChild(renderMarkdown(text, 'reference-text'));
     } else {
-      var p = document.createElement('p');
-      p.className = 'reference-text';
-      p.textContent = lines[0] || text;
-      body.appendChild(p);
+      // 优先按换行分段；只有一行且较长时，再按分号拆成条目
+      var lines = text.split(/\r?\n+/).map(function (s) { return s.trim(); }).filter(Boolean);
+      if (lines.length === 1) {
+        var parts = lines[0].split(/[；;]/).map(function (s) { return s.trim(); }).filter(Boolean);
+        if (parts.length > 1 && text.length > 60) {
+          lines = parts;
+        }
+      }
+
+      if (lines.length > 1) {
+        var ol = document.createElement('ol');
+        ol.className = 'reference-list';
+        lines.forEach(function (line) {
+          var li = document.createElement('li');
+          appendMarkdown(li, line);
+          ol.appendChild(li);
+        });
+        body.appendChild(ol);
+      } else {
+        body.appendChild(renderMarkdown(lines[0] || text, 'reference-text'));
+      }
     }
 
     var tip = document.createElement('p');
@@ -4398,22 +4736,22 @@
       }
       item.appendChild(head);
 
-      var qRow = document.createElement('p');
+      var qRow = document.createElement('div');
       qRow.className = 'followup-line followup-line--q';
       qRow.appendChild(strongLabel('面试官：'));
-      qRow.appendChild(document.createTextNode(asText(round.q, '（无追问问题）')));
+      appendMarkdown(qRow, asText(round.q, '（无追问问题）'));
       item.appendChild(qRow);
 
-      var aRow = document.createElement('p');
+      var aRow = document.createElement('div');
       aRow.className = 'followup-line followup-line--a';
       aRow.appendChild(strongLabel('你的回答：'));
-      aRow.appendChild(document.createTextNode(asText(round.a, '（未作答）')));
+      appendMarkdown(aRow, asText(round.a, '（未作答）'));
       item.appendChild(aRow);
 
-      var cRow = document.createElement('p');
+      var cRow = document.createElement('div');
       cRow.className = 'followup-line followup-line--c';
       cRow.appendChild(strongLabel('回答分析 / 复盘提示：'));
-      cRow.appendChild(document.createTextNode(asText(round.comment, '').trim() || '未生成复盘提示'));
+      appendMarkdown(cRow, asText(round.comment, '').trim() || '未生成复盘提示');
       if (v !== 'unanswered') {
         // 未作答的点评是程序写死的"本题未作答"，不是 AI 生成，无需标注
         var cHint = document.createElement('span');
@@ -4426,10 +4764,10 @@
       // 参考回答要点：所有轮次都显示（含未作答），标注 AI 生成、非标准答案；为空则不渲染
       var correct = asText(round.correct, '').trim();
       if (correct) {
-        var rRow = document.createElement('p');
+        var rRow = document.createElement('div');
         rRow.className = 'followup-line followup-line--r';
         rRow.appendChild(strongLabel('参考回答要点 / 正确答案：'));
-        rRow.appendChild(document.createTextNode(correct));
+        appendMarkdown(rRow, correct);
         var rHint = document.createElement('span');
         rHint.className = 'followup-ref-hint';
         rHint.textContent = '（AI 生成，供学习参考，非标准答案）';
@@ -4848,11 +5186,8 @@
     var name = document.createElement('span');
     name.className = 'compare-label';
     name.textContent = label;
-    var text = document.createElement('p');
-    text.className = 'compare-value';
-    text.textContent = value;
     row.appendChild(name);
-    row.appendChild(text);
+    row.appendChild(renderMarkdown(value, 'compare-value'));
     return row;
   }
 
@@ -4919,6 +5254,352 @@
       text = '本题分数：两侧均无有效逐题分，不计算差值。';
     }
     return { text: text, diff: diffValue };
+  }
+
+  /** 复练对照用：空值、“无命中”“未评估”等占位文案统一视为“报告未记录” */
+  var PRACTICE_NONE_TEXT = ['', '无', '暂无', '（无）', '无命中', '（无命中）', '未评估', '（待回填）',
+    '待评估', 'null', 'undefined', '—', '-'];
+
+  function practiceRealField(value) {
+    var text = asText(value, '').trim();
+    return PRACTICE_NONE_TEXT.indexOf(text) >= 0 ? '' : text;
+  }
+
+  /** 结论文案：作答状态 + 结论；已作答时状态文案里已含结论，不重复拼接 */
+  function practiceConclusionText(item) {
+    var stateText = practiceAnswerStateText(item);
+    var verdict = verdictTextOf(item.verdict);
+    if (!verdict || stateText.indexOf('（') >= 0 || verdict === '未作答' || verdict === '主动跳过') {
+      return stateText;
+    }
+    return stateText + '（' + verdict + '）';
+  }
+
+  /**
+   * 复练前后「差异摘要」：只对照两份报告真实保存的字段
+   * （verdict / reason / knowledge / answerStatus / scoreStatus / maxScore / mode / job），
+   * 不推算“提高了多少分”“掌握了几个知识点”。
+   * 精确匹配且字段完整的题进“可比较”；模糊/冲突/同考点题只标“疑似变化”；
+   * 未作答、主动跳过、无有效分、满分口径或岗位/模式不一致的题进“无法比较”。
+   */
+  function practiceDiffSummary(ctx, report, pair, beforeItem, afterItem, matchInfo) {
+    var info = matchInfo || {};
+    var evidence = (Array.isArray(report && report.evidence) ? report.evidence : [])
+      .filter(function (item) { return item && typeof item === 'object'; });
+    var matched = (ctx && Array.isArray(ctx.matchedList)) ? ctx.matchedList : [];
+    var originalEvidence = (ctx && ctx.original && Array.isArray(ctx.original.evidence))
+      ? ctx.original.evidence.filter(function (item) { return item && typeof item === 'object'; })
+      : [];
+
+    var groups = { compare: [], suspect: [], unknown: [] };
+    var seenKeys = Object.create(null);
+
+    function pushEntry(key, entry, dedupeKey) {
+      var dedupe = dedupeKey || '';
+      if (dedupe && seenKeys[key + '|' + dedupe]) {
+        return;
+      }
+      if (dedupe) {
+        seenKeys[key + '|' + dedupe] = true;
+      }
+      groups[key].push(entry);
+    }
+
+    /** 题目标题：题号 + 完整题干（不截断，换行交给 CSS） */
+    function questionTitle(item) {
+      var pos = evidence.indexOf(item);
+      return {
+        title: pos >= 0 ? '题目 ' + (pos + 1) : '本次报告题目',
+        question: asText(item && item.question, '（题干缺失）')
+      };
+    }
+
+    matched.forEach(function (entryItem) {
+      var after = entryItem.item;
+      var isPair = !!afterItem && after === afterItem;
+      var before = isPair ? beforeItem : null;
+      var state = isPair ? pair.state : asText(entryItem.state, '');
+      var title = questionTitle(after);
+
+      if (!before) {
+        pushEntry('unknown', {
+          title: title.title,
+          question: title.question,
+          reason: '原报告未匹配到该题（或原报告缺逐题证据），只展示本次结论「' +
+            practiceAnswerStateText(after) + '」，不判断变化。'
+        }, title.title + '|unmatched');
+        return;
+      }
+
+      var beforeKey = answerStatusKeyOf(before);
+      var afterKey = answerStatusKeyOf(after);
+      var reliable = state === 'id' || state === 'text';
+      var suspectReason = state === 'conflict'
+        ? '题目 ID 相同但题干不一致'
+        : (state === 'fuzzy' ? '模糊匹配待确认' : '同考点不同题');
+      var fields = [];
+
+      // 1) 结论变化：只描述两侧报告记录的状态与结论，不做好坏评价
+      var beforeConclusion = practiceConclusionText(before);
+      var afterConclusion = practiceConclusionText(after);
+      if (beforeConclusion !== afterConclusion) {
+        fields.push({ type: 'conclusion', label: '结论变化', before: beforeConclusion, after: afterConclusion });
+      }
+
+      // 2) 命中知识：只在报告真实保存 knowledge 时对照，空值显式标注
+      var beforeKnowledge = practiceRealField(before.knowledge);
+      var afterKnowledge = practiceRealField(after.knowledge);
+      if ((beforeKnowledge || afterKnowledge) && beforeKnowledge !== afterKnowledge) {
+        fields.push({
+          type: 'knowledge',
+          label: beforeKnowledge ? '命中知识变化' : '新增命中知识',
+          before: beforeKnowledge,
+          after: afterKnowledge
+        });
+      }
+
+      // 3) 扣分理由：仅精确匹配、两侧都已作答且字段齐全时对照
+      var beforeReason = practiceRealField(before.reason);
+      var afterReason = practiceRealField(after.reason);
+      var bothAnswered = beforeKey === 'answered' && afterKey === 'answered';
+      if (reliable && bothAnswered && (beforeReason || afterReason) && beforeReason !== afterReason) {
+        fields.push({
+          type: 'reason',
+          label: '扣分理由变化',
+          before: beforeReason,
+          after: afterReason
+        });
+      }
+
+      // 4) 仍需加强：只取本次报告里的薄弱点字段
+      var afterWeak = practiceRealField(after.weakPoint);
+      if (afterWeak) {
+        fields.push({ type: 'weak', label: '仍需加强', text: afterWeak });
+      }
+
+      if (fields.length) {
+        pushEntry(reliable ? 'compare' : 'suspect', {
+          title: title.title,
+          question: title.question,
+          suspect: reliable ? '' : suspectReason,
+          fields: fields
+        }, title.title + '|' + fields.map(function (field) {
+          return field.type + ':' + (field.before || field.text || '') + '>' + (field.after || '');
+        }).join(';'));
+      }
+
+      // 5) 无法比较：把不满足差值条件的原因如实列出（不计算差值）
+      var blockers = [];
+      if (beforeKey === 'skipped') blockers.push('原题主动跳过');
+      if (beforeKey === 'unanswered') blockers.push('原题未作答');
+      if (!beforeKey) blockers.push('原报告未记录作答状态');
+      if (afterKey === 'skipped') blockers.push('本次主动跳过');
+      if (afterKey === 'unanswered') blockers.push('本次未作答');
+      if (!beforeKey && questionScoreState(before) !== 'scored') blockers.push('原报告无有效逐题分');
+      if (afterKey !== 'skipped' && afterKey !== 'unanswered' && questionScoreState(after) !== 'scored') {
+        blockers.push('本次无有效逐题分');
+      }
+      if (questionScoreState(before) === 'scored' && questionScoreState(after) === 'scored' &&
+          !maxScoreCompatible(before, after)) {
+        blockers.push('满分口径缺失或不一致');
+      }
+      if (!info.sameMode) blockers.push('评分模式不同或未标注');
+      if (!info.sameJob) blockers.push('岗位不同或未标注');
+      if (!reliable) blockers.push(suspectReason);
+      if (blockers.length) {
+        pushEntry('unknown', {
+          title: title.title,
+          question: title.question,
+          reason: '分数差值不计算（' + blockers.join('、') + '）。'
+        }, title.title + '|blockers|' + blockers.join(','));
+      }
+    });
+
+    function pushMessage(text) {
+      pushEntry('unknown', { title: '', question: '', reason: text }, 'msg|' + text);
+    }
+
+    if (info.loading) {
+      pushMessage('原报告正在读取，摘要会随读取结果更新。');
+    } else if (info.sourceFile && !ctx.original) {
+      pushMessage('原报告无法读取（' + (ctx.originalError || '文件不存在或读取失败') +
+        '），无法做前后对照。');
+    } else if (ctx.original && !originalEvidence.length) {
+      pushMessage('原报告缺少逐题证据（evidence），无法逐题对照。');
+    }
+    if (!matched.length) {
+      pushMessage('本次报告未匹配到复练题目，无法逐题对照；可在下方逐题证据链中人工核对。');
+    }
+
+    var wrap = document.createElement('div');
+    wrap.className = 'diff-summary';
+
+    var title = document.createElement('h4');
+    title.className = 'diff-summary-title';
+    title.textContent = '差异摘要';
+    wrap.appendChild(title);
+
+    var total = groups.compare.length + groups.suspect.length + groups.unknown.length;
+    if (!total) {
+      var empty = document.createElement('p');
+      empty.className = 'diff-summary-empty';
+      empty.textContent = '当前报告字段不足，暂无法生成差异摘要。';
+      wrap.appendChild(empty);
+      return wrap;
+    }
+
+    var hint = document.createElement('p');
+    hint.className = 'diff-summary-hint';
+    hint.textContent = '仅依据两份报告已保存的字段（结论 / 扣分理由 / 命中知识 / 作答状态 / 分数口径）汇总，' +
+      '不推算分数提升' + (info.text ? '；当前匹配：' + info.text : '') + '。';
+    wrap.appendChild(hint);
+
+    /** 单侧内容块：原 / 本次 */
+    function sideNode(tagText, text, className) {
+      var side = document.createElement('div');
+      side.className = 'diff-side ' + className;
+
+      var tag = document.createElement('span');
+      tag.className = 'diff-side-tag';
+      tag.textContent = tagText;
+      side.appendChild(tag);
+
+      appendMarkdown(side, text || '未记录');
+      return side;
+    }
+
+    /** 单个字段：结论 / 命中知识用左右对照，扣分理由用引用块，仍需加强用整段文本 */
+    function fieldNode(field) {
+      var box = document.createElement('div');
+      box.className = 'diff-field diff-field--' + field.type;
+
+      var label = document.createElement('span');
+      label.className = 'diff-field-label';
+      label.textContent = field.label;
+      box.appendChild(label);
+
+      if (field.type === 'weak') {
+        var text = document.createElement('p');
+        text.className = 'diff-field-text';
+        appendMarkdown(text, field.text);
+        box.appendChild(text);
+        return box;
+      }
+
+      if (field.type === 'reason') {
+        if (!field.before) {
+          var missingNote = document.createElement('p');
+          missingNote.className = 'diff-note';
+          missingNote.textContent = '原报告未记录扣分理由。';
+          box.appendChild(missingNote);
+        }
+        if (field.before) {
+          var beforeBlock = document.createElement('blockquote');
+          beforeBlock.className = 'diff-reason diff-reason--before';
+          var beforeTag = document.createElement('span');
+          beforeTag.className = 'diff-side-tag';
+          beforeTag.textContent = '原';
+          beforeBlock.appendChild(beforeTag);
+          appendMarkdown(beforeBlock, field.before);
+          box.appendChild(beforeBlock);
+        }
+        if (field.after) {
+          var afterBlock = document.createElement('blockquote');
+          afterBlock.className = 'diff-reason diff-reason--after';
+          var afterTag = document.createElement('span');
+          afterTag.className = 'diff-side-tag';
+          afterTag.textContent = '本次';
+          afterBlock.appendChild(afterTag);
+          appendMarkdown(afterBlock, field.after);
+          box.appendChild(afterBlock);
+        } else {
+          var reasonNote = document.createElement('p');
+          reasonNote.className = 'diff-note';
+          reasonNote.textContent = '本次报告未再给出扣分理由。';
+          box.appendChild(reasonNote);
+        }
+        return box;
+      }
+
+      var change = document.createElement('div');
+      change.className = 'diff-change';
+      change.appendChild(sideNode('原', field.before, 'diff-side--before'));
+
+      var arrow = document.createElement('span');
+      arrow.className = 'diff-arrow';
+      arrow.setAttribute('aria-hidden', 'true');
+      arrow.textContent = '→';
+      change.appendChild(arrow);
+
+      change.appendChild(sideNode('本次', field.after, 'diff-side--after'));
+      box.appendChild(change);
+      return box;
+    }
+
+    function itemNode(entry, kind) {
+      var li = document.createElement('li');
+      li.className = 'diff-item diff-item--' + kind;
+      if (entry.suspect && kind !== 'suspect') {
+        li.classList.add('diff-item--suspect');
+      }
+
+      if (entry.title || entry.question) {
+        var q = document.createElement('p');
+        q.className = 'diff-item-q';
+        if (entry.title) {
+          var strong = document.createElement('strong');
+          strong.textContent = entry.title;
+          q.appendChild(strong);
+        }
+        if (entry.question) {
+          q.appendChild(document.createTextNode(entry.title ? '：' : ''));
+          q.appendChild(document.createTextNode(entry.question));
+        }
+        li.appendChild(q);
+      }
+
+      if (Array.isArray(entry.fields)) {
+        entry.fields.forEach(function (field) {
+          li.appendChild(fieldNode(field));
+        });
+      }
+
+      if (entry.reason) {
+        var reason = document.createElement('p');
+        reason.className = 'diff-item-reason';
+        appendMarkdown(reason, entry.reason);
+        li.appendChild(reason);
+      }
+      return li;
+    }
+
+    [
+      ['compare', '可比较的变化'],
+      ['suspect', '疑似变化（仅供参考，需人工确认）'],
+      ['unknown', '无法比较的题目 / 原因']
+    ].forEach(function (group) {
+      var list = groups[group[0]];
+      if (!list.length) {
+        return;
+      }
+      var block = document.createElement('div');
+      block.className = 'diff-block diff-block--' + group[0];
+
+      var blockTitle = document.createElement('p');
+      blockTitle.className = 'diff-block-title';
+      blockTitle.textContent = group[1] + ' · ' + list.length + ' 项';
+      block.appendChild(blockTitle);
+
+      var ul = document.createElement('ul');
+      ul.className = 'diff-list';
+      list.forEach(function (entry) {
+        ul.appendChild(itemNode(entry, group[0]));
+      });
+      block.appendChild(ul);
+      wrap.appendChild(block);
+    });
+
+    return wrap;
   }
 
   /**
@@ -5072,6 +5753,15 @@
         scoreLine.textContent = scoreResult.text;
         body.appendChild(scoreLine);
       }
+
+      // 差异摘要：只用真实字段汇总，数据不足时给出明确文案而不是空白
+      body.appendChild(practiceDiffSummary(ctx, report, pair, beforeItem, afterItem, {
+        text: matchBadge.text,
+        sameMode: sameMode,
+        sameJob: sameJob,
+        loading: !!ctx.loading,
+        sourceFile: !!sourceFile
+      }));
 
       var note = document.createElement('p');
       note.className = 'practice-compare-note';
@@ -5393,9 +6083,7 @@
         labelNode.className = 'evidence-label';
         labelNode.textContent = row[0];
 
-        var valueNode = document.createElement('p');
-        valueNode.className = 'evidence-value';
-        valueNode.textContent = row[1];
+        var valueNode = renderMarkdown(row[1], 'evidence-value');
 
         rowNode.appendChild(labelNode);
         rowNode.appendChild(valueNode);
@@ -8600,7 +9288,7 @@
       head.className = 'direction-head';
 
       var title = document.createElement('strong');
-      title.textContent = item.title;
+      appendMarkdown(title, item.title);
       head.appendChild(title);
 
       var meta = document.createElement('span');
@@ -8617,9 +9305,9 @@
         li.appendChild(tag);
       }
 
-      var advice = document.createElement('p');
+      var advice = document.createElement('div');
       advice.className = 'direction-advice';
-      advice.textContent = item.advice;
+      appendMarkdown(advice, item.advice);
 
       li.appendChild(advice);
 

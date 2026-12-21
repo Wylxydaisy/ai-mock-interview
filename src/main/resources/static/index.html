@@ -187,6 +187,25 @@
       <div id="practice-banner" class="banner banner--practice" hidden></div>
       <div id="focus-banner" class="banner banner--focus" hidden></div>
 
+      <!-- 实时进度：只表示当前前端会话状态（切题 / 提交 / 跳过 / 恢复会话都会同步刷新） -->
+      <div id="interview-progress" class="interview-progress" hidden
+        title="进度来自当前前端会话；复练会话只保存已答与跳过索引，答案本身不落盘">
+        <div class="interview-progress-head">
+          <strong id="ip-step" class="ip-step">第 1 / 1 题</strong>
+          <span id="ip-point" class="ip-point"></span>
+        </div>
+        <div id="ip-track" class="interview-progress-track" role="progressbar"
+          aria-valuemin="0" aria-valuemax="1" aria-valuenow="0" aria-label="面试进度">
+          <span id="ip-fill" class="interview-progress-fill"></span>
+        </div>
+        <div class="interview-progress-stats">
+          <span id="ip-answered" class="ip-stat ip-stat--answered">已答 0</span>
+          <span id="ip-skipped" class="ip-stat ip-stat--skipped">已跳过 0</span>
+          <span id="ip-unanswered" class="ip-stat ip-stat--unanswered">未答 0</span>
+          <span id="ip-left" class="ip-stat ip-stat--left">预计剩余 0 题</span>
+        </div>
+      </div>
+
       <div id="question-card" class="card question-card">
         <p class="state">正在加载题目…</p>
       </div>

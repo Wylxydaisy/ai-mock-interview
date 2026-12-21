@@ -4097,6 +4097,433 @@ body {
   }
 }
 
+/* ===== Markdown 渲染内容（报告逐题证据 / 参考回答 / 追问 / 对比统一复用） =====
+   统一由 app.js 的 renderMarkdown() / appendMarkdown() 生成，这里只负责排版与深色适配 */
+.md {
+  overflow-wrap: anywhere;   /* 长英文、Java 代码、异常栈、URL 不撑破卡片 */
+  word-break: break-word;
+}
+
+/* 报告里的文本节点是 grid / flex 子项，允许收缩，代码块才能在卡片内横向滚动 */
+.evidence-value,
+.compare-value {
+  min-width: 0;
+}
+
+.md > :first-child {
+  margin-top: 0;
+}
+
+.md > :last-child {
+  margin-bottom: 0;
+}
+
+.md-p {
+  margin: 0 0 8px;
+}
+
+.md-p:last-child {
+  margin-bottom: 0;
+}
+
+.md-heading {
+  margin: 12px 0 6px;
+  font-size: 14px;
+  font-weight: 700;
+  line-height: 1.5;
+  color: var(--text);
+}
+
+.md-heading--1 {
+  font-size: 15px;
+}
+
+.md-heading--2 {
+  font-size: 14px;
+}
+
+.md-list {
+  margin: 6px 0 8px;
+  padding-left: 20px;
+}
+
+.md-list li {
+  margin-bottom: 4px;
+  overflow-wrap: anywhere;
+}
+
+.md-list li:last-child {
+  margin-bottom: 0;
+}
+
+.md-quote {
+  margin: 8px 0;
+  padding: 6px 12px;
+  color: var(--text-muted);
+  background: var(--surface-2);
+  border-left: 3px solid var(--primary-border);
+  border-radius: 0 8px 8px 0;
+}
+
+.md-quote .md-p {
+  margin-bottom: 4px;
+}
+
+.md-code {
+  padding: 1px 6px;
+  font-family: ui-monospace, SFMono-Regular, Consolas, "Liberation Mono", monospace;
+  font-size: 0.92em;
+  color: var(--primary-strong);
+  background: var(--primary-soft);
+  border: 1px solid var(--primary-border);
+  border-radius: 6px;
+  word-break: break-all;
+}
+
+.md-pre {
+  max-width: 100%;
+  margin: 8px 0;
+  padding: 12px 14px;
+  overflow-x: auto;
+  background: var(--surface-2);
+  border: 1px solid var(--border);
+  border-radius: 10px;
+}
+
+.md-pre .md-code-block {
+  display: block;
+  margin: 0;
+  font-family: ui-monospace, SFMono-Regular, Consolas, "Liberation Mono", monospace;
+  font-size: 12.5px;
+  line-height: 1.6;
+  color: var(--text);
+  white-space: pre;
+  tab-size: 2;
+}
+
+.md-link {
+  color: var(--primary-strong);
+  text-decoration: underline;
+  text-underline-offset: 2px;
+  word-break: break-all;
+}
+
+.md-link:hover {
+  color: var(--primary);
+}
+
+.md-link:focus-visible {
+  outline: 3px solid var(--focus-ring);
+  outline-offset: 2px;
+  border-radius: 4px;
+}
+
+.md-hr {
+  margin: 12px 0;
+  border: 0;
+  border-top: 1px solid var(--border);
+}
+
+.md-del {
+  color: var(--text-muted);
+}
+
+/* ===== 实时进度（面试答题页，仅表示前端当前会话状态） ===== */
+.interview-progress {
+  margin-bottom: 14px;
+  padding: 12px 14px;
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: 12px;
+}
+
+.interview-progress-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 4px 8px;
+  margin-bottom: 8px;
+}
+
+.ip-step {
+  font-size: 14px;
+  color: var(--text);
+}
+
+.ip-point {
+  font-size: 12px;
+  color: var(--text-muted);
+  overflow-wrap: anywhere;
+}
+
+.interview-progress-track {
+  height: 6px;
+  overflow: hidden;
+  background: var(--track);
+  border-radius: 999px;
+}
+
+.interview-progress-fill {
+  display: block;
+  width: 0;
+  height: 100%;
+  background: linear-gradient(90deg, var(--primary) 0%, var(--primary-2) 100%);
+  border-radius: inherit;
+  transition: width 0.25s ease;
+}
+
+.interview-progress-stats {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 12px;
+  margin-top: 8px;
+  font-size: 12px;
+  color: var(--text-muted);
+}
+
+.ip-stat {
+  white-space: nowrap;
+}
+
+.ip-stat--answered {
+  color: var(--success-strong);
+}
+
+.ip-stat--skipped {
+  color: var(--warn-strong);
+}
+
+/* ===== 复练前后「差异摘要」 ===== */
+.diff-summary {
+  margin: 4px 0 12px;
+  padding: 12px 14px;
+  background: var(--surface-alt);
+  border: 1px solid var(--border);
+  border-radius: 12px;
+}
+
+.diff-summary-title {
+  margin: 0 0 6px;
+  font-size: 14px;
+  color: var(--text);
+}
+
+.diff-summary-hint {
+  margin: 0 0 10px;
+  font-size: 12px;
+  line-height: 1.7;
+  color: var(--text-muted);
+}
+
+.diff-summary-empty {
+  margin: 0;
+  font-size: 13px;
+  color: var(--text-muted);
+}
+
+.diff-block {
+  margin-bottom: 10px;
+}
+
+.diff-block:last-child {
+  margin-bottom: 0;
+}
+
+.diff-block-title {
+  margin: 0 0 4px;
+  font-size: 12px;
+  font-weight: 700;
+  color: var(--text-muted);
+}
+
+.diff-block--compare .diff-block-title {
+  color: var(--success-strong);
+}
+
+.diff-block--suspect .diff-block-title {
+  color: var(--warn-strong);
+}
+
+/* 差异摘要：每条变化一张卡片，题目 / 结论 / 知识 / 理由分行展示 */
+.diff-list {
+  display: grid;
+  gap: 10px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.diff-item {
+  padding: 10px 12px;
+  font-size: 13px;
+  line-height: 1.7;
+  color: var(--text);
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  overflow-wrap: anywhere;
+  word-break: break-word;
+}
+
+.diff-item--suspect {
+  border-style: dashed;
+}
+
+.diff-item-q {
+  margin: 0 0 8px;
+  font-size: 13px;
+  line-height: 1.6;
+  color: var(--text);
+  overflow-wrap: anywhere;
+  word-break: break-word;
+}
+
+.diff-item-q strong {
+  margin-right: 2px;
+  font-weight: 700;
+}
+
+.diff-field {
+  margin-bottom: 8px;
+}
+
+.diff-field:last-child {
+  margin-bottom: 0;
+}
+
+.diff-field-label {
+  display: block;
+  margin-bottom: 4px;
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--text-muted);
+}
+
+.diff-change {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-start;
+  gap: 6px;
+}
+
+.diff-side {
+  flex: 1 1 200px;
+  min-width: 0;
+  padding: 6px 10px;
+  border-radius: 8px;
+  overflow-wrap: anywhere;
+  word-break: break-word;
+}
+
+.diff-side--before {
+  color: var(--text-muted);
+  background: var(--surface-2);
+  border: 1px solid var(--border);
+}
+
+.diff-side--after {
+  color: var(--text);
+  background: var(--primary-soft);
+  border: 1px solid var(--primary-border);
+}
+
+.diff-side-tag {
+  margin-right: 4px;
+  font-size: 12px;
+  font-weight: 700;
+  color: var(--text-muted);
+}
+
+.diff-side--after .diff-side-tag {
+  color: var(--primary-strong);
+}
+
+.diff-arrow {
+  align-self: center;
+  font-weight: 700;
+  color: var(--text-muted);
+}
+
+.diff-reason {
+  margin: 0 0 6px;
+  padding: 8px 12px;
+  color: var(--text);
+  background: var(--surface-2);
+  border-left: 3px solid var(--border);
+  border-radius: 0 8px 8px 0;
+  overflow-wrap: anywhere;
+  word-break: break-word;
+}
+
+.diff-reason:last-child {
+  margin-bottom: 0;
+}
+
+.diff-reason--before {
+  color: var(--text-muted);
+}
+
+.diff-reason--after {
+  background: var(--primary-soft);
+  border-left-color: var(--primary);
+}
+
+.diff-reason .diff-side-tag {
+  display: block;
+  margin: 0 0 2px;
+}
+
+.diff-note {
+  margin: 4px 0 0;
+  font-size: 12px;
+  color: var(--text-muted);
+}
+
+.diff-field-text {
+  margin: 0;
+  color: var(--text);
+  overflow-wrap: anywhere;
+  word-break: break-word;
+}
+
+.diff-item-reason {
+  margin: 0;
+  color: var(--warn-strong);
+  overflow-wrap: anywhere;
+  word-break: break-word;
+}
+
+@media (max-width: 640px) {
+  .interview-progress {
+    padding: 10px 12px;
+  }
+
+  .interview-progress-head {
+    flex-direction: column;
+    align-items: flex-start;
+  }
+
+  /* 375px：原 / 本次纵向排列，箭头换行，不出现横向滚动 */
+  .diff-change {
+    flex-direction: column;
+    align-items: stretch;
+  }
+
+  .diff-side {
+    flex: none;
+  }
+
+  .diff-arrow {
+    align-self: flex-start;
+    transform: rotate(90deg);
+  }
+
+  .diff-summary {
+    padding: 10px 12px;
+  }
+}
+
 @media print {
   /* 打印强制浅色：深色主题下也不出现黑底 */
   :root,
@@ -4136,6 +4563,8 @@ body {
   .btn,
   .voice,
   .theme-switch,
+  .interview-progress,
+  .confirm-dialog,
   .growth-filter-bar,
   .growth-actions,
   .direction-practice,
@@ -4159,22 +4588,9 @@ body {
     display: none !important;
   }
 
-  /* 复练记录：打印时展开为普通内容，只保留记录信息 */
+  /* 复练记录中心是弹层，打印时整块隐藏，避免遮罩和内部按钮出现在纸上 */
   .practice-history-overlay {
-    position: static;
-    display: block;
-    padding: 0;
-    background: none;
-  }
-
-  .practice-history-panel {
-    width: 100%;
-    max-height: none;
-    overflow: visible;
-    padding: 0;
-    background: none;
-    border: none;
-    box-shadow: none;
+    display: none !important;
   }
 
   .wrap {
@@ -4199,7 +4615,14 @@ body {
     min-width: 0;
   }
 
-  .panel,
+  /* 长报告：panel 允许跨页（否则整块被推到下一页），卡片内部尽量不拆 */
+  .panel {
+    break-inside: auto;
+    page-break-inside: auto;
+    box-shadow: none;
+    border-color: #ccc;
+  }
+
   .card {
     break-inside: avoid;
     page-break-inside: avoid;
@@ -4290,5 +4713,143 @@ body {
   .empty-state {
     background: #fff;
     border-color: #d5dbe7;
+  }
+
+  /* ===== 打印：Markdown 渲染内容（不能出现 Markdown 符号或黑底） ===== */
+  .md,
+  .md-p,
+  .md-list li,
+  .diff-item {
+    color: #111827;
+    overflow-wrap: anywhere;
+  }
+
+  .md-pre {
+    max-width: 100%;
+    overflow: visible;
+    padding: 10px 12px;
+    background: #f6f7fb;
+    border: 1px solid #d5dbe7;
+    break-inside: avoid;
+    page-break-inside: avoid;
+  }
+
+  .md-pre .md-code-block {
+    white-space: pre-wrap;   /* 长代码块在纸张宽度内换行，不横向溢出 */
+    word-break: break-word;
+    overflow-wrap: anywhere;
+    color: #111827;
+  }
+
+  .md-code {
+    color: #3730a3;
+    background: #eef2ff;
+    border-color: #d9e2ff;
+    word-break: break-all;
+  }
+
+  .md-link {
+    color: #3730a3;
+    text-decoration: underline;
+    word-break: break-all;
+  }
+
+  .md-quote {
+    color: #374151;
+    background: #f8fafc;
+    border-left-color: #a5b4fc;
+  }
+
+  /* 标题 / 小标题不与正文拆到两页 */
+  h2,
+  h3,
+  h4,
+  h5,
+  .panel-title,
+  .evidence-question,
+  .score-q-title,
+  .score-detail-summary,
+  .compare-col-title,
+  .diff-summary-title {
+    break-after: avoid;
+    page-break-after: avoid;
+  }
+
+  /* 逐题卡片 / 对比项 / 摘要块整体换页，不拦腰截断 */
+  .evidence-card,
+  .score-q-item,
+  .diff-summary,
+  .diff-item,
+  .compare-item,
+  .followup-round,
+  .model-card,
+  .reference-body {
+    break-inside: avoid;
+    page-break-inside: avoid;
+  }
+
+  .diff-summary {
+    background: #fff;
+    border-color: #ccc;
+  }
+
+  .diff-block-title {
+    color: #374151;
+  }
+
+  .diff-block--compare .diff-block-title {
+    color: #047857;
+  }
+
+  .diff-block--suspect .diff-block-title {
+    color: #92400e;
+  }
+
+  /* 差异摘要打印：原 / 本次仍用浅底区分，白纸上也看得清层级 */
+  .diff-item {
+    background: #fff;
+    border-color: #ccc;
+  }
+
+  .diff-side--before,
+  .diff-reason--before {
+    background: #f8fafc;
+    border-color: #d5dbe7;
+    border-left-color: #ccc;
+    color: #374151;
+  }
+
+  .diff-side--after,
+  .diff-reason--after {
+    background: #eef2ff;
+    border-color: #d9e2ff;
+    border-left-color: #4f46e5;
+    color: #111827;
+  }
+
+  .diff-item-q,
+  .diff-field-text,
+  .diff-reason {
+    color: #111827;
+  }
+
+  .diff-field-label,
+  .diff-side-tag,
+  .diff-note {
+    color: #4b5563;
+  }
+
+  /* 长链接、长英文、表格不超出纸张宽度 */
+  table,
+  .table-wrap,
+  .md-list,
+  .md-quote {
+    max-width: 100%;
+  }
+
+  a {
+    color: #3730a3;
+    text-decoration: underline;
+    word-break: break-all;
   }
 }
