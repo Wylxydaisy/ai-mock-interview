@@ -928,7 +928,8 @@ public class AiClient {
     }
 
     static String scoreStatusForMode(String mode) {
-        return Set.of("real", "demo", "fallback").contains(mode) ? mode : "unknown";
+        String normalized = mode == null ? "" : mode.trim().toLowerCase(Locale.ROOT);
+        return Set.of("real", "demo", "fallback").contains(normalized) ? normalized : "unknown";
     }
 
     static Integer maxScoreForMode(String mode) {
