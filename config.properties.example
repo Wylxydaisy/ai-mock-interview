@@ -3,6 +3,7 @@
 # 说明：config.properties 已被 .gitignore 排除，不会上传，放心填自己的密钥。
 #       不填 key 也能跑，程序会自动用【演示模式】（AI 回复用模拟数据）。
 
+# 注意：deepseek.* 是历史兼容键名；当前实际调用智谱 BigModel（glm-4-flash），并非 DeepSeek。
 # API Key：当前用智谱 BigModel 的免费 key（open.bigmodel.cn 注册 → 控制台 → API 密钥管理 → 新建密钥）
 # 没申请 key 就保持这行原样，程序自动用演示模式
 deepseek.api.key=sk-在这里填你的密钥
