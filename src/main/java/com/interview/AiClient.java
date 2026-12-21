@@ -1022,7 +1022,7 @@ public class AiClient {
                 Map<String, Object> ev = new LinkedHashMap<>();
                 ev.put("question", q);
                 ev.put("quote", ans.length() > 30 ? ans.substring(0, 30) + "…" : ans);
-                ev.put("verdict", blank ? "fail" : "partial");
+                ev.put("verdict", demoVerdict(blank));
                 ev.put("reason", blank ? "回答为空" : (hitCount == 0 ? "回答未覆盖核心考点" : "涵盖了部分考点，可进一步深入"));
                 ev.put("weakPoint", hits.isEmpty() ? "相关基础知识" : hits.get(0).point());
                 ev.put("knowledge", hits.isEmpty() ? "（无命中）" : hits.get(0).reference());
@@ -1059,6 +1059,10 @@ public class AiClient {
         if (blank) return 0;
         if (hitCount <= 0) return 40 + Math.min(15, Math.max(0, answerLength) / 10);
         return Math.min(95, 55 + hitCount * 12 + Math.min(20, Math.max(0, answerLength) / 5));
+    }
+
+    static String demoVerdict(boolean blank) {
+        return blank ? "fail" : "partial";
     }
 
     private int clamp(int v) {
