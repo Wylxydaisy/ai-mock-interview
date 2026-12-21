@@ -1,0 +1,53 @@
+{
+  "scores" : {
+    "technical" : 80,
+    "depth" : 70,
+    "logic" : 80,
+    "match" : 80
+  },
+  "highlights" : [ "对盒模型和 BFC 的概念理解准确，能够清晰地描述其组成和触发条件。", "提到了 box-sizing 属性和 overflow 属性在盒模型中的应用，体现了对 CSS 布局的深入理解。" ],
+  "weaknesses" : [ "对 BFC 的触发条件描述不够全面，如未提及 display: flow-root。" ],
+  "suggestions" : [ "建议进一步解释 BFC 的触发条件，包括 display: flow-root 等现代 CSS 规范中的触发方式。" ],
+  "mode" : "real",
+  "evidence" : [ {
+    "questionIndex" : 1,
+    "question" : "说说 CSS 盒模型，标准盒模型和 IE 盒模型有什么区别？",
+    "quote" : "盒模型包括 content、padding、border、margin 四部分。标准盒模型 content-box 的 width 只包含内容区，IE 盒模型 border-box 的 width 包含内容、内边距和边框。可以用 box-sizing 属性切换，实际开发常用 border-box。",
+    "verdict" : "pass",
+    "score" : 80,
+    "dimension" : "technical",
+    "reason" : "正确描述了盒模型的组成部分、标准盒模型和 IE 盒模型的区别，以及 box-sizing 属性的作用。",
+    "weakPoint" : "无",
+    "knowledge" : "k-web-007 CSS 盒模型",
+    "suggestion" : "无",
+    "scoreSource" : "model",
+    "source" : "model",
+    "referenceAnswer" : "盒模型由内容 content、内边距 padding、边框 border、外边距 margin 四部分组成。标准盒模型 content-box 的 width 只包含内容区，加上内边距和边框后实际占位更大；IE 盒模型 border-box 的 width 包含内容、内边距和边框。用 box-sizing 可以切换，页面布局通常全局设置 border-box 更方便计算，也不容易把元素撑破。",
+    "questionId" : "web-007",
+    "answerStatus" : "answered",
+    "scoreStatus" : "real",
+    "maxScore" : 100,
+    "mainAnswer" : "盒模型包括 content、padding、border、margin 四部分。标准盒模型 content-box 的 width 只包含内容区，IE 盒模型 border-box 的 width 包含内容、内边距和边框。可以用 box-sizing 属性切换，实际开发常用 border-box。"
+  }, {
+    "questionIndex" : 2,
+    "question" : "什么是 BFC？它能解决哪些问题？",
+    "quote" : "BFC 是块级格式化上下文，是一块独立的渲染区域。可以通过 overflow 非 visible、float 非 none、display 为 inline-block 或 flex 等方式触发。它能解决外边距塌陷、清除浮动带来的影响、防止元素被浮动元素覆盖。",
+    "verdict" : "pass",
+    "score" : 80,
+    "dimension" : "technical",
+    "reason" : "回答准确，覆盖主要考点，没有事实错误。",
+    "weakPoint" : "无",
+    "knowledge" : "k-web-008 BFC 块级格式化上下文",
+    "suggestion" : "无",
+    "scoreSource" : "model",
+    "source" : "model",
+    "referenceAnswer" : "BFC 是块级格式化上下文，可以理解为一个独立的渲染区域，内部元素的布局不影响外部。触发方式有根元素、float 浮动、position 为 absolute 或 fixed、overflow 不为 visible 如 hidden、display 为 inline-block、flex、grid、table-cell 等。常见用途是清除浮动、解决 margin 重叠和外边距塌陷、防止元素被浮动元素覆盖、实现两栏自适应布局。",
+    "questionId" : "web-008",
+    "answerStatus" : "answered",
+    "scoreStatus" : "real",
+    "maxScore" : 100,
+    "mainAnswer" : "BFC 是块级格式化上下文，是一块独立的渲染区域。可以通过 overflow 非 visible、float 非 none、display 为 inline-block 或 flex 等方式触发。它能解决外边距塌陷、清除浮动带来的影响、防止元素被浮动元素覆盖。"
+  } ],
+  "job" : "web",
+  "reportFile" : "2026-12-21T22-23-07.json"
+}

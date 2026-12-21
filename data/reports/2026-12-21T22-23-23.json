@@ -1,0 +1,53 @@
+{
+  "scores" : {
+    "technical" : 90,
+    "depth" : 80,
+    "logic" : 80,
+    "match" : 80
+  },
+  "highlights" : [ "对虚拟 DOM 和 diff 算法的描述准确，理解了其核心作用和优化性能的原理。", "提到了减少请求数量、使用 CDN 和缓存等网络层面的优化手段，体现了对前端性能优化的全面理解。" ],
+  "weaknesses" : [ "没有详细说明 diff 算法的具体实现细节，如如何比较属性和子节点。", "在性能优化方面，没有提到使用 Lighthouse 和 Performance 面板进行性能分析的具体方法。" ],
+  "suggestions" : [ "可以进一步解释 diff 算法中如何处理属性和子节点的比较，以及不同类型节点的处理策略。", "在性能优化方面，可以结合实际工具和指标，详细说明如何使用 Lighthouse 和 Performance 面板进行性能分析和优化。" ],
+  "mode" : "real",
+  "evidence" : [ {
+    "questionIndex" : 1,
+    "question" : "什么是虚拟 DOM？diff 算法是怎么做的？",
+    "quote" : "虚拟 DOM 是真实 DOM 的 JS 对象描述。状态变化后生成新的虚拟 DOM 树，和旧树做 diff，只把变化的部分更新到真实 DOM。diff 采用同层比较、用 key 标记节点以便复用，避免跨层级移动，从而提升渲染性能。",
+    "verdict" : "pass",
+    "score" : 80,
+    "dimension" : "technical",
+    "reason" : "回答准确，覆盖主要考点，没有事实错误。",
+    "weakPoint" : "无",
+    "knowledge" : "k-web-014 虚拟 DOM 与 diff 算法",
+    "suggestion" : "无",
+    "scoreSource" : "model",
+    "source" : "model",
+    "referenceAnswer" : "虚拟 DOM 是用 JavaScript 对象描述真实 DOM 的结构和属性，更新时先在内存里比对新旧虚拟 DOM，算出最小差异再批量更新真实 DOM，减少直接操作 DOM 的开销。diff 采用同层比较，不跨层级复用节点，通过 key 标识节点身份，相同 key 才复用。跨层移动节点会被销毁重建，所以列表尽量不用 index 当 key。",
+    "questionId" : "web-024",
+    "answerStatus" : "answered",
+    "scoreStatus" : "real",
+    "maxScore" : 100,
+    "mainAnswer" : "虚拟 DOM 是真实 DOM 的 JS 对象描述。状态变化后生成新的虚拟 DOM 树，和旧树做 diff，只把变化的部分更新到真实 DOM。diff 采用同层比较、用 key 标记节点以便复用，避免跨层级移动，从而提升渲染性能。"
+  }, {
+    "questionIndex" : 2,
+    "question" : "前端性能优化你了解哪些手段？",
+    "quote" : "常见手段有减少请求数量、使用 CDN 和缓存、代码分割与懒加载、图片压缩和懒加载、CSS 放顶部 JS 放底部、减少重排重绘、开启 gzip、使用 HTTP2、预加载关键资源等。核心是减少传输量和减少渲染开销。",
+    "verdict" : "partial",
+    "score" : 70,
+    "dimension" : "technical",
+    "reason" : "回答中提到了减少请求数量、使用 CDN 和缓存、代码分割与懒加载等优化手段，但未提及图片懒加载、虚拟列表、骨架屏、防抖节流等具体优化方法。",
+    "weakPoint" : "具体优化方法描述不够全面",
+    "knowledge" : "k-web-021 前端性能优化的常见手段",
+    "suggestion" : "建议补充图片懒加载、虚拟列表、骨架屏、防抖节流等具体优化方法。",
+    "scoreSource" : "model",
+    "source" : "model",
+    "referenceAnswer" : "网络层面减少请求数、合并压缩资源、开启 gzip 或 brotli、用 CDN、加缓存、图片懒加载。渲染层面减少重排重绘、避免长列表一次性渲染、用虚拟列表、加骨架屏。代码层面做代码分割按需加载、路由懒加载、防抖节流、减少不必要的渲染。衡量指标看 FCP、LCP 和首屏时间，用 Lighthouse 和 Performance 面板定位瓶颈，不要凭感觉优化。",
+    "questionId" : "web-020",
+    "answerStatus" : "answered",
+    "scoreStatus" : "real",
+    "maxScore" : 100,
+    "mainAnswer" : "常见手段有减少请求数量、使用 CDN 和缓存、代码分割与懒加载、图片压缩和懒加载、CSS 放顶部 JS 放底部、减少重排重绘、开启 gzip、使用 HTTP2、预加载关键资源等。核心是减少传输量和减少渲染开销。"
+  } ],
+  "job" : "web",
+  "reportFile" : "2026-12-21T22-23-23.json"
+}

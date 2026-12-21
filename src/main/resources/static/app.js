@@ -1881,6 +1881,7 @@
     var typed = el('answer-input').value.trim();
     if (typed) {
       state.answers[state.index] = typed;
+      clearQuestionSkipped(state.index);
     }
   }
 
@@ -1943,8 +1944,9 @@
     if (state.busy || state.index <= 0) {
       return;
     }
+    stopDictation(true); // 切题前先把已识别文本写入输入框与草稿
     saveCurrentQuestionState();
-    stopDictation(true); // 切题前把已识别文本留在草稿里
+    keepTypedAnswer();
     markQuestionSkipped(state.index);
     haltVoice(); // 切换题目时停止识别，避免语音结果落到另一题
     state.index -= 1;
@@ -1958,8 +1960,8 @@
     if (state.index >= state.questions.length - 1) {
       return;
     }
+    stopDictation(true); // 切题前先把已识别文本写入输入框与草稿
     saveCurrentQuestionState();
-    stopDictation(true); // 切题前把已识别文本留在草稿里
     keepTypedAnswer();
     markQuestionSkipped(state.index);
     haltVoice();
@@ -3414,7 +3416,20 @@
 
     var root = el('report-root');
     root.textContent = '';
-    root.appendChild(stateNode('正在生成评估报告…'));
+    var loadingNode = stateNode('正在生成评估报告…（正在评估整场四维表现，真实模型约需 15–25 秒）');
+    root.appendChild(loadingNode);
+    var loadingStartAt = Date.now();
+    var reportTimer = setInterval(function () {
+      if (!loadingNode.isConnected) {
+        clearInterval(reportTimer);
+        return;
+      }
+      var sec = Math.max(1, Math.floor((Date.now() - loadingStartAt) / 1000));
+      var stage = sec < 5
+        ? '正在评估整场四维表现'
+        : (sec < 15 ? '正在检索知识库并生成逐题证据' : '正在汇总追问复盘与格式校验');
+      loadingNode.textContent = '正在生成评估报告…（已等待 ' + sec + ' 秒 · ' + stage + '）';
+    }, 1000);
     el('history-list').textContent = '';
     el('history-list').appendChild(stateNode('正在加载历史报告…'));
 
@@ -3423,6 +3438,7 @@
 
     try {
       var data = await postJSON(ENDPOINTS.report, { job: jobId, answers: answers });
+      clearInterval(reportTimer);
       state.liveReport = (data && typeof data === 'object') ? data : {};
       state.growth = null; // 新报告落盘后让成长报告缓存失效
       renderReport(state.liveReport, { source: 'live' });
@@ -3439,13 +3455,17 @@
         state.practiceSession = finishedSession;
         var newReportId = asText(state.liveReport && state.liveReport.reportFile, '');
         var newReportTime = newReportId ? parseReportTime(newReportId) : null;
+        var hasPerQuestionScore = Array.isArray(state.liveReport && state.liveReport.evidence) &&
+          state.liveReport.evidence.some(function (ev) { return ev && isScoreValue(ev.score); });
         updatePracticeSession({
           status: 'completed',
           newReportId: newReportId,
           newReportCreatedAt: newReportTime ? newReportTime.toISOString() : isoNow(),
           completedAt: isoNow(),
           comparisonAvailable: true,
-          comparisonNote: '当前报告没有逐题分数，只比较作答状态、结论、命中知识和扣分理由'
+          comparisonNote: hasPerQuestionScore
+            ? '支持逐题分数、作答状态、结论、命中知识与理由对比'
+            : '当前报告没有逐题分数，只比较作答状态、结论、命中知识和扣分理由'
         });
         // 完成后岗位页不再显示可点击的“继续上次复练”
         refreshJobsResumeCard();
@@ -3455,9 +3475,11 @@
         showToast('专项复练报告已生成：' + state.practicePoint);
       }
     } catch (err) {
+      clearInterval(reportTimer);
       root.textContent = '';
       root.appendChild(errorNode(err, finishInterview));
     } finally {
+      clearInterval(reportTimer);
       setBusy(false);
     }
   }
@@ -3476,12 +3498,16 @@
     }
     var reportId = asText(report && report.reportFile, '');
     var reportTime = reportId ? parseReportTime(reportId) : null;
+    var hasPerQuestionScore = Array.isArray(report && report.evidence) &&
+      report.evidence.some(function (ev) { return ev && isScoreValue(ev.score); });
     session.status = 'completed';
     session.newReportId = reportId || session.newReportId || null;
     session.newReportCreatedAt = reportTime ? reportTime.toISOString() : isoNow();
     session.completedAt = isoNow();
     session.comparisonAvailable = true;
-    session.comparisonNote = '当前报告没有逐题分数，只比较作答状态、结论、命中知识和扣分理由';
+    session.comparisonNote = hasPerQuestionScore
+      ? '支持逐题分数、作答状态、结论、命中知识与理由对比'
+      : '当前报告没有逐题分数，只比较作答状态、结论、命中知识和扣分理由';
     session.updatedAt = isoNow();
     savePracticeSession(session);
     state.practiceSession = session;
@@ -3523,19 +3549,28 @@
       root.appendChild(banner);
     }
 
-    // 报告头部：岗位、文件名、评分模式
+    // 报告头部：岗位、文件名、评分模式（历史报告优先读 report.job，不借用内存中的 state.jobName）
+    var isHistory = info.source === 'history';
+    var reportJobId = asText(report.job, '').trim().toLowerCase();
+    if (!reportJobId && !isHistory) {
+      reportJobId = asText(state.jobId, '').trim().toLowerCase();
+    }
+    var reportJobName = reportJobId
+      ? (JOB_NAME_FALLBACK[reportJobId] || (reportJobId === state.jobId ? state.jobName : reportJobId))
+      : (!isHistory ? state.jobName : '');
+
     var head = document.createElement('div');
     head.className = 'card report-head';
 
     var headTitle = document.createElement('h3');
-    headTitle.textContent = state.jobName ? state.jobName + ' · 面试评估' : '面试评估';
+    headTitle.textContent = reportJobName ? reportJobName + ' · 面试评估' : '面试评估';
     head.appendChild(headTitle);
 
-    var fileName = asText(report.reportFile, info.source === 'history' ? asText(info.file, '') : '');
+    var fileName = asText(report.reportFile, isHistory ? asText(info.file, '') : '');
     var metaLine = document.createElement('p');
     metaLine.className = 'report-meta';
 
-    // 防守：缺少字段时只显示确定的信息，不猜测岗位/作答数（历史报告不含岗位字段）
+    // 防守：缺少字段时只显示确定的信息，不猜测旧历史报告的岗位/作答数
     var metaParts = [];
     if (fileName) {
       metaParts.push('报告文件：' + fileName);
@@ -3555,10 +3590,10 @@
       var allUnanswered = unansweredRoundCount === followUpRoundCount;
       metaParts.push('本次含 ' + followUpRoundCount + ' 轮追问（' + (allUnanswered ? '未作答，未计入评分' : '已计入评分') + '）');
     }
-    if (info.source !== 'history') {
-      if (state.jobName) {
-        metaParts.push('岗位：' + state.jobName);
-      }
+    if (reportJobName) {
+      metaParts.push('岗位：' + reportJobName);
+    }
+    if (!isHistory) {
       var answeredCount = countAnswered();
       if (answeredCount) {
         metaParts.push('本次作答：' + answeredCount + ' 题');
@@ -3608,7 +3643,7 @@
     root.appendChild(head);
 
     // 岗位能力模型（静态展示，仅用于强化岗位差异）
-    root.appendChild(capabilityModelSection(info.source !== 'history'));
+    root.appendChild(capabilityModelSection(reportJobId));
 
     // 四维分数
     var scores = (report.scores && typeof report.scores === 'object') ? report.scores : {};
@@ -3653,25 +3688,24 @@
     root.appendChild(listSection);
 
     // 逐题证据
-    root.appendChild(evidenceSection(report.evidence, generalSuggestions));
+    root.appendChild(evidenceSection(report.evidence, generalSuggestions, reportJobId, isHistory));
 
-    // 复练来源与前后对比：live 用内存会话；history 尝试按新报告文件名关联本地会话
-    var showPracticePanels = false;
-    if (info.source === 'live') {
-      showPracticePanels = state.practiceKind === 'growth';
+    // 复练来源与前后对比：live 用内存会话；history 按新报告文件名构造只读上下文，不改写全局 state
+    var practiceCtx = null;
+    if (info.source === 'live' && state.practiceKind === 'growth') {
+      practiceCtx = practiceContextFromState();
     } else if (info.source === 'history') {
       var linkedSession = findSessionByReport(info.file);
       if (linkedSession) {
-        applyPracticeSessionToState(linkedSession);
-        showPracticePanels = true;
+        practiceCtx = practiceContextFromSession(linkedSession);
       }
     }
-    if (showPracticePanels) {
-      var practiceSourceNode = practiceSourcePanel();
+    if (practiceCtx) {
+      var practiceSourceNode = practiceSourcePanel(practiceCtx);
       if (practiceSourceNode) {
         root.appendChild(practiceSourceNode);
       }
-      var compareSectionNode = practiceCompareSection(report);
+      var compareSectionNode = practiceCompareSection(report, practiceCtx);
       if (compareSectionNode) {
         root.appendChild(compareSectionNode);
       }
@@ -3681,8 +3715,8 @@
     fillComparison(token, report, scores, fileName);
   }
 
-  /** 岗位能力模型：两个岗位并列展示，当前岗位高亮 */
-  function capabilityModelSection(highlightCurrent) {
+  /** 岗位能力模型：两个岗位并列展示，按报告所属岗位高亮 */
+  function capabilityModelSection(activeJobId) {
     var section = document.createElement('section');
     section.className = 'panel';
     section.appendChild(panelTitle('岗位能力模型'));
@@ -3692,7 +3726,7 @@
 
     Object.keys(JOB_MODELS).forEach(function (key) {
       var model = JOB_MODELS[key];
-      var isCurrent = !!highlightCurrent && state.jobId === key;
+      var isCurrent = !!activeJobId && activeJobId === key;
       var card = document.createElement('div');
       card.className = 'model-card' + (isCurrent ? ' model-card--current' : '');
 
@@ -5068,46 +5102,69 @@
     return '未记录';
   }
 
-  function applyPracticeSessionToState(session) {
+  /** 从当前内存状态构造只读复练视图上下文 */
+  function practiceContextFromState() {
+    return {
+      practiceKind: state.practiceKind,
+      practiceSource: state.practiceSource,
+      practicePoint: state.practicePoint,
+      practiceTopic: state.practiceTopic,
+      practiceQuestionTexts: Array.isArray(state.practiceQuestionTexts)
+        ? state.practiceQuestionTexts.slice()
+        : [],
+      practiceSourceWeakPoint: state.practiceSourceWeakPoint,
+      practiceSourceQuestion: state.practiceSourceQuestion,
+      practiceSourceReportId: state.practiceSourceReportId,
+      practiceEvidence: state.practiceEvidence,
+      practiceSession: state.practiceSession
+    };
+  }
+
+  /** 从本地复练会话构造只读复练视图上下文（不污染全局 state，避免返回本次报告时串台） */
+  function practiceContextFromSession(session) {
     if (!session) {
-      return;
+      return null;
     }
-    state.practiceKind = 'growth';
-    state.practiceSource = asText(session.practiceSource, '');
-    state.practicePoint = asText(session.practicePoint, '');
-    state.practiceTopic = asText(session.practiceTopic, '');
-    state.practiceQuestionTexts = Array.isArray(session.selectedQuestionTexts)
-      ? session.selectedQuestionTexts.slice()
-      : [];
-    state.practiceSourceWeakPoint = asText(session.sourceWeakPoint, '');
-    state.practiceSourceQuestion = asText(session.sourceEvidenceQuestion, '');
-    state.practiceSourceReportId = asText(session.sourceReportId, '');
-    state.practicePointTotal = Array.isArray(session.selectedQuestions) ? session.selectedQuestions.length : 0;
-    state.practiceEvidence = (session.sourceEvidence && typeof session.sourceEvidence === 'object')
-      ? session.sourceEvidence
-      : (session.sourceEvidenceQuestion ? {
-        reportFile: state.practiceSourceReportId,
-        weakPoint: state.practiceSourceWeakPoint,
-        question: state.practiceSourceQuestion,
-        verdict: '',
-        reason: '',
-        knowledge: ''
-      } : null);
-    state.practiceSession = session;
-    state.practiceSessionId = session.sessionId || '';
+    var sourceReportId = asText(session.sourceReportId, '');
+    var sourceWeakPoint = asText(session.sourceWeakPoint, '');
+    var sourceQuestion = asText(session.sourceEvidenceQuestion, '');
+    return {
+      practiceKind: 'growth',
+      practiceSource: asText(session.practiceSource, ''),
+      practicePoint: asText(session.practicePoint, ''),
+      practiceTopic: asText(session.practiceTopic, ''),
+      practiceQuestionTexts: Array.isArray(session.selectedQuestionTexts)
+        ? session.selectedQuestionTexts.slice()
+        : [],
+      practiceSourceWeakPoint: sourceWeakPoint,
+      practiceSourceQuestion: sourceQuestion,
+      practiceSourceReportId: sourceReportId,
+      practiceEvidence: (session.sourceEvidence && typeof session.sourceEvidence === 'object')
+        ? session.sourceEvidence
+        : (sourceQuestion ? {
+          reportFile: sourceReportId,
+          weakPoint: sourceWeakPoint,
+          question: sourceQuestion,
+          verdict: '',
+          reason: '',
+          knowledge: ''
+        } : null),
+      practiceSession: session
+    };
   }
 
   /** 新报告页「本次复练来源」 */
-  function practiceSourcePanel() {
-    var session = state.practiceSession;
+  function practiceSourcePanel(practiceCtx) {
+    var pctx = practiceCtx || practiceContextFromState();
+    var session = pctx.practiceSession;
     var sessionLike = session || {
-      practiceSource: state.practiceSource,
-      sourceReportId: state.practiceSourceReportId,
-      sourceWeakPoint: state.practiceSourceWeakPoint,
-      sourceEvidenceQuestion: state.practiceSourceQuestion,
-      practicePoint: state.practicePoint,
-      practiceTopic: state.practiceTopic,
-      selectedQuestionTexts: state.practiceQuestionTexts,
+      practiceSource: pctx.practiceSource,
+      sourceReportId: pctx.practiceSourceReportId,
+      sourceWeakPoint: pctx.practiceSourceWeakPoint,
+      sourceEvidenceQuestion: pctx.practiceSourceQuestion,
+      practicePoint: pctx.practicePoint,
+      practiceTopic: pctx.practiceTopic,
+      selectedQuestionTexts: pctx.practiceQuestionTexts,
       completedAt: ''
     };
     if (!sessionLike.practicePoint && !sessionLike.sourceWeakPoint) {
@@ -5608,22 +5665,23 @@
    * - 复练后：使用当前报告 evidence，按“稳定 ID → 归一化题干 → 模糊匹配”顺序匹配；
    * - 匹配不到或报告缺逐题数据时只做明确提示，不伪造题目、分数、状态或理由。
    */
-  function practiceCompareSection(report) {
-    if (state.practiceKind !== 'growth') {
+  function practiceCompareSection(report, practiceCtx) {
+    var pctx = practiceCtx || practiceContextFromState();
+    if (pctx.practiceKind !== 'growth') {
       return null;
     }
-    var session = state.practiceSession || null;
-    var source = state.practiceEvidence || null;
+    var session = pctx.practiceSession || null;
+    var source = pctx.practiceEvidence || null;
     var evidence = (Array.isArray(report.evidence) ? report.evidence : [])
       .filter(function (item) { return item && typeof item === 'object'; });
-    var sourceFile = asText((source && source.reportFile) || state.practiceSourceReportId, '');
-    var sourceQuestionText = asText((source && source.question) || state.practiceSourceQuestion, '');
+    var sourceFile = asText((source && source.reportFile) || pctx.practiceSourceReportId, '');
+    var sourceQuestionText = asText((source && source.question) || pctx.practiceSourceQuestion, '');
     var sourceQuestionId = asText(source && source.questionId, '');
     if (!source && !sourceQuestionText && !evidence.length && !sourceFile) {
       return null;
     }
 
-    var targetTexts = (state.practiceQuestionTexts || []).map(function (text) {
+    var targetTexts = (pctx.practiceQuestionTexts || []).map(function (text) {
       return asText(text, '');
     }).filter(Boolean);
     var targetIds = (session && Array.isArray(session.selectedQuestions) ? session.selectedQuestions : [])
@@ -5675,11 +5733,11 @@
 
     function render() {
       body.textContent = '';
-      var compareTitle = state.practiceSourceWeakPoint
+      var compareTitle = pctx.practiceSourceWeakPoint
         ? '薄弱点复练前后对比'
-        : (state.practicePoint ? '考点复练前后对比' : '复练前后对比');
+        : (pctx.practicePoint ? '考点复练前后对比' : '复练前后对比');
       body.appendChild(panelTitle(compareTitle +
-        (state.practicePoint ? '（' + state.practicePoint + '）' : '')));
+        (pctx.practicePoint ? '（' + pctx.practicePoint + '）' : '')));
 
       var originalEvidence = (ctx.original && Array.isArray(ctx.original.evidence) ? ctx.original.evidence : [])
         .filter(function (item) { return item && typeof item === 'object'; });
@@ -5767,7 +5825,7 @@
       note.className = 'practice-compare-note';
       note.textContent = '逐题分数与状态只来自报告实际保存的 score / answerStatus；' +
         'skipped、unanswered、未评分、模糊匹配待确认、满分口径不一致或题目匹配不可信时都不计算差值。' +
-        (state.practiceSource === 'manual' ? '本次为手动选择考点复练。' : '');
+        (pctx.practiceSource === 'manual' ? '本次为手动选择考点复练。' : '');
       body.appendChild(note);
 
       var grid = document.createElement('div');
@@ -5799,7 +5857,7 @@
         beforeCol.appendChild(practiceCompareRow('原命中知识', asText(beforeItem.knowledge, '（未记录）')));
         beforeCol.appendChild(practiceCompareRow('原题分数', practiceScoreText(beforeItem)));
       } else {
-        beforeCol.appendChild(practiceCompareRow('原薄弱方向', asText(state.practiceSourceWeakPoint, '（未记录）')));
+        beforeCol.appendChild(practiceCompareRow('原薄弱方向', asText(pctx.practiceSourceWeakPoint, '（未记录）')));
         beforeCol.appendChild(practiceCompareRow('原题干/证据', sourceQuestionText || '（未记录）'));
         if (ctx.original) {
           var overall = practiceOverallScoreText(ctx.original.scores);
@@ -5984,11 +6042,13 @@
   }
 
 
-  function evidenceSection(evidence, generalSuggestions) {
+  function evidenceSection(evidence, generalSuggestions, reportJobId, isHistory) {
     var items = Array.isArray(evidence)
       ? evidence.filter(function (item) { return item && typeof item === 'object'; })
       : [];
     var general = Array.isArray(generalSuggestions) ? generalSuggestions : [];
+    var effectiveJobId = asText(reportJobId, '').trim().toLowerCase() ||
+      (isHistory ? '' : asText(state.jobId, '').trim().toLowerCase());
 
     var section = document.createElement('section');
     section.className = 'panel';
@@ -6033,9 +6093,11 @@
       practiceBtn.className = 'btn btn-ghost btn-sm';
       practiceBtn.textContent = '专项复练';
       var hasQuestion = !!asText(item.question, '').trim();
-      if (!state.jobId) {
+      if (!effectiveJobId) {
         practiceBtn.disabled = true;
-        practiceBtn.title = '无法确定当前岗位，请重新选择岗位后再复练';
+        practiceBtn.title = isHistory
+          ? '该历史报告未记录岗位，无法确定对应题库'
+          : '无法确定当前岗位，请重新选择岗位后再复练';
       } else if (!weak.point && !hasQuestion) {
         practiceBtn.disabled = true;
         practiceBtn.title = '该题缺少题目与考点信息，无法安排专项复练';
@@ -6044,7 +6106,7 @@
           ? '按考点「' + weak.point + '」筛同类题复练'
           : '按本题考点筛同类题复练';
         practiceBtn.addEventListener('click', function () {
-          startPractice(weak.point, item.question);
+          startPractice(weak.point, item.question, effectiveJobId);
         });
       }
       headRow.appendChild(practiceBtn);
@@ -6121,7 +6183,7 @@
    * 真实模型的 weakPoint 往往是细粒度描述（如“微任务队列处理细节”），
    * 因此先用题目原文反查该题真实 point，找不到再退回 weakPoint 自身匹配。
    */
-  async function startPractice(point, questionText) {
+  async function startPractice(point, questionText, explicitJobId) {
     if (state.busy) {
       return;
     }
@@ -6131,12 +6193,12 @@
       showToast('该题未标注考点，无法安排专项复练。');
       return;
     }
-    if (!state.jobId) {
+    var jobId = asText(explicitJobId, '').trim().toLowerCase() || asText(state.jobId, '').trim().toLowerCase();
+    if (!jobId) {
       showToast('无法确定当前岗位，请返回岗位选择后重新开始面试。');
       return;
     }
-    var jobId = state.jobId;
-    var jobName = state.jobName;
+    var jobName = JOB_NAME_FALLBACK[jobId] || (jobId === state.jobId ? state.jobName : jobId);
 
     try {
       var data = await apiFetch(ENDPOINTS.questions(jobId));
@@ -6331,14 +6393,24 @@
       };
     }
     var evidence = Array.isArray(obj.evidence) ? obj.evidence : [];
-    // 只保留用于岗位题库反查的题干与薄弱点，最多 40 条，控制内存
+    // 保留复练反查与复练前快照所需的轻量标量字段，最多 40 条，控制内存
     var evidenceBrief = evidence
       .filter(function (e) { return e && typeof e === 'object'; })
       .slice(0, 40)
       .map(function (e) {
         return {
+          questionId: evidenceStableId(e),
           question: asText(e.question, '').trim(),
-          weakPoint: asText(e.weakPoint, '').trim()
+          weakPoint: asText(e.weakPoint, '').trim(),
+          verdict: asText(e.verdict, '').trim(),
+          reason: asText(e.reason, '').trim(),
+          knowledge: asText(e.knowledge, '').trim(),
+          score: isScoreValue(e.score) ? e.score : null,
+          maxScore: declaredMaxScore(e),
+          scoreStatus: asText(e.scoreStatus, '').trim(),
+          answerStatus: asText(e.answerStatus, '').trim(),
+          quote: asText(e.quote, ''),
+          mainAnswer: asText(e.mainAnswer, '')
         };
       })
       .filter(function (e) { return e.question || e.weakPoint; });
@@ -6929,6 +7001,9 @@
           reason: asText(ev.reason, ''),
           knowledge: asText(ev.knowledge, ''),
           score: isScoreValue(ev.score) ? ev.score : null,
+          maxScore: declaredMaxScore(ev),
+          scoreStatus: asText(ev.scoreStatus, ''),
+          answerStatus: asText(ev.answerStatus, ''),
           quote: asText(ev.quote, ''),
           mainAnswer: asText(ev.mainAnswer, '')
         };
@@ -7046,6 +7121,9 @@
         reason: asText(source.reason, ''),
         knowledge: asText(source.knowledge, ''),
         score: isScoreValue(source.score) ? source.score : null,
+        maxScore: declaredMaxScore(source),
+        scoreStatus: asText(source.scoreStatus, ''),
+        answerStatus: asText(source.answerStatus, ''),
         quote: asText(source.quote, ''),
         mainAnswer: asText(source.mainAnswer, '')
       } : null,
@@ -8692,10 +8770,10 @@
       return Math.max(max, estimateLabelWidth(text));
     }, 0);
 
-    // 右边距按最长标签的一半 + 余量预留（下限 44），保证末位标签完整显示
+    // 右边距按最长标签的一半 + 余量预留（下限 56），保证末位标签完整显示
     var PAD = {
       l: 46,
-      r: Math.max(44, Math.ceil(maxLabelWidth / 2) + 10),
+      r: Math.max(56, Math.ceil(maxLabelWidth / 2) + 16),
       t: 18,
       b: 40
     };
@@ -8713,7 +8791,9 @@
       role: 'img',
       'aria-label': '四维分数按' + unit + '的趋势折线图'
     });
-    svg.style.minWidth = W + 'px';
+    if (W > 720) {
+      svg.style.minWidth = W + 'px';
+    }
 
     [0, 25, 50, 75, 100].forEach(function (value) {
       var y = PAD.t + innerH - innerH * value / 100;
@@ -8754,9 +8834,9 @@
       var half = estimateLabelWidth(text) / 2;
       // 靠近左右边界时改用 start / end 对齐，避免标签超出画布被裁切
       var anchor = 'middle';
-      if (x - half < 2) {
+      if (x - half < 6) {
         anchor = 'start';
-      } else if (x + half > W - 2) {
+      } else if (x + half > W - 6) {
         anchor = 'end';
       }
       var label = svgEl('text', {
@@ -8926,11 +9006,18 @@
         }
         found = {
           reportFile: asText(r.file, ''),
+          questionId: evidenceStableId(ev),
           weakPoint: target,
           question: ev.question,
           verdict: asText(ev.verdict, ''),
           reason: asText(ev.reason, ''),
-          knowledge: asText(ev.knowledge, '')
+          knowledge: asText(ev.knowledge, ''),
+          score: isScoreValue(ev.score) ? ev.score : null,
+          maxScore: declaredMaxScore(ev),
+          scoreStatus: asText(ev.scoreStatus, ''),
+          answerStatus: asText(ev.answerStatus, ''),
+          quote: asText(ev.quote, ''),
+          mainAnswer: asText(ev.mainAnswer, '')
         };
         return true;
       });

@@ -31,11 +31,12 @@ logs/
 
 # ===== 运行时生成的报告不入库，但保留一份示例供答辩展示 =====
 data/reports/*.json
+data/reports-archive/
 !data/reports/sample.json
 # 答辩用真实报告（Java/Web 各 3 份，逐份显式放行；不使用通配以免测试报告混入）
-!data/reports/2026-12-21T18-08-26.json
-!data/reports/2026-12-21T18-08-52.json
-!data/reports/2026-12-21T18-09-10.json
-!data/reports/2026-12-21T18-09-47.json
-!data/reports/2026-12-21T18-10-06.json
-!data/reports/2026-12-21T18-10-47.json
+!data/reports/2026-12-21T22-22-20.json
+!data/reports/2026-12-21T22-22-44.json
+!data/reports/2026-12-21T22-22-54.json
+!data/reports/2026-12-21T22-23-07.json
+!data/reports/2026-12-21T22-23-23.json
+!data/reports/2026-12-21T22-23-37.json

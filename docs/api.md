@@ -139,6 +139,8 @@
 | `answers` | 回答数组，每项 `q`=题目原文，`a`=学生回答；**不能为空**，且至少一条回答非空白 |
 | `answers[].questionId` | 可选。题库稳定 ID；新前端建议随题目一起传，后端以岗位范围内有效的题库 ID 为准。旧前端不传时，后端才按题库题干精确匹配补齐 |
 | `answers[].answerStatus` | 可选。当前仅 `skipped` 表示用户主动跳过；其他情况由后端按答案文本判定：有文本为 `answered`，空文本为 `unanswered`。C 接入跳过状态后传此字段 |
+| `answers[].mainAnswer` | 可选。纯主回答文本（不含拼接追问），随报告落盘到 `evidence[].mainAnswer`，供报告页“你的回答”单独展示 |
+| `answers[].turns` | 可选。本题追问轮次数组 `[{ q, a }]`；有值时触发独立一次追问复盘点评，写回 `evidence[].followUps`，不影响四维总分 |
 
 > 主动跳过的题也要在 `answers` 中保留一项，至少传 `q`、`questionId`、`a: ""` 和 `answerStatus: "skipped"`；不要直接从请求数组中删掉该题。报告仍要求至少有一题存在非空回答。
 
@@ -200,7 +202,12 @@
 | `evidence[].scoreStatus` | `real` / `demo` / `fallback` | 标明本条 evidence 所属报告的评分模式；未知模式不会伪装成以上任一状态 |
 | `evidence[].maxScore` | 整数，real/demo 为 100，fallback 为 50 | 展示得分/满分，并识别不同分制；real/demo 与 fallback 不能直接相减比较 |
 | `mode` | `demo`、`real` 或 `fallback` | 当前是演示模式、真实 AI 评分或本地规则兜底 |
-| `reportFile` | 落盘文件名 | 后端已把这份报告存到 `data/reports/`，前端一般不用管 |
+| `job` | `java` 或 `web` | 随报告落盘的岗位标识，供成长报告按岗位筛选与历史报告标题展示 |
+| `reportFile` | 落盘文件名（同时写入落盘 JSON 内部） | 后端已把这份报告存到 `data/reports/`，同秒并发自动顺延秒数防覆盖 |
+| `scoreNote` | 仅 `mode=fallback` 时返回 | 规则参考分口径提示（0~50，不可与真实模型分直接比较） |
+| `evidence[].mainAnswer` | 可选字符串 | 落盘的纯主回答，报告页优先用它展示“你的回答” |
+| `evidence[].referenceAnswer` | 可选字符串 | 交卷后由后端按题干回填的题库参考要点，报告页默认折叠供复盘 |
+| `evidence[].followUps` | 可选数组 `[{q,a,verdict,comment,correct}]` | 追问逐轮复盘分析（未作答轮次由后端固定 `verdict=unanswered`），不参与维度均分 |
 | `fallbackReason` | fallback 原因对象，仅 `mode=fallback` 时返回 | `type` 区分 `model_output_invalid`（模型已返回但格式校验失败）、`ai_call_failed`（模型调用失败）、`report_processing_failed`（模型返回并通过校验，但报告后续处理失败）；`message` 为最后一次失败的简要原因。旧报告可能没有此字段 |
 
 **scores 的四个 key 是英文，前端显示时映射成中文标签：**
@@ -243,14 +250,40 @@
 
 ---
 
+## 接口 5b：已落盘报告摘要列表（成长报告 / 历史对比用）
+
+- 方法：`GET`
+- 路径：`/api/reports/details`
+- 请求体：无
+
+响应示例：
+
+```json
+{
+  "reports": [
+    {
+      "file": "2026-12-21T18-08-26.json",
+      "job": "java",
+      "mode": "real",
+      "createdAt": "2026-12-21T18:08:26",
+      "scores": { "technical": 95, "depth": 90, "logic": 90, "match": 90 }
+    }
+  ]
+}
+```
+
+> 新增接口，不破坏原 `/api/reports`（仍返回文件名字符串数组）。供成长报告按 `job` 分组、按 `mode` 过滤趋势及报告页定位“上次报告”对比使用；旧报告缺少 `job` 时返回空串 `""`。
+
+---
+
 ## 接口 6：读取某一份已落盘的报告
 
 - 方法：`GET`
 - 路径：`/api/reports/{file}`（例：`/api/reports/2026-12-13T16-40-12.json`）
 - 请求体：无
 
-响应：即该报告的完整 JSON（结构与接口 4 的响应相同，只是从文件读出）。
-文件不存在时返回 `{"error":"报告不存在"}`。
+响应：即该报告的完整 JSON（结构与接口 4 的响应相同，后端读取时对旧报告亦自动补齐 `reportFile` 字段）。
+文件不存在时返回 `{"error":"报告不存在"}`；含 `..` / `/` / `\` 的非法文件名返回 `{"error":"非法文件名"}`。
 
 ---
 

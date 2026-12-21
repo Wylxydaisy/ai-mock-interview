@@ -92,4 +92,26 @@ class InterviewControllerValidationTest {
         assertEquals(200, r.getStatusCode().value());
         assertEquals("demo", r.getBody().get("mode"));
     }
+
+    @Test
+    @SuppressWarnings("unchecked")
+    void questionsEndpointExposesOnlyPublicFieldsAndNeverLeaksReference() {
+        InterviewController ctrl = new InterviewController(new QuestionBank(), null, null);
+        for (String job : List.of("java", "web")) {
+            Map<String, Object> body = ctrl.questions(job);
+            assertEquals(job, body.get("job"));
+            List<Map<String, String>> questions = (List<Map<String, String>>) body.get("questions");
+            assertNotNull(questions);
+            assertFalse(questions.isEmpty(), job + " 岗位题目不应为空");
+            for (Map<String, String> q : questions) {
+                assertNotNull(q.get("id"));
+                assertFalse(q.get("id").isBlank());
+                assertNotNull(q.get("question"));
+                assertFalse(q.get("question").isBlank());
+                assertNotNull(q.get("point"));
+                assertFalse(q.get("point").isBlank());
+                assertFalse(q.containsKey("reference"), "题目接口绝不能下发内部评分依据 reference");
+            }
+        }
+    }
 }

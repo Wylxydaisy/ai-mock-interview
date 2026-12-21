@@ -643,7 +643,7 @@ public class AiClient {
               .append("；面试回答要点：").append(k.answer());
             String mistakes = k.mistakesText();
             if (!mistakes.isEmpty()) {
-                sb.append("；常见错误说法（候选人这样答要指出错误）：").append(mistakes);
+                sb.append("；典型错误反例（仅供识别候选人是否答错；若候选人未出现这些错误说法，绝不要以“未提及常见错误说法”为由扣分）：").append(mistakes);
             }
             sb.append("\n");
         }
@@ -1058,7 +1058,8 @@ public class AiClient {
         sb.append("- highlights、weaknesses、suggestions 必须只依据所有【候选人回答】原文。标准解释、知识条目、评分侧重和示例只作为评判标准，不是候选人的表现证据。候选人没有在回答中实际表达的术语、机制或结论，不得写成其亮点、已掌握内容或不足表现。\n");
         sb.append("- 写入 highlights 的每一项必须能指出对应回答中的实际依据；写入 weaknesses 的每一项也必须能指出原文中确实存在的错误、遗漏或不足。不得根据标准答案中出现某个知识点，就推断候选人提到或没提到它。\n");
         sb.append("- highlights 与 weaknesses 必须逐项交叉检查：同一知识点、同一能力表现不得同时作为亮点和不足。若回答在同一主题上确有不同方面的优缺点，必须明确区分具体方面，不能用互相否定的笼统表述；证据不足时宁可删除该项，不要强行凑数。\n");
-        sb.append("- 不得夸大单次提及为“理解深刻/掌握扎实”；不得批评候选人未解释其回答中实际已经表达的内容。整体评价应与逐题 evidence 的事实描述保持一致。\n\n");
+        sb.append("- 不得夸大单次提及为“理解深刻/掌握扎实”；不得批评候选人未解释其回答中实际已经表达的内容。整体评价应与逐题 evidence 的事实描述保持一致。\n");
+        sb.append("- “典型错误反例”仅用于识别候选人回答中是否出现事实性错误；候选人回答正确时无需主动列举错误说法，严禁在 weaknesses 或 suggestions 中要求或批评候选人“提及常见错误说法”。\n\n");
 
         sb.append("- 只输出一个 JSON 对象，不要输出解释、前后缀或 Markdown 代码块。\n\n");
 
@@ -1117,7 +1118,7 @@ public class AiClient {
                   .append("；面试回答要点：").append(k.answer());
                 String mistakes = k.mistakesText();
                 if (!mistakes.isEmpty()) {
-                    sb.append("；常见错误说法（候选人这样答要指出错误）：").append(mistakes);
+                    sb.append("；典型错误反例（仅供识别候选人是否答错；若候选人未出现这些错误说法，绝不要把“未提及常见错误说法”列为不足或建议）：").append(mistakes);
                 }
                 sb.append("\n");
             }

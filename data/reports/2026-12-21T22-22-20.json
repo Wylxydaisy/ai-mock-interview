@@ -1,0 +1,53 @@
+{
+  "scores" : {
+    "technical" : 90,
+    "depth" : 80,
+    "logic" : 80,
+    "match" : 80
+  },
+  "highlights" : [ "候选人详细解释了 == 和 equals 的区别，包括基本类型和引用类型的比较，以及重写 equals 时需要重写 hashCode 的原因。", "候选人正确描述了 HashMap 的底层实现原理，包括数组、链表、红黑树的结构，以及扩容和哈希冲突的解决方法。" ],
+  "weaknesses" : [ "没有提到 HashMap 允许一个 null 键和多个 null 值的特性。" ],
+  "suggestions" : [ "可以进一步解释 HashMap 的线程不安全性以及为什么在并发场景下推荐使用 ConcurrentHashMap。" ],
+  "mode" : "real",
+  "evidence" : [ {
+    "questionIndex" : 1,
+    "question" : "讲讲 Java 中 == 和 equals 的区别？",
+    "quote" : "== 比较的是引用地址，基本类型比较的是值。equals 是 Object 的方法，默认也是比较引用，但 String、Integer 等重写了 equals 改为比较内容。Integer 的 equals 比较的是 intValue 数值，不受 IntegerCache 影响；IntegerCache 只影响 == 的引用比较，超出 -128~127 后 == 会返回 false，但 equals 仍然按数值比较。重写 equals 必须同时重写 hashCode。",
+    "verdict" : "pass",
+    "score" : 80,
+    "dimension" : "technical",
+    "reason" : "准确描述了 == 和 equals 的区别，包括基本类型和引用类型的比较，以及 Integer 的 equals 和 == 的行为。提到了重写 equals 时必须重写 hashCode 的规则。",
+    "weakPoint" : "无",
+    "knowledge" : "k-java-001 == 与 equals 的区别",
+    "suggestion" : "无",
+    "scoreSource" : "model",
+    "source" : "model",
+    "referenceAnswer" : "== 比较引用地址，基本类型比较值；equals 默认比较地址，String、Integer 重写后比较内容。重写 equals 必须同时重写 hashCode，否则放入 HashMap、HashSet 会出现重复。",
+    "questionId" : "java-001",
+    "answerStatus" : "answered",
+    "scoreStatus" : "real",
+    "maxScore" : 100,
+    "mainAnswer" : "== 比较的是引用地址，基本类型比较的是值。equals 是 Object 的方法，默认也是比较引用，但 String、Integer 等重写了 equals 改为比较内容。Integer 的 equals 比较的是 intValue 数值，不受 IntegerCache 影响；IntegerCache 只影响 == 的引用比较，超出 -128~127 后 == 会返回 false，但 equals 仍然按数值比较。重写 equals 必须同时重写 hashCode。"
+  }, {
+    "questionIndex" : 2,
+    "question" : "说说 HashMap 的底层实现原理？",
+    "quote" : "JDK8 的 HashMap 底层是数组加链表加红黑树。默认容量 16，负载因子 0.75，hash 扰动用高 16 位异或低 16 位，下标是 (n-1) 与 hash。冲突时元素以链表存放，链表长度超过 8 且数组长度达到 64 会转红黑树，小于 6 退化成链表。扩容时容量翻倍并重新计算位置。HashMap 线程不安全，多线程场景推荐 ConcurrentHashMap。",
+    "verdict" : "pass",
+    "score" : 80,
+    "dimension" : "technical",
+    "reason" : "回答准确，覆盖了 HashMap 的底层实现原理，包括数组、链表、红黑树、hash 算法、扩容机制等关键点。",
+    "weakPoint" : "无",
+    "knowledge" : "k-java-005 HashMap 的底层实现原理",
+    "suggestion" : "无",
+    "scoreSource" : "model",
+    "source" : "model",
+    "referenceAnswer" : "HashMap 基于数组加链表实现，JDK8 后链表长度超过 8 转红黑树。通过 key 的 hash 值计算数组下标，哈希冲突用拉链法解决。负载因子默认 0.75，扩容时重新分布元素。线程不安全，允许 null 键和 null 值。",
+    "questionId" : "java-005",
+    "answerStatus" : "answered",
+    "scoreStatus" : "real",
+    "maxScore" : 100,
+    "mainAnswer" : "JDK8 的 HashMap 底层是数组加链表加红黑树。默认容量 16，负载因子 0.75，hash 扰动用高 16 位异或低 16 位，下标是 (n-1) 与 hash。冲突时元素以链表存放，链表长度超过 8 且数组长度达到 64 会转红黑树，小于 6 退化成链表。扩容时容量翻倍并重新计算位置。HashMap 线程不安全，多线程场景推荐 ConcurrentHashMap。"
+  } ],
+  "job" : "java",
+  "reportFile" : "2026-12-21T22-22-20.json"
+}

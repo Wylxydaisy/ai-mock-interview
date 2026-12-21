@@ -26,27 +26,51 @@ import java.util.stream.Stream;
  */
 @Component
 public class ReportStore {
-    // 报告存放目录（相对项目根目录）
-    private static final String DIR = "data/reports";
+    // 默认报告存放目录（相对项目根目录）
+    private static final String DEFAULT_DIR = "data/reports";
+    private final Path dir;
     private final ObjectMapper mapper = new ObjectMapper();
     private static final DateTimeFormatter FMT = DateTimeFormatter.ofPattern("yyyy-MM-dd'T'HH-mm-ss");
+
+    public ReportStore() {
+        this(Paths.get(DEFAULT_DIR));
+    }
+
+    /** 包级可见：供单元测试使用临时目录隔离测试 */
+    ReportStore(Path dir) {
+        this.dir = dir;
+    }
 
     @PostConstruct
     public void init() {
         try {
-            Files.createDirectories(Paths.get(DIR));
-            System.out.println("[存储] 报告目录就绪：" + DIR);
+            Files.createDirectories(dir);
+            System.out.println("[存储] 报告目录就绪：" + dir);
         } catch (IOException e) {
             System.out.println("[存储] 创建报告目录失败：" + e.getMessage());
         }
     }
 
-    /** 保存一份报告，返回文件名；失败返回 null（不影响主流程） */
-    public String save(Map<String, Object> report) {
-        String name = LocalDateTime.now().format(FMT) + ".json";
+    /** 保存一份报告，落盘 JSON 同时含 reportFile；同秒并发自动顺延秒数避免覆盖；失败返回 null */
+    public synchronized String save(Map<String, Object> report) {
         try {
-            Path file = Paths.get(DIR, name);
-            mapper.writerWithDefaultPrettyPrinter().writeValue(file.toFile(), report);
+            Files.createDirectories(dir);
+            LocalDateTime dt = LocalDateTime.now();
+            String name = dt.format(FMT) + ".json";
+            Path file = dir.resolve(name);
+            while (Files.exists(file)) {
+                dt = dt.plusSeconds(1);
+                name = dt.format(FMT) + ".json";
+                file = dir.resolve(name);
+            }
+            Map<String, Object> toWrite = new LinkedHashMap<>(report);
+            toWrite.put("reportFile", name);
+            mapper.writerWithDefaultPrettyPrinter().writeValue(file.toFile(), toWrite);
+            try {
+                report.put("reportFile", name);
+            } catch (UnsupportedOperationException ignored) {
+                // 入参为不可变 Map 时仅落盘写入 reportFile，不抛异常
+            }
             System.out.println("[存储] 报告已落盘：" + file);
             return name;
         } catch (IOException e) {
@@ -57,7 +81,6 @@ public class ReportStore {
 
     /** 列出所有报告文件名（最新的在前） */
     public List<String> list() {
-        Path dir = Paths.get(DIR);
         if (!Files.isDirectory(dir)) return List.of();
         try (Stream<Path> s = Files.list(dir)) {
             return s.filter(p -> p.toString().endsWith(".json"))
@@ -113,13 +136,18 @@ public class ReportStore {
             return res;
         }
         try {
-            Path file = Paths.get(DIR, name);
+            Path file = dir.resolve(name);
             if (!Files.exists(file)) {
                 res.put("error", "报告不存在");
                 return res;
             }
             String json = new String(Files.readAllBytes(file), StandardCharsets.UTF_8);
-            return mapper.readValue(json, Map.class);
+            @SuppressWarnings("unchecked")
+            Map<String, Object> map = mapper.readValue(json, Map.class);
+            if (map != null && !map.containsKey("error")) {
+                map.putIfAbsent("reportFile", name);
+            }
+            return map;
         } catch (Exception e) {
             res.put("error", "读取失败：" + e.getMessage());
             return res;
