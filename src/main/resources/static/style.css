@@ -4290,8 +4290,49 @@ body {
   color: var(--success-strong);
 }
 
+.ip-stat--pending {
+  color: var(--warn-strong);
+}
+
 .ip-stat--skipped {
   color: var(--warn-strong);
+}
+
+/* 当前题状态徽标：未作答 / 未提交 / 判断中 / 追问中 / 已完成 / 已跳过 */
+.ip-state {
+  padding: 1px 8px;
+  font-size: 12px;
+  line-height: 1.6;
+  white-space: nowrap;
+  color: var(--text-muted);
+  background: var(--surface-2);
+  border: 1px solid var(--border);
+  border-radius: 999px;
+}
+
+.ip-state--typing {
+  color: var(--primary-strong);
+  background: var(--primary-soft);
+  border-color: var(--primary-border);
+}
+
+.ip-state--pending,
+.ip-state--followup {
+  color: var(--warn-strong);
+  background: var(--warn-soft);
+  border-color: var(--warn-border);
+}
+
+.ip-state--done {
+  color: var(--success-strong);
+  background: var(--success-soft);
+  border-color: var(--success-border);
+}
+
+.ip-state--skipped {
+  color: var(--text-muted);
+  background: var(--surface-2);
+  border-color: var(--border);
 }
 
 /* ===== 复练前后「差异摘要」 ===== */

@@ -144,7 +144,9 @@
     dictationBase: '',              // 开始录音时输入框已有内容
     dictationFinal: '',             // 本轮已确认的识别文本
     dictationInterim: '',           // 本轮临时识别文本（停止时一并保留，避免丢最后一句）
-    busy: false
+    busy: false,
+    busyPhase: '',                  // '' | 'answer' | 'followup'：本次请求是首答还是追问，仅影响按钮文案
+    followUpSkipped: Object.create(null) // 题号 -> true：本轮的追问被用户主动跳过（仅前端会话状态）
   };
 
   // 报告渲染令牌：异步对比结果回来时，只有当前这一次渲染还能写入 DOM
@@ -1229,6 +1231,8 @@
     state.focusPlan = Array.isArray(opts.focusPlan) && opts.focusPlan.length ? opts.focusPlan : null;
     state.liveReport = null;
     state.busy = false;
+    state.busyPhase = '';
+    state.followUpSkipped = Object.create(null);
 
     el('job-badge').textContent = state.jobName;
     el('progress').textContent = preset ? '' : '正在加载题目…';
@@ -1353,6 +1357,19 @@
     var skipped = Object.keys(skippedFlags).length;
     var unanswered = Math.max(0, total - answered - skipped);
 
+    // 追问状态：只统计已作答题目里的待回答追问与被跳过的追问
+    var pendingFollowUps = 0;
+    var skippedFollowUps = 0;
+    Object.keys(flags).forEach(function (key) {
+      var idx = Number(key);
+      if (hasPendingFollowUp(idx)) {
+        pendingFollowUps += 1;
+      } else if (isFollowUpSkipped(idx)) {
+        skippedFollowUps += 1;
+      }
+    });
+    var completed = Math.max(0, answered - pendingFollowUps - skippedFollowUps);
+
     el('progress').textContent = '第 ' + (state.index + 1) + ' / ' + total + ' 题';
 
     if (!block) {
@@ -1367,6 +1384,23 @@
       ? '复练考点：' + state.practicePoint + ' · 本题考点：' + pointText
       : '本题考点：' + pointText;
 
+    // 当前题状态：未作答 / 未提交 / 判断中 / 追问中 / 已完成 / 已跳过
+    var phase = currentAnswerPhase();
+    var phaseText = {
+      idle: { text: '未作答', key: 'idle' },
+      typing: { text: '未提交', key: 'typing' },
+      judging: { text: '判断中', key: 'pending' },
+      'followup-judging': { text: '判断中', key: 'pending' },
+      followup: { text: '追问中', key: 'followup' },
+      done: { text: '已完成', key: 'done' },
+      skipped: { text: '已跳过', key: 'skipped' }
+    }[phase] || { text: '未作答', key: 'idle' };
+    var stateNodeEl = el('ip-state');
+    if (stateNodeEl) {
+      stateNodeEl.textContent = '当前题：' + phaseText.text;
+      stateNodeEl.className = 'ip-state ip-state--' + phaseText.key;
+    }
+
     var track = el('ip-track');
     var fill = el('ip-fill');
     if (track) {
@@ -1376,9 +1410,25 @@
     if (fill) {
       fill.style.width = Math.round(((state.index + 1) / total) * 100) + '%';
     }
-    el('ip-answered').textContent = '已答 ' + answered;
-    el('ip-skipped').textContent = '已跳过 ' + skipped;
-    el('ip-unanswered').textContent = '未答 ' + unanswered;
+    var answeredNode = el('ip-answered');
+    if (answeredNode) {
+      answeredNode.textContent = '已完成 ' + completed;
+      answeredNode.title = '已提交回答且当前没有待回答追问（仅前端会话状态）';
+    }
+    var pendingNode = el('ip-pending');
+    if (pendingNode) {
+      pendingNode.textContent = '追问中 ' + pendingFollowUps;
+      pendingNode.title = '已提交主回答、仍有面试官追问待回答';
+    }
+    var skippedNode = el('ip-skipped');
+    if (skippedNode) {
+      skippedNode.textContent = '已跳过 ' + (skipped + skippedFollowUps);
+      skippedNode.title = '整题主动跳过 ' + skipped + ' 题 · 跳过追问 ' + skippedFollowUps + ' 题';
+    }
+    var unansweredNode = el('ip-unanswered');
+    if (unansweredNode) {
+      unansweredNode.textContent = '未答 ' + unanswered;
+    }
     el('ip-left').textContent = '预计剩余 ' + unanswered + ' 题';
   }
 
@@ -1570,14 +1620,57 @@
     updateAnswerPrompt();
   }
 
-  /** 根据当前题是否还有未回答的追问，更新输入区标题、placeholder、提示条与「下一题」title */
-  /** 当前题最后一条是否为尚未回答的 AI 追问 */
-  function hasPendingFollowUp() {
-    var msgs = state.threads[state.index] || [];
+  /** 当前题是否还有待回答的面试官追问：“没有额外追问”的提示与已跳过的追问都不算 */
+  function hasPendingFollowUp(index) {
+    var idx = typeof index === 'number' ? index : state.index;
+    if (state.followUpSkipped[idx]) {
+      return false;
+    }
+    var msgs = state.threads[idx] || [];
     var last = msgs.length ? msgs[msgs.length - 1] : null;
-    return !!(last && last.role === 'ai' && asText(last.text, '').trim());
+    return !!(last && last.role === 'ai' && !last.note && asText(last.text, '').trim());
   }
 
+  function isFollowUpSkipped(index) {
+    return !!state.followUpSkipped[index];
+  }
+
+  /** 当前题的答题状态（仅前端会话状态，不代表后端已持久化） */
+  function currentAnswerPhase() {
+    if (state.busy) {
+      return state.busyPhase === 'followup' ? 'followup-judging' : 'judging';
+    }
+    if (hasPendingFollowUp()) {
+      return 'followup';
+    }
+    var input = el('answer-input');
+    if (input && input.value.trim()) {
+      return 'typing';
+    }
+    if (mainAnswerText(state.index)) {
+      return 'done';
+    }
+    if (Array.isArray(state.skippedIndexes) && state.skippedIndexes.indexOf(state.index) >= 0) {
+      return 'skipped';
+    }
+    return 'idle';
+  }
+
+  // 各状态对应的主按钮文案与提示，集中一处维护
+  var ANSWER_PHASE_CONFIG = {
+    idle: { submit: '提交回答', tip: '请输入回答，或选择跳过本题。' },
+    typing: { submit: '提交回答', tip: '回答尚未提交。' },
+    judging: { submit: '正在判断是否追问', tip: '面试官正在判断是否继续追问。', disabled: true },
+    followup: { submit: '继续回答追问', tip: '请回答面试官的追问，也可以跳过追问。' },
+    'followup-judging': { submit: '正在判断', tip: '面试官正在判断是否继续追问。', disabled: true },
+    done: { submit: '进入下一题', tip: '本轮回答完成，可以进入下一题。' },
+    skipped: { submit: '提交回答', tip: '本题已跳过；可补答后提交，或直接进入下一题。' }
+  };
+
+  /**
+   * 按当前答题状态刷新输入区标题、动态提示、主按钮、下一题与「跳过追问」的可用性。
+   * 所有文案只反映前端会话状态，不代表后端已持久化。
+   */
   function updateAnswerPrompt() {
     var label = el('answer-label');
     var input = el('answer-input');
@@ -1587,26 +1680,63 @@
     }
 
     var pending = hasPendingFollowUp();
+    var phase = currentAnswerPhase();
+    var config = ANSWER_PHASE_CONFIG[phase] || ANSWER_PHASE_CONFIG.idle;
+    var isLast = state.index >= state.questions.length - 1;
 
     label.textContent = pending ? '继续回答面试官追问' : '你的回答';
     input.placeholder = pending ? '可继续输入回答追问' : '输入你的回答';
     hint.hidden = !pending;
 
     var submitBtn = el('btn-submit');
-    if (submitBtn && !state.busy) {
-      submitBtn.textContent = pending ? '继续追问' : '提交回答';
+    if (submitBtn) {
+      var submitText = config.submit;
+      if (phase === 'done' && isLast) {
+        submitText = '提交补充说明'; // 最后一题没有“下一题”，主按钮回到提交
+      }
+      var disabled = !!config.disabled || state.busy;
+      submitBtn.textContent = submitText;
+      submitBtn.disabled = disabled;
+      submitBtn.setAttribute('aria-disabled', disabled ? 'true' : 'false');
+      if (phase === 'done') {
+        submitBtn.title = isLast
+          ? '这是最后一题，可提交补充说明，或点右上角「结束并生成报告」'
+          : '本轮回答已完成，点击进入下一题';
+      } else if (pending) {
+        submitBtn.title = '提交对追问的回答';
+      } else if (disabled) {
+        submitBtn.title = '正在等待面试官判断，请稍候';
+      } else {
+        submitBtn.title = '';
+      }
     }
 
     var nextBtn = el('btn-next');
     if (nextBtn) {
-      var isLast = state.index >= state.questions.length - 1;
-      if (isLast) {
+      var nextDisabled = state.busy || isLast;
+      nextBtn.disabled = nextDisabled;
+      nextBtn.textContent = isLast ? '已到最后一题' : '下一题';
+      nextBtn.setAttribute('aria-disabled', nextDisabled ? 'true' : 'false');
+      if (pending) {
+        nextBtn.title = '还有追问未回答，点击后会二次确认是否跳过追问';
+      } else if (isLast) {
         nextBtn.title = '这是最后一题，可直接点击「结束并生成报告」';
-      } else if (pending) {
-        nextBtn.title = '面试官刚追问过，建议先继续回答并点「继续追问」，再进入下一题';
       } else {
         nextBtn.title = '';
       }
+    }
+
+    var skipBtn = el('btn-skip-followup');
+    if (skipBtn) {
+      var showSkip = pending && !state.voiceMode && !state.busy;
+      skipBtn.hidden = !showSkip;
+      skipBtn.disabled = !showSkip;
+      skipBtn.setAttribute('aria-disabled', showSkip ? 'false' : 'true');
+    }
+
+    var tip = el('answer-tip');
+    if (tip) {
+      tip.textContent = config.tip;
     }
   }
 
@@ -1711,7 +1841,9 @@
 
     var label = document.createElement('span');
     label.className = 'msg-role';
-    label.textContent = isUser ? '我' : (role === 'error' ? '提示' : '面试官追问');
+    label.textContent = isUser
+      ? '我'
+      : (role === 'error' ? '提示' : (msg && msg.note ? '面试官' : '面试官追问'));
 
     var bubble = document.createElement('div');
     bubble.className = 'bubble bubble--' + role;
@@ -1728,11 +1860,15 @@
     return wrap;
   }
 
-  function pushMessage(role, text) {
+  function pushMessage(role, text, meta) {
     if (!state.threads[state.index]) {
       state.threads[state.index] = [];
     }
-    state.threads[state.index].push({ role: role, text: text });
+    var msg = { role: role, text: text };
+    if (meta && meta.note) {
+      msg.note = true; // “没有额外追问”等提示：不是追问轮次，不参与待回答判断
+    }
+    state.threads[state.index].push(msg);
     renderThread();
   }
 
@@ -1754,8 +1890,8 @@
       }
       var role = asText(item.role, '');
       var text = asText(item.text, '').trim();
-      if (!text) {
-        return;
+      if (!text || item.note) {
+        return; // 空文本与“没有额外追问”等提示不进入 history
       }
       if (role === 'ai') {
         lines.push('面试官追问：' + text);
@@ -1795,6 +1931,18 @@
     await sendAnswer(answer, { clearInput: true });
   }
 
+  /** 主按钮：本轮已完成且不是最后一题时直接进入下一题，否则按提交处理 */
+  function handlePrimaryAction() {
+    if (state.busy || confirmOpen) {
+      return;
+    }
+    if (currentAnswerPhase() === 'done' && state.index < state.questions.length - 1) {
+      goNext();
+      return;
+    }
+    submitAnswer();
+  }
+
   /**
    * 文本模式与纯语音模式共用的提交逻辑。
    * 保持 /api/chat 的 history、mainAnswers 与追问行为不变。
@@ -1811,8 +1959,11 @@
 
     // 先取历史（此时 threads 还没写入本次回答），再渲染本次气泡
     var history = buildChatHistory(state.threads[state.index]);
+    // 本次提交是否在回答追问：只影响等待中的按钮文案
+    var replyingToFollowUp = hasPendingFollowUp();
 
     pushMessage('user', answer);
+    delete state.followUpSkipped[state.index]; // 已回答追问，撤销“跳过追问”标记
     state.answers[state.index] = answer; // 记录本题最新一次回答（含追问回答）
     clearQuestionSkipped(state.index);   // 补答后不再是“主动跳过”
     var existingMain = state.mainAnswers[state.index];
@@ -1824,6 +1975,7 @@
       state.drafts[state.index] = '';    // 已提交，清掉本题草稿，避免切回来重复出现
     }
     updateProgress();
+    state.busyPhase = replyingToFollowUp ? 'followup' : 'answer';
     setBusy(true);
     state.voiceSubmitting = true;
     updateVoiceAnswerButton();
@@ -1839,7 +1991,12 @@
       }
       var data = await postJSON(ENDPOINTS.chat, payload);
       var followUp = data && typeof data.followUp === 'string' ? data.followUp.trim() : '';
-      pushMessage('ai', followUp || '面试官没有额外追问，你可以补充要点，或进入下一题。');
+      if (followUp) {
+        pushMessage('ai', followUp);
+      } else {
+        // 明确的“没有追问”提示：标记为 note，避免被当成待回答的追问或追问轮次
+        pushMessage('ai', '面试官没有额外追问，你可以补充要点，或进入下一题。', { note: true });
+      }
 
       if (state.voiceMode) {
         if (followUp) {
@@ -1941,7 +2098,7 @@
   }
 
   function goPrev() {
-    if (state.busy || state.index <= 0) {
+    if (state.busy || confirmOpen || state.index <= 0) {
       return;
     }
     stopDictation(true); // 切题前先把已识别文本写入输入框与草稿
@@ -1953,17 +2110,85 @@
     renderQuestion();
   }
 
-  function goNext() {
-    if (state.busy) {
+  /** 主动跳过当前待回答的追问：不伪造回答，追问轮次仍按未作答进入报告 */
+  function skipFollowUp() {
+    if (state.busy || !hasPendingFollowUp()) {
+      return;
+    }
+    state.followUpSkipped[state.index] = true;
+    showToast('已跳过本轮追问，可进入下一题。');
+    updateAnswerPrompt();
+    updateProgress();
+  }
+
+  async function goNext() {
+    if (state.busy || confirmOpen) {
       return;
     }
     if (state.index >= state.questions.length - 1) {
       return;
     }
-    stopDictation(true); // 切题前先把已识别文本写入输入框与草稿
-    saveCurrentQuestionState();
-    keepTypedAnswer();
-    markQuestionSkipped(state.index);
+
+    var input = el('answer-input');
+    var typed = input ? input.value.trim() : '';
+    var hasMain = !!mainAnswerText(state.index);
+
+    if (hasPendingFollowUp()) {
+      // 有追问时必须明确选择：先回答，或确认跳过追问
+      var skipFollowUpConfirmed = await askConfirm({
+        title: '还有追问未回答',
+        text: '当前还有面试官追问未回答，直接进入下一题会把这轮追问记为未作答。是否跳过追问并进入下一题？',
+        cancel: '返回回答',
+        ok: '跳过追问并进入下一题',
+        cancelPrimary: true
+      });
+      if (!skipFollowUpConfirmed) {
+        if (input) {
+          input.focus();
+        }
+        return;
+      }
+      state.followUpSkipped[state.index] = true;
+      showToast('已跳过本轮追问，进入下一题。');
+    } else if (typed) {
+      // 已输入但未提交：不静默切题
+      var leaveConfirmed = await askConfirm({
+        title: '回答尚未提交',
+        text: hasMain
+          ? '当前有未提交的补充内容，离开后不会计入报告。是否仍然进入下一题？'
+          : '当前回答尚未提交，离开后可能不会计入报告。是否仍然进入下一题？',
+        cancel: '返回作答',
+        ok: '仍然进入下一题',
+        cancelPrimary: true
+      });
+      if (!leaveConfirmed) {
+        if (input) {
+          input.focus();
+        }
+        return;
+      }
+    } else if (!hasMain) {
+      var skipQuestionConfirmed = await askConfirm({
+        title: '尚未提交回答',
+        text: '你还没有提交当前回答。直接进入下一题将记为未作答，是否继续？',
+        cancel: '返回作答',
+        ok: '仍然跳过',
+        cancelPrimary: true
+      });
+      if (!skipQuestionConfirmed) {
+        if (input) {
+          input.focus();
+        }
+        return;
+      }
+    }
+
+    stopDictation(true); // 切题前先把已识别文本写入草稿
+    saveCurrentQuestionState(); // 草稿保留：返回本题还能继续编辑
+    if (!hasMain) {
+      // 已确认未提交就离开：不写入 answers，按现有逻辑记为主动跳过
+      markQuestionSkipped(state.index);
+    }
     haltVoice();
     state.index += 1;
     renderQuestion();
@@ -1995,6 +2220,8 @@
     state.practiceSessionId = '';
     state.liveReport = null;
     state.busy = false;
+    state.busyPhase = '';
+    state.followUpSkipped = Object.create(null);
 
     el('job-badge').textContent = '岗位';
     el('progress').textContent = '';
@@ -2024,15 +2251,33 @@
   // 页面内自定义确认弹窗（原生 <dialog>），替代浏览器原生 confirm
   var confirmOpen = false;
 
-  function askReselectConfirm() {
+  /**
+   * 通用页面内确认框（原生 <dialog>）：Esc / 点击遮罩 = 取消，焦点默认落在取消按钮。
+   * options: { title, text, cancel, ok, cancelPrimary, okPrimary }
+   */
+  function askConfirm(options) {
+    var opts = options || {};
     var dialog = el('confirm-dialog');
     if (!dialog) {
       return Promise.resolve(false);
     }
     if (confirmOpen) {
-      return Promise.resolve(false); // 防重复点击
+      return Promise.resolve(false); // 防重复弹窗
     }
     confirmOpen = true;
+
+    var titleNode = el('confirm-title');
+    var textNode = el('confirm-text');
+    var cancelBtn = el('confirm-cancel');
+    var okBtn = el('confirm-ok');
+
+    titleNode.textContent = asText(opts.title, '确认操作');
+    textNode.textContent = asText(opts.text, '');
+    cancelBtn.textContent = asText(opts.cancel, '取消');
+    okBtn.textContent = asText(opts.ok, '确定');
+    // 默认“确定”为主按钮；跳过类确认把“返回作答”设为主操作
+    cancelBtn.className = opts.cancelPrimary ? 'btn btn-primary' : 'btn btn-ghost';
+    okBtn.className = opts.okPrimary === false ? 'btn btn-ghost' : 'btn btn-primary';
 
     var useModal = typeof dialog.showModal === 'function';
     if (!useModal) {
@@ -2043,8 +2288,8 @@
       function finish(result) {
         dialog.removeEventListener('cancel', onEsc);
         dialog.removeEventListener('click', onBackdrop);
-        el('confirm-cancel').removeEventListener('click', onCancel);
-        el('confirm-ok').removeEventListener('click', onOk);
+        cancelBtn.removeEventListener('click', onCancel);
+        okBtn.removeEventListener('click', onOk);
         confirmOpen = false;
         dialog.classList.remove('confirm-dialog--fallback');
         if (dialog.open) {
@@ -2078,8 +2323,8 @@
         }
       }
 
-      el('confirm-cancel').addEventListener('click', onCancel);
-      el('confirm-ok').addEventListener('click', onOk);
+      cancelBtn.addEventListener('click', onCancel);
+      okBtn.addEventListener('click', onOk);
       dialog.addEventListener('cancel', onEsc);
       dialog.addEventListener('click', onBackdrop);
 
@@ -2092,7 +2337,16 @@
       } catch (e) {
         dialog.setAttribute('open', '');
       }
-      el('confirm-cancel').focus();
+      cancelBtn.focus();
+    });
+  }
+
+  function askReselectConfirm() {
+    return askConfirm({
+      title: '重新选择岗位',
+      text: '确定放弃当前面试并重新选择岗位吗？',
+      cancel: '取消',
+      ok: '确定'
     });
   }
 
@@ -2111,16 +2365,17 @@
 
   function setBusy(value) {
     state.busy = value;
-    var isLast = state.index >= state.questions.length - 1;
+    if (!value) {
+      state.busyPhase = '';
+    }
 
-    el('btn-submit').disabled = value;
-    el('btn-submit').textContent = value
-      ? '提交中…'
-      : (hasPendingFollowUp() ? '继续追问' : '提交回答');
     el('btn-finish').disabled = value;
-    el('btn-next').disabled = value || isLast;
     el('btn-prev').disabled = value || state.index <= 0;
     el('btn-reselect').disabled = value;
+
+    // 主按钮文案、下一题与跳过追问的可用性、动态提示统一由状态机刷新
+    updateAnswerPrompt();
+    updateProgress();
   }
 
   /* ===== 语音识别（浏览器原生 SpeechRecognition，纯语音模式使用） ===== */
@@ -2866,6 +3121,7 @@
       panel.hidden = !voice;
     }
     updateVoiceAnswerButton();
+    updateAnswerPrompt(); // 语音模式下隐藏「跳过追问」等文本区控件，保持原有语音流程
   }
 
   /** 停止语音回答的识别，并让旧回调失效 */
@@ -3282,7 +3538,7 @@
 
     for (var i = 0; i < list.length; i++) {
       var msg = list[i];
-      if (!msg || roleOf(msg) !== 'ai' || used['m' + i]) {
+      if (!msg || roleOf(msg) !== 'ai' || msg.note || used['m' + i]) {
         continue;
       }
       var question = asText(msg.text, '').trim();
@@ -9578,9 +9834,17 @@
     // 刷新后：岗位页按最新 localStorage 重建未完成复练入口（不自动开始）
     refreshJobsResumeCard();
 
-    el('btn-submit').addEventListener('click', submitAnswer);
+    el('btn-submit').addEventListener('click', handlePrimaryAction);
     el('btn-prev').addEventListener('click', goPrev);
     el('btn-next').addEventListener('click', goNext);
+    var skipFollowUpBtn = el('btn-skip-followup');
+    if (skipFollowUpBtn) {
+      skipFollowUpBtn.addEventListener('click', skipFollowUp);
+    }
+    // 输入变化时同步“未提交 / 已输入”等提示与主按钮状态
+    el('answer-input').addEventListener('input', function () {
+      updateAnswerPrompt();
+    });
     el('btn-finish').addEventListener('click', finishInterview);
     el('btn-reselect').addEventListener('click', reselectJob);
     el('btn-history-refresh').addEventListener('click', loadHistory);

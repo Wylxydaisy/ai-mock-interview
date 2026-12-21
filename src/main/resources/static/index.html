@@ -193,13 +193,15 @@
         <div class="interview-progress-head">
           <strong id="ip-step" class="ip-step">第 1 / 1 题</strong>
           <span id="ip-point" class="ip-point"></span>
+          <span id="ip-state" class="ip-state ip-state--idle">当前题：未作答</span>
         </div>
         <div id="ip-track" class="interview-progress-track" role="progressbar"
           aria-valuemin="0" aria-valuemax="1" aria-valuenow="0" aria-label="面试进度">
           <span id="ip-fill" class="interview-progress-fill"></span>
         </div>
         <div class="interview-progress-stats">
-          <span id="ip-answered" class="ip-stat ip-stat--answered">已答 0</span>
+          <span id="ip-answered" class="ip-stat ip-stat--answered">已完成 0</span>
+          <span id="ip-pending" class="ip-stat ip-stat--pending">追问中 0</span>
           <span id="ip-skipped" class="ip-stat ip-stat--skipped">已跳过 0</span>
           <span id="ip-unanswered" class="ip-stat ip-stat--unanswered">未答 0</span>
           <span id="ip-left" class="ip-stat ip-stat--left">预计剩余 0 题</span>
@@ -240,10 +242,12 @@
           <div class="submit-group">
             <button id="btn-prev" class="btn btn-ghost" type="button">上一题</button>
             <button id="btn-next" class="btn btn-ghost" type="button">下一题</button>
+            <button id="btn-skip-followup" class="btn btn-ghost btn-sm" type="button" hidden
+              title="放弃本轮追问：追问轮次仍按未作答进入报告">跳过追问</button>
             <button id="btn-submit" class="btn btn-primary" type="button">提交回答</button>
           </div>
         </div>
-        <p class="answer-tip">答完可点「下一题」</p>
+        <p id="answer-tip" class="answer-tip">请输入回答，或选择跳过本题。</p>
       </div>
 
       <div id="voice-panel" class="card voice-panel" hidden>
@@ -312,7 +316,7 @@
   <dialog id="confirm-dialog" class="confirm-dialog" aria-labelledby="confirm-title">
     <div class="confirm-body">
       <h3 id="confirm-title" class="confirm-title">重新选择岗位</h3>
-      <p class="confirm-text">确定放弃当前面试并重新选择岗位吗？</p>
+      <p id="confirm-text" class="confirm-text">确定放弃当前面试并重新选择岗位吗？</p>
       <div class="confirm-actions">
         <button id="confirm-cancel" class="btn btn-ghost" type="button">取消</button>
         <button id="confirm-ok" class="btn btn-primary" type="button">确定</button>
