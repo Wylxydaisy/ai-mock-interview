@@ -21,7 +21,7 @@ public class QuestionBank {
     private static final String QUESTIONS_FILE = "data/questions.json";
 
     /** 一道题：题干 + 考点 + 参考要点（参考要点同时用作知识库依据和评分依据） */
-    public record Question(String job, String question, String point, String reference) {}
+    public record Question(String id, String job, String question, String point, String reference) {}
 
     private final List<Question> questions = new ArrayList<>();
 
@@ -42,7 +42,9 @@ public class QuestionBank {
             throw new IllegalStateException("[题库] 题库文件格式错误：根节点必须是 JSON 数组");
         }
         Set<String> seen = new HashSet<>();
+        Set<String> seenIds = new HashSet<>();
         for (JsonNode node : root) {
+            String id = require(node, "id");
             String job = require(node, "job");
             String question = require(node, "question");
             String point = require(node, "point");
@@ -56,7 +58,10 @@ public class QuestionBank {
             if (!seen.add(dedupKey)) {
                 throw new IllegalStateException("[题库] 同岗位存在重复题干：" + question);
             }
-            questions.add(new Question(job, question, point, reference));
+            if (!seenIds.add(id)) {
+                throw new IllegalStateException("[题库] 题目 ID 重复：" + id);
+            }
+            questions.add(new Question(id, job, question, point, reference));
         }
         if (questions.isEmpty()) {
             throw new IllegalStateException("[题库] 题库文件为空：" + QUESTIONS_FILE);
@@ -78,7 +83,13 @@ public class QuestionBank {
         return questions.stream().filter(q -> q.job().equalsIgnoreCase(job)).toList();
     }
 
-        /** 按题目原文精确查找一道题（评分时用它的 reference 作标准解释） */
+        /** 按稳定 ID 查找题目；跨岗位也不会混淆。 */
+    public Optional<Question> findById(String job, String id) {
+        if (id == null || id.isBlank()) return Optional.empty();
+        return byJob(job).stream().filter(q -> q.id().equals(id.trim())).findFirst();
+    }
+
+    /** 按题目原文精确查找一道题（评分时用它的 reference 作标准解释） */
     public Optional<Question> findByQuestion(String job, String questionText) {
         if (questionText == null) return Optional.empty();
         return byJob(job).stream()

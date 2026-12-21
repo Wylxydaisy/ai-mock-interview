@@ -40,6 +40,7 @@ public class InterviewController {
     public Map<String, Object> questions(@RequestParam(defaultValue = "java") String job) {
         List<Map<String, String>> publicQuestions = bank.byJob(job).stream()
                 .map(q -> Map.of(
+                        "id", q.id(),
                         "question", q.question(),
                         "point", q.point()
                 ))
@@ -86,6 +87,12 @@ public class InterviewController {
                 Map<String, String> m = new LinkedHashMap<>();
                 m.put("q", a.q() == null ? "" : a.q());
                 m.put("a", a.a() == null ? "" : a.a());
+                if (a.questionId() != null && !a.questionId().isBlank()) {
+                    m.put("questionId", a.questionId().trim());
+                }
+                if (a.answerStatus() != null && !a.answerStatus().isBlank()) {
+                    m.put("answerStatus", a.answerStatus().trim());
+                }
                 answers.add(m);
                 if (a.mainAnswer() != null && !a.mainAnswer().isBlank()) {
                     mainAnswers.put(qi, a.mainAnswer());
@@ -213,9 +220,10 @@ public class InterviewController {
         return Map.of("reply", ai.askAI(prompt));
     }
 
-    /** 请求体：报告接口用（job + answers 数组）；turns / mainAnswer 均可选，老前端不传时完全兼容 */
+    /** 请求体：报告接口用；questionId / answerStatus 为可选兼容字段，旧前端不传时后端按题库和答案文本补齐。 */
     public record ReportRequest(String job, List<Answer> answers) {
-        public record Answer(String q, String a, List<Turn> turns, String mainAnswer) {}
+        public record Answer(String q, String a, List<Turn> turns, String mainAnswer,
+                             String questionId, String answerStatus) {}
         public record Turn(String q, String a) {}
     }
 }
