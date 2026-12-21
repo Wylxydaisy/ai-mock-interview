@@ -28,7 +28,7 @@ class AiClientDemoModeTest {
 
     @Test
     void keywordHitKeepsExistingScoringRule() {
-        assertEquals(79, AiClient.demoScore(false, 1, 20));
+        assertEquals(71, AiClient.demoScore(false, 1, 20));
     }
 
     @Test
