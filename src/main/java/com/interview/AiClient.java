@@ -332,6 +332,7 @@ public class AiClient {
                     generateEvidence(result, job, answers, bank); // 逐题调用模型生成证据；单题失败才本地补齐
                     fillKnowledge(result, job, answers); // 通过 evidence.question 找对应回答后检索
                     fillReferenceAnswer(result, job, answers, bank); // 按 evidence.question 附标准解释
+                    attachComparisonMetadata(result, job, answers, bank);
                     log.info("[AI评分] 后端对齐后的 evidence={}", mapper.writeValueAsString(result.get("evidence")));
                     dropPlaceholders(result);
                     flagInjection(result, answers);
@@ -365,9 +366,12 @@ public class AiClient {
             fallbackReason.put("message", lastFailureMessage);
             result.put("fallbackReason", fallbackReason);
             capFallbackScores(result); // 规则分封顶 50，避免"AI 评分未成功时规则分反而更高"
+            attachComparisonMetadata(result, job, answers, bank);
             return result;
         }
-        return demoReport(job, answers, bank);
+        Map<String, Object> result = demoReport(job, answers, bank);
+        attachComparisonMetadata(result, job, answers, bank);
+        return result;
     }
 
     /**
@@ -857,6 +861,84 @@ public class AiClient {
             }
             log.info("[知识库检索] evidence 题目《{}》→ 命中 {}", question, label);
         }
+    }
+
+    /**
+     * 为每条主问题 evidence 补齐复练对比所需的稳定元数据。
+     * questionId 只接受题库 ID 与题干一致的精确映射；旧请求仍可通过题干精确查到 ID。
+     * answerStatus 只有明确的 skipped 请求值会被保留，其余按答案文本判定。
+     */
+    @SuppressWarnings("unchecked")
+    private void attachComparisonMetadata(Map<String, Object> result, String job,
+                                           List<Map<String, String>> answers, QuestionBank bank) {
+        Object evObj = result.get("evidence");
+        if (!(evObj instanceof List<?> evidenceList)) return;
+
+        Map<String, Deque<Map<String, String>>> answersByQuestion = new LinkedHashMap<>();
+        if (answers != null) {
+            for (Map<String, String> answer : answers) {
+                String key = normalizeQuestion(Objects.toString(answer.get("q"), ""));
+                answersByQuestion.computeIfAbsent(key, ignored -> new ArrayDeque<>()).addLast(answer);
+            }
+        }
+
+        String mode = Objects.toString(result.get("mode"), "unknown").trim().toLowerCase(Locale.ROOT);
+        String scoreStatus = scoreStatusForMode(mode);
+        Integer maxScore = maxScoreForMode(mode);
+
+        for (Object itemObj : evidenceList) {
+            if (!(itemObj instanceof Map<?, ?> rawMap)) continue;
+            Map<String, Object> evidence = (Map<String, Object>) rawMap;
+            String question = Objects.toString(evidence.get("question"), "");
+            Deque<Map<String, String>> matches = answersByQuestion.get(normalizeQuestion(question));
+            Map<String, String> answer = (matches == null || matches.isEmpty()) ? null : matches.removeFirst();
+
+            String questionId = null;
+            Optional<Question> exactQuestion = bank.findByQuestion(job, question);
+            if (answer != null) {
+                String requestedId = Objects.toString(answer.get("questionId"), "").trim();
+                Optional<Question> requestedQuestion = bank.findById(job, requestedId);
+                if (requestedQuestion.isPresent()
+                        && normalizeQuestion(requestedQuestion.get().question()).equals(normalizeQuestion(question))) {
+                    questionId = requestedQuestion.get().id();
+                }
+            }
+            if (questionId == null && exactQuestion.isPresent()) {
+                questionId = exactQuestion.get().id();
+            }
+
+            evidence.put("questionId", questionId);
+            if (answer != null) {
+                evidence.put("answerStatus", resolveAnswerStatus(
+                        Objects.toString(answer.get("a"), ""),
+                        Objects.toString(answer.get("answerStatus"), "")));
+            } else {
+                evidence.put("answerStatus", "unknown");
+            }
+            evidence.put("scoreStatus", scoreStatus);
+            if (maxScore != null) {
+                evidence.put("maxScore", maxScore);
+            }
+        }
+    }
+
+    static String resolveAnswerStatus(String answer, String requestedStatus) {
+        if ("skipped".equalsIgnoreCase(requestedStatus == null ? "" : requestedStatus.trim())) {
+            return "skipped";
+        }
+        return answer == null || answer.isBlank() ? "unanswered" : "answered";
+    }
+
+    static String scoreStatusForMode(String mode) {
+        return Set.of("real", "demo", "fallback").contains(mode) ? mode : "unknown";
+    }
+
+    static Integer maxScoreForMode(String mode) {
+        return switch (mode == null ? "" : mode.trim().toLowerCase(Locale.ROOT)) {
+            case "real", "demo" -> 100;
+            case "fallback" -> 50;
+            default -> null;
+        };
     }
 
     /** referenceAnswer 直接依据 evidence.question 查题库，不通过数组下标推断题目身份。 */
