@@ -56,6 +56,22 @@
   <main class="wrap">
     <!-- 视图一：岗位选择 -->
     <section id="view-jobs" class="view" aria-label="岗位选择">
+      <!-- 首页主视觉：图片缺失时降级为主题渐变占位，不出现裂图 -->
+      <div id="home-banner" class="home-banner">
+        <img id="home-banner-img" class="home-banner-img" src="images/interview-banner.jpg" alt=""
+          width="1761" height="1079" decoding="async">
+        <span class="home-banner-mask" aria-hidden="true"></span>
+        <div class="home-banner-content">
+          <p class="home-banner-eyebrow">AI 模拟面试 · 能力评估</p>
+          <h2 class="home-banner-title">选好岗位，逐题演练</h2>
+          <p class="home-banner-sub">选择目标岗位，逐题演练，获得可追溯的能力评估与改进建议。</p>
+          <div class="home-banner-actions">
+            <button id="btn-banner-start" class="btn home-banner-cta" type="button">开始模拟面试</button>
+            <span class="home-banner-hint">支持纯文字 / 语音作答</span>
+          </div>
+        </div>
+      </div>
+
       <div class="view-head">
         <h2 class="view-title view-title--flush">选择面试岗位</h2>
         <button id="btn-growth-jobs" class="btn btn-ghost btn-sm" type="button">成长报告（历史趋势）</button>

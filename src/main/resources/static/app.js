@@ -249,6 +249,44 @@
     return p;
   }
 
+  /* ===== 空状态插画：图片缺失或加载失败时自动隐藏，只保留原文案与按钮 ===== */
+  var EMPTY_IMAGES = {
+    reports: 'images/empty-reports.png',
+    practice: 'images/empty-practice.png',
+    match: 'images/empty-match.png'
+  };
+
+  function emptyIllustration(src) {
+    var fig = document.createElement('div');
+    fig.className = 'empty-illustration';
+    var img = document.createElement('img');
+    img.className = 'empty-illustration-img';
+    img.src = src;
+    img.alt = '';
+    img.loading = 'eager';
+    img.decoding = 'async';
+    img.addEventListener('load', function () {
+      fig.classList.add('is-ready');
+    });
+    img.addEventListener('error', function () {
+      fig.hidden = true;
+    });
+    fig.appendChild(img);
+    return fig;
+  }
+
+  /** 带插画的空状态：保留原有 .state 文案样式，调用方可继续追加按钮 */
+  function emptyStateBox(image, text, variant) {
+    var box = document.createElement('div');
+    box.className = 'empty-state' + (variant ? ' empty-state--' + variant : '');
+    box.appendChild(emptyIllustration(image));
+    var p = document.createElement('p');
+    p.className = 'state empty-state-text';
+    p.textContent = text;
+    box.appendChild(p);
+    return box;
+  }
+
   function errorNode(err, retry) {
     var box = document.createElement('div');
     box.className = 'state state--error';
@@ -899,7 +937,7 @@
       if (!list.length) {
         el('progress').textContent = '';
         card.textContent = '';
-        card.appendChild(stateNode('该岗位暂时没有可用题目。'));
+        card.appendChild(emptyStateBox(EMPTY_IMAGES.match, '该岗位暂时没有可用题目。', 'plain'));
         return;
       }
 
@@ -4928,7 +4966,7 @@
 
       box.textContent = '';
       if (!files.length) {
-        box.appendChild(stateNode('暂无历史报告。'));
+        box.appendChild(emptyStateBox(EMPTY_IMAGES.reports, '暂无历史报告。'));
         return;
       }
 
@@ -6745,7 +6783,8 @@
 
     var all = sortedPracticeSessions();
     if (!all.length) {
-      list.appendChild(stateNode('还没有复练记录。可从成长报告的「手动选择考点」或「复练该方向」开始一次定向复练。'));
+      list.appendChild(emptyStateBox(EMPTY_IMAGES.practice,
+        '还没有复练记录。可从成长报告的「手动选择考点」或「复练该方向」开始一次定向复练。'));
       return;
     }
     var visible = all.filter(practiceHistoryMatches);
@@ -6756,7 +6795,7 @@
     list.appendChild(summary);
 
     if (!visible.length) {
-      list.appendChild(stateNode('当前筛选条件下没有记录。'));
+      list.appendChild(emptyStateBox(EMPTY_IMAGES.practice, '当前筛选条件下没有记录。'));
       return;
     }
     visible.forEach(function (session) {
@@ -7860,9 +7899,15 @@
       });
 
       if (!points.length) {
-        status.textContent = '没有匹配的考点，请换个关键词。';
+        status.textContent = '未匹配到考点。';
         preview.textContent = '';
+        preview.appendChild(emptyStateBox(EMPTY_IMAGES.match,
+          '没有匹配的考点，请换个关键词，或清空搜索后从下方考点列表中选择。'));
         return;
+      }
+      var staleEmpty = preview.querySelector('.empty-state');
+      if (staleEmpty) {
+        staleEmpty.remove();
       }
       status.textContent = kw
         ? '匹配到 ' + points.length + ' 个考点'
@@ -8273,7 +8318,43 @@
     setupVoice();
     initTtsVoices();
     setBusy(false);
+    setupHomeBanner();
     loadJobs();
+  }
+
+  /** 首页 Banner：图片缺失时降级为渐变占位；按钮只滚动到岗位列表，不新增业务流程 */
+  function setupHomeBanner() {
+    var banner = el('home-banner');
+    var img = el('home-banner-img');
+    if (banner && img) {
+      var markMissing = function () {
+        banner.classList.add('home-banner--no-image');
+      };
+      if (img.complete && !img.naturalWidth) {
+        markMissing();
+      } else if (img.complete && img.naturalWidth) {
+        banner.classList.add('home-banner--image-ready');
+      }
+      img.addEventListener('load', function () {
+        banner.classList.add('home-banner--image-ready');
+      });
+      img.addEventListener('error', markMissing);
+    }
+
+    var startBtn = el('btn-banner-start');
+    if (startBtn) {
+      startBtn.addEventListener('click', function () {
+        var list = el('jobs-list');
+        if (!list) {
+          return;
+        }
+        var firstJob = list.querySelector('.job-card');
+        if (firstJob) {
+          firstJob.focus({ preventScroll: true });
+        }
+        (firstJob || list).scrollIntoView({ block: 'center', behavior: 'smooth' });
+      });
+    }
   }
 
   if (document.readyState === 'loading') {

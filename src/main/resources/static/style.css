@@ -3519,6 +3519,282 @@ body {
   }
 }
 
+/* ===== 首页 Banner（岗位选择页主视觉） ===== */
+.home-banner {
+  position: relative;
+  display: flex;
+  align-items: center;
+  min-height: 300px;
+  margin-bottom: 20px;
+  overflow: hidden;
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  box-shadow: var(--shadow);
+  /* 图片缺失时的主题渐变占位，避免出现裂图或空白块 */
+  background:
+    radial-gradient(120% 150% at 8% 0%, rgba(99, 102, 241, 0.95), transparent 62%),
+    linear-gradient(120deg, #1f2a44 0%, #312e81 52%, #0b1020 100%);
+}
+
+.home-banner-img {
+  position: absolute;
+  top: 0;
+  right: 0;
+  bottom: 0;
+  left: auto;
+  z-index: 0;
+  /* 桌面端只占右侧约三分之二，避免 3.6:1 的横幅把照片上下裁掉一半 */
+  width: 64%;
+  height: 100%;
+  object-fit: cover;
+  /* 取景下移，优先保留显示器、桌面、绿植与椅子 */
+  object-position: center 56%;
+  /* 加载成功后才显示，缺失时不会出现裂图 */
+  opacity: 0;
+  transition: opacity 0.2s ease;
+}
+
+.home-banner--image-ready .home-banner-img {
+  opacity: 1;
+}
+
+.home-banner--no-image .home-banner-img {
+  display: none;
+}
+
+/* 平板及以下：照片恢复整宽，避免右侧窄条把桌面和椅子裁掉 */
+@media (max-width: 900px) {
+  .home-banner-img {
+    left: 0;
+    right: 0;
+    width: 100%;
+    object-position: center 46%;
+  }
+}
+
+/* 左侧透明到深色的渐变遮罩，保证白色文字与按钮可读 */
+.home-banner-mask {
+  position: absolute;
+  inset: 0;
+  z-index: 1;
+  background: linear-gradient(90deg, rgba(8, 11, 20, 0.86) 0%, rgba(8, 11, 20, 0.6) 40%,
+    rgba(8, 11, 20, 0.16) 74%, rgba(8, 11, 20, 0) 100%);
+}
+
+.home-banner-content {
+  position: relative;
+  z-index: 2;
+  width: min(560px, 100%);
+  padding: 32px 36px;
+  color: #fff;
+}
+
+.home-banner-eyebrow {
+  margin: 0 0 8px;
+  font-size: 12px;
+  font-weight: 600;
+  letter-spacing: 2px;
+  color: rgba(255, 255, 255, 0.78);
+}
+
+.home-banner-title {
+  margin: 0 0 10px;
+  font-size: clamp(24px, 3vw, 34px);
+  line-height: 1.25;
+  color: #fff;
+  text-shadow: 0 2px 14px rgba(0, 0, 0, 0.45);
+}
+
+.home-banner-sub {
+  max-width: 34em;
+  margin: 0 0 18px;
+  font-size: 15px;
+  line-height: 1.7;
+  color: rgba(255, 255, 255, 0.88);
+  text-shadow: 0 1px 10px rgba(0, 0, 0, 0.35);
+}
+
+.home-banner-actions {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+
+.home-banner-cta {
+  color: #312e81;
+  background: #fff;
+  border-color: rgba(255, 255, 255, 0.7);
+  box-shadow: 0 12px 24px -16px rgba(0, 0, 0, 0.65);
+}
+
+.home-banner-cta:hover {
+  color: #1e1b4b;
+  background: #eef2ff;
+  border-color: #fff;
+}
+
+.home-banner-cta:focus-visible {
+  outline: 3px solid rgba(255, 255, 255, 0.7);
+  outline-offset: 2px;
+}
+
+.home-banner-hint {
+  font-size: 12px;
+  color: rgba(255, 255, 255, 0.78);
+}
+
+/* 深色模式：遮罩加深，占位渐变同步调暗 */
+[data-theme="dark"] .home-banner {
+  border-color: rgba(255, 255, 255, 0.12);
+  background:
+    radial-gradient(120% 150% at 8% 0%, rgba(79, 70, 229, 0.75), transparent 62%),
+    linear-gradient(120deg, #0b1020 0%, #1e1b4b 52%, #05070f 100%);
+}
+
+[data-theme="dark"] .home-banner-mask {
+  background: linear-gradient(90deg, rgba(3, 6, 16, 0.92) 0%, rgba(3, 6, 16, 0.72) 42%,
+    rgba(3, 6, 16, 0.32) 76%, rgba(3, 6, 16, 0.12) 100%);
+}
+
+@media (max-width: 768px) {
+  .home-banner {
+    min-height: 230px;
+  }
+
+  .home-banner-content {
+    width: 100%;
+    padding: 24px;
+  }
+
+  .home-banner-title {
+    font-size: 24px;
+  }
+
+  .home-banner-sub {
+    margin-bottom: 14px;
+    font-size: 13px;
+  }
+
+  .home-banner-mask {
+    background: linear-gradient(90deg, rgba(8, 11, 20, 0.9) 0%, rgba(8, 11, 20, 0.72) 58%,
+      rgba(8, 11, 20, 0.3) 100%);
+  }
+}
+
+@media (max-width: 480px) {
+  .home-banner {
+    min-height: 200px;
+  }
+
+  .home-banner-content {
+    padding: 20px 18px;
+  }
+
+  .home-banner-eyebrow {
+    font-size: 11px;
+    letter-spacing: 1.4px;
+  }
+
+  .home-banner-title {
+    font-size: 21px;
+  }
+
+  .home-banner-sub {
+    font-size: 12.5px;
+    line-height: 1.6;
+  }
+
+  .home-banner-actions {
+    gap: 8px;
+  }
+
+  .home-banner-actions .btn {
+    flex: 1 1 100%;
+  }
+
+  /* 移动端只保留主按钮，避免 Banner 高度超过 220px */
+  .home-banner-hint {
+    display: none;
+  }
+}
+
+/* ===== 空状态插画（历史报告 / 复练记录 / 无匹配题目） ===== */
+.empty-state {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 12px;
+  width: 100%;
+  padding: 20px 16px;
+  text-align: center;
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+}
+
+.empty-state--plain {
+  padding: 8px 0;
+  background: transparent;
+  border: 0;
+}
+
+/* 白底 PNG 统一加浅色圆角底托，深色模式下也不会出现硬边白块 */
+.empty-illustration {
+  display: none;
+  align-items: center;
+  justify-content: center;
+  width: 200px;
+  max-width: 70%;
+  padding: 6px;
+  background: #fff;
+  border-radius: 16px;
+  box-shadow: 0 10px 24px -18px rgba(15, 23, 42, 0.55);
+}
+
+/* 图片真正加载成功后才占位；缺失时只保留文案与按钮 */
+.empty-illustration.is-ready {
+  display: flex;
+}
+
+.empty-illustration-img {
+  display: block;
+  width: 100%;
+  height: auto;
+  max-height: 156px;
+  object-fit: contain;
+  border-radius: 12px;
+}
+
+.empty-state-text {
+  font-size: 14px;
+  line-height: 1.7;
+  color: var(--text-muted);
+}
+
+[data-theme="dark"] .empty-illustration {
+  background: #eef2f8;
+  box-shadow: 0 10px 24px -18px rgba(0, 0, 0, 0.75);
+}
+
+/* 列表容器里的空状态占满整行，避免与卡片并排挤压 */
+.history-list .empty-state,
+.practice-history-list .empty-state {
+  flex: 1 1 100%;
+}
+
+@media (max-width: 640px) {
+  .empty-state {
+    padding: 16px 12px;
+    gap: 10px;
+  }
+
+  .empty-illustration {
+    width: 156px;
+    padding: 4px;
+  }
+}
+
 @media (prefers-reduced-motion: reduce) {
   *,
   *::before,
@@ -3711,5 +3987,16 @@ body {
     width: 100% !important;
     min-width: 0 !important;
     height: auto !important;
+  }
+
+  /* 首页 Banner 与空状态插画打印时隐藏，避免占用纸张 */
+  .home-banner,
+  .empty-illustration {
+    display: none !important;
+  }
+
+  .empty-state {
+    background: #fff;
+    border-color: #d5dbe7;
   }
 }
