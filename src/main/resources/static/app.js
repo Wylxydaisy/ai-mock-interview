@@ -2907,13 +2907,16 @@
 
     var summary = document.createElement('summary');
     summary.className = 'score-detail-summary';
-    summary.textContent = '查看评分计算过程';
+    summary.textContent = '查看评分明细';
     details.appendChild(summary);
 
     var body = document.createElement('div');
     body.className = 'score-detail-body';
 
     var mode = asText(report.mode, 'unknown');
+    // 真实模型/演示模式按 100 分展示；本地 fallback 明确采用 50 分参考口径。
+    // 未标注模式的旧报告不猜测满分。
+    var questionScoreMax = mode === 'fallback' ? 50 : ((mode === 'real' || mode === 'demo') ? 100 : null);
     var sourceLine;
     if (mode === 'real') {
       sourceLine = '本次四维总分为大模型对整场面试的整体评价（mode = real）';
@@ -2982,7 +2985,7 @@
     var note = document.createElement('p');
     note.className = 'score-detail-note';
     note.textContent = sourceLine +
-      '。逐题分数仅用于本题展示和维度内统计，不参与四维总分合成；因此不能把逐题分数相加后当作四维总分。';
+      '。下方展示每道题的得分、满分、主归属维度、扣分原因和命中知识；逐题分数仅用于本题展示和维度内统计，不参与四维总分合成，也不计算单题对总分的贡献。';
     body.appendChild(note);
 
     var stats = document.createElement('ul');
@@ -3046,7 +3049,7 @@
 
     var listTitle = document.createElement('h4');
     listTitle.className = 'score-q-title';
-    listTitle.textContent = '逐题评分依据（仅主问题；追问不计入维度统计）';
+    listTitle.textContent = '逐题评分明细（仅主问题；追问不计入维度统计）';
     body.appendChild(listTitle);
 
     var list = document.createElement('div');
@@ -3104,7 +3107,9 @@
       var dimensionName = dimensionNames[asText(item.dimension, '').trim()] || '未记录';
       var meta = document.createElement('p');
       meta.className = 'score-q-meta';
-      meta.textContent = '逐题得分：' + (scoreValid ? item.score + ' 分' : '暂无') +
+      meta.textContent = '逐题得分：' + (scoreValid
+          ? (questionScoreMax ? item.score + ' / ' + questionScoreMax + ' 分' : item.score + ' 分（满分口径未标注）')
+          : '暂无') +
         ' · 主归属维度：' + dimensionName +
         ' · 分数来源：' + scoreSrcText +
         ' · 命中知识：' + asText(item.knowledge, '（未记录）') +
@@ -3120,7 +3125,7 @@
       var extra = document.createElement('p');
       extra.className = 'score-q-extra';
       if (scoreValid && dimensionNames[asText(item.dimension, '').trim()]) {
-        extra.textContent = '本题分数仅用于逐题展示及所属维度的题数/均分统计；报告未保存权重，不能据此计算本题对四维总分的贡献。';
+        extra.textContent = '本题分数仅用于逐题展示及所属维度的题数/均分统计；报告未保存题目权重、维度权重和总分合成公式，因此不计算本题对四维总分的贡献。';
       } else {
         extra.textContent = '该题缺少有效的逐题分数或维度字段（常见于旧报告、未评估题目），不推算、不补造。';
       }
