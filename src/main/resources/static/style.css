@@ -4335,6 +4335,177 @@ body {
   border-color: var(--border);
 }
 
+/* ===== 题号导航（桌面横向排列，移动端横向滚动，不挤占输入框） ===== */
+.question-nav {
+  min-width: 0;
+  margin-bottom: 14px;
+  padding: 10px 12px;
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: 12px;
+}
+
+.question-nav-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 4px 8px;
+  margin-bottom: 8px;
+}
+
+.question-nav-title {
+  font-size: 13px;
+  font-weight: 700;
+  color: var(--text);
+}
+
+.question-nav-summary {
+  font-size: 12px;
+  color: var(--text-muted);
+  overflow-wrap: anywhere;
+}
+
+.question-nav-list {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin: 0;
+  padding: 2px 0;
+  list-style: none;
+}
+
+.qnav-btn {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 34px;
+  height: 34px;
+  padding: 0 8px;
+  font: inherit;
+  font-size: 13px;
+  font-weight: 700;
+  line-height: 1;
+  color: var(--text-muted);
+  background: var(--surface-2);
+  border: 1px solid var(--border);
+  border-radius: 9px;
+  cursor: pointer;
+  transition: background-color 0.15s ease, border-color 0.15s ease, color 0.15s ease;
+}
+
+/* 状态图标：不只靠颜色区分（配 aria-label / title 文字说明） */
+.qnav-btn::after {
+  position: absolute;
+  top: 1px;
+  right: 3px;
+  font-size: 9px;
+  font-weight: 700;
+  line-height: 1;
+  pointer-events: none;
+}
+
+.qnav-btn--answered::after {
+  content: '✓';
+}
+
+.qnav-btn--typing::after {
+  content: '·';
+  font-size: 13px;
+}
+
+.qnav-btn--skipped::after {
+  content: '–';
+}
+
+.qnav-btn--followup::after {
+  content: '!';
+}
+
+/* 已跳过但仍有未提交草稿：左下角小圆点提示 */
+.qnav-btn.has-draft::before {
+  position: absolute;
+  left: 4px;
+  bottom: 4px;
+  width: 4px;
+  height: 4px;
+  content: '';
+  background: var(--primary);
+  border-radius: 50%;
+  pointer-events: none;
+}
+
+.qnav-btn:hover:not(:disabled) {
+  color: var(--text);
+  border-color: var(--primary-border);
+}
+
+.qnav-btn:focus-visible {
+  outline: 3px solid var(--focus-ring);
+  outline-offset: 2px;
+}
+
+.qnav-btn:disabled {
+  cursor: not-allowed;
+  opacity: 0.6;
+}
+
+/* 已输入未提交 */
+.qnav-btn--typing {
+  color: var(--primary-strong);
+  background: var(--primary-soft);
+  border-color: var(--primary-border);
+}
+
+/* 已回答 */
+.qnav-btn--answered {
+  color: var(--success-strong);
+  background: var(--success-soft);
+  border-color: var(--success-border);
+}
+
+/* 已跳过：虚线边框，和“未作答”区分但不抢眼 */
+.qnav-btn--skipped {
+  color: var(--text-muted);
+  background: var(--surface-2);
+  border-style: dashed;
+}
+
+/* 等待 AI 判断：脉冲提示 */
+.qnav-btn--judging {
+  color: var(--warn-strong);
+  background: var(--warn-soft);
+  border-style: dotted;
+  border-color: var(--warn-border);
+  animation: qnav-pulse 1.2s ease-in-out infinite;
+}
+
+/* 有未回答追问：警告底色 + 内描边 */
+.qnav-btn--followup {
+  color: var(--warn-strong);
+  background: var(--warn-soft);
+  border-color: var(--warn-border);
+  box-shadow: inset 0 0 0 1px var(--warn-border);
+}
+
+/* 当前题：主色描边，状态色仍然保留 */
+.qnav-btn.is-current {
+  border-color: var(--primary);
+  box-shadow: 0 0 0 2px var(--primary-soft);
+}
+
+@keyframes qnav-pulse {
+  0%, 100% { opacity: 1; }
+  50% { opacity: 0.55; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .qnav-btn--judging {
+    animation: none;
+  }
+}
+
 /* ===== 复练前后「差异摘要」 ===== */
 .diff-summary {
   margin: 4px 0 12px;
@@ -4545,6 +4716,36 @@ body {
     align-items: flex-start;
   }
 
+  /* 375px：题号导航收成横向滚动条，高度固定，不挤压输入框 */
+  .question-nav {
+    min-width: 0;
+    padding: 8px 10px;
+  }
+
+  .question-nav-list {
+    flex-wrap: nowrap;
+    overflow-x: auto;
+    padding: 6px 6px 8px;      /* 上下左右留白，避免当前题描边/焦点环被滚动容器裁切 */
+    scroll-padding-inline: 8px;
+    overscroll-behavior-x: contain;
+    scrollbar-width: thin;
+    -webkit-overflow-scrolling: touch;
+  }
+
+  .question-nav-list > li {
+    flex: none;
+  }
+
+  .question-nav-list > li:last-child {
+    padding-right: 6px;        /* 保证最后一个题号与其描边完整可见 */
+  }
+
+  .qnav-btn {
+    min-width: 38px;
+    height: 38px;
+    font-size: 14px;
+  }
+
   /* 375px：原 / 本次纵向排列，箭头换行，不出现横向滚动 */
   .diff-change {
     flex-direction: column;
@@ -4605,6 +4806,7 @@ body {
   .voice,
   .theme-switch,
   .interview-progress,
+  .question-nav,
   .confirm-dialog,
   .growth-filter-bar,
   .growth-actions,

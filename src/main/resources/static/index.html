@@ -208,6 +208,15 @@
         </div>
       </div>
 
+      <!-- 题号导航：状态由前端会话实时计算，点击切题复用现有确认流程 -->
+      <nav id="question-nav" class="question-nav" aria-label="题目导航" hidden>
+        <div class="question-nav-head">
+          <span class="question-nav-title">题目导航</span>
+          <span id="question-nav-summary" class="question-nav-summary"></span>
+        </div>
+        <ol id="question-nav-list" class="question-nav-list"></ol>
+      </nav>
+
       <div id="question-card" class="card question-card">
         <p class="state">正在加载题目…</p>
       </div>
