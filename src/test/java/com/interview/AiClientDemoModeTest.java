@@ -43,11 +43,12 @@ class AiClientDemoModeTest {
     @Test
     void scoreStatusAndMaximumScoreFollowReportMode() {
         assertEquals("real", AiClient.scoreStatusForMode("real"));
+        assertEquals("fallback", AiClient.scoreStatusForMode(" FALLBACK "));
         assertEquals("demo", AiClient.scoreStatusForMode("demo"));
         assertEquals("fallback", AiClient.scoreStatusForMode("fallback"));
-        assertEquals(100, AiClient.maxScoreForMode("real"));
-        assertEquals(100, AiClient.maxScoreForMode("demo"));
-        assertEquals(50, AiClient.maxScoreForMode("fallback"));
+        assertEquals(Integer.valueOf(100), AiClient.maxScoreForMode("real"));
+        assertEquals(Integer.valueOf(100), AiClient.maxScoreForMode("demo"));
+        assertEquals(Integer.valueOf(50), AiClient.maxScoreForMode("fallback"));
         assertNull(AiClient.maxScoreForMode("unknown"));
     }
 
