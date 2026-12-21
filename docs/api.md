@@ -140,6 +140,8 @@
 | `answers[].questionId` | 可选。题库稳定 ID；新前端建议随题目一起传，后端以岗位范围内有效的题库 ID 为准。旧前端不传时，后端才按题库题干精确匹配补齐 |
 | `answers[].answerStatus` | 可选。当前仅 `skipped` 表示用户主动跳过；其他情况由后端按答案文本判定：有文本为 `answered`，空文本为 `unanswered`。C 接入跳过状态后传此字段 |
 
+> 主动跳过的题也要在 `answers` 中保留一项，至少传 `q`、`questionId`、`a: ""` 和 `answerStatus: "skipped"`；不要直接从请求数组中删掉该题。报告仍要求至少有一题存在非空回答。
+
 **参数校验（2026-12-20 起）**：以下情况返回 HTTP 400，响应体 `{ "error": "...", "code": 400 }`，不落报告、不调用模型：
 - `answers` 为 `null` 或空数组：`answers 不能为空，至少要有一道题的作答。`
 - `job` 不是 `java`/`web`：`job 只允许 java 或 web，收到：xxx`
