@@ -5,6 +5,8 @@
   /* ===== 主题：浅色 / 深色（只持久化主题偏好，简历等业务数据仍不落盘） ===== */
   var THEME_KEY = 'ai-interview-theme';
   var THEME_LIST = ['light', 'dark'];
+  // 首页使用指南的展开状态（仅记偏好，不涉及业务数据）
+  var GUIDE_KEY = 'ai-interview-guide-open';
 
   function storedTheme() {
     try {
@@ -351,6 +353,24 @@
     }
   }
 
+  // 岗位卡关键词：取自岗位能力模型的前三个维度名（已有真实数据，不额外编造题数）
+  var JOB_KEYWORDS = (function () {
+    var map = Object.create(null);
+    Object.keys(JOB_MODELS).forEach(function (key) {
+      map[key] = JOB_MODELS[key].dimensions.slice(0, 3).map(function (dim) {
+        return dim[0];
+      }).join(' · ');
+    });
+    return map;
+  })();
+
+  // 岗位卡图标（统一 20×20 线性描边，颜色跟随 currentColor）
+  var JOB_ICON_SVG = {
+    java: '<svg viewBox="0 0 20 20" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M5 7.5h9v5a4.5 4.5 0 0 1-4.5 4.5A4.5 4.5 0 0 1 5 12.5Z"></path><path d="M14 8.5h1.5a2.4 2.4 0 0 1 0 4.8H14"></path><path d="M4 19h10.5"></path><path d="M8 4.6v1.2M11 4.6v1.2"></path></svg>',
+    web: '<svg viewBox="0 0 20 20" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><circle cx="10" cy="10" r="7"></circle><path d="M3 10h14"></path><path d="M10 3c2.2 2.3 3.3 4.6 3.3 7s-1.1 4.7-3.3 7c-2.2-2.3-3.3-4.6-3.3-7s1.1-4.7 3.3-7Z"></path></svg>',
+    generic: '<svg viewBox="0 0 20 20" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="14" height="12" rx="2.5"></rect><path d="M3 8h14"></path><path d="M7.6 11.4 6.2 13l1.4 1.6M12.4 11.4 13.8 13l-1.4 1.6"></path></svg>'
+  };
+
   function jobCard(job) {
     var id = typeof job.id === 'string' ? job.id : '';
     var name = asText(job.name, id || '未命名岗位');
@@ -359,22 +379,46 @@
     btn.type = 'button';
     btn.className = 'job-card';
 
+    var iconNode = document.createElement('span');
+    iconNode.className = 'job-card-icon';
+    iconNode.setAttribute('aria-hidden', 'true');
+    iconNode.innerHTML = JOB_ICON_SVG[id] || JOB_ICON_SVG.generic;
+
     var nameNode = document.createElement('span');
     nameNode.className = 'job-name';
     nameNode.textContent = name;
 
-    var metaNode = document.createElement('span');
-    metaNode.className = 'job-meta';
-    metaNode.textContent = '岗位标识：' + (id || '未提供');
+    // 关键词优先用岗位能力模型；缺失时退回岗位摘要或岗位标识，不生成假数据
+    var keywords = JOB_KEYWORDS[id] || '';
+    if (!keywords && JOB_MODELS[id]) {
+      keywords = JOB_MODELS[id].summary || '';
+    }
+    if (!keywords) {
+      keywords = id ? '岗位标识：' + id : '岗位信息以题库为准';
+    }
+
+    var keywordsNode = document.createElement('span');
+    keywordsNode.className = 'job-keywords';
+    keywordsNode.textContent = keywords;
 
     var goNode = document.createElement('span');
     goNode.className = 'job-go';
-    goNode.textContent = '开始面试 →';
+    goNode.appendChild(document.createTextNode('开始面试'));
+    var arrowNode = document.createElement('span');
+    arrowNode.className = 'job-go-arrow';
+    arrowNode.setAttribute('aria-hidden', 'true');
+    arrowNode.textContent = '→';
+    goNode.appendChild(arrowNode);
 
+    btn.appendChild(iconNode);
     btn.appendChild(nameNode);
-    btn.appendChild(metaNode);
+    btn.appendChild(keywordsNode);
     btn.appendChild(goNode);
-    btn.addEventListener('click', function () {
+    btn.addEventListener('click', function (event) {
+      // 卡片内的独立可点区域（若有）自行处理，避免重复触发整卡选择
+      if (event.target && event.target.closest && event.target.closest('[data-card-action]')) {
+        return;
+      }
       openPrep({ id: id, name: name });
     });
     return btn;
@@ -8319,6 +8363,7 @@
     initTtsVoices();
     setBusy(false);
     setupHomeBanner();
+    setupGuide();
     loadJobs();
   }
 
@@ -8352,9 +8397,35 @@
         if (firstJob) {
           firstJob.focus({ preventScroll: true });
         }
-        (firstJob || list).scrollIntoView({ block: 'center', behavior: 'smooth' });
+        // 滚到「选择面试岗位」标题，标题与列表都设了 scroll-margin-top，避免被顶部区域压住
+        var target = el('jobs-heading') || list;
+        var reduceMotion = window.matchMedia
+          && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+        target.scrollIntoView({ block: 'start', behavior: reduceMotion ? 'auto' : 'smooth' });
       });
     }
+  }
+
+  /** 使用指南：默认收起；展开偏好写入 localStorage，存储不可用时静默保持收起 */
+  function setupGuide() {
+    var guide = document.querySelector('#view-jobs .guide');
+    if (!guide) {
+      return;
+    }
+    try {
+      if (window.localStorage.getItem(GUIDE_KEY) === '1') {
+        guide.open = true;
+      }
+    } catch (e) {
+      guide.open = false;
+    }
+    guide.addEventListener('toggle', function () {
+      try {
+        window.localStorage.setItem(GUIDE_KEY, guide.open ? '1' : '0');
+      } catch (e) {
+        // 隐私模式写入失败不影响折叠交互
+      }
+    });
   }
 
   if (document.readyState === 'loading') {
