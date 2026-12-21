@@ -138,7 +138,12 @@ public class AiClient {
     public String followUp(String job, String question, String answer, String history) {
         if (config.isDemoMode()) {
             if (answer == null || answer.isBlank()) return "这道题你先说说自己的理解？";
-            return "明白了。那" + question.replace("？", "") + "，你能再深入讲讲其中的关键点吗？";
+            List<KnowledgeBase.Hit> hits = knowledge.retrieve(job, question, cleanAnswer(answer), 1);
+            if (!hits.isEmpty()) {
+                String point = hits.get(0).knowledge().title();
+                return "你提到的「" + point + "」具体是怎么实现的？能结合一个例子说明吗？";
+            }
+            return "你刚才回答中提到的关键做法，具体是怎么实现的？能举个例子说明吗？";
         }
         String prompt = buildFollowUpPrompt(job, question, answer, history);
         String first = askAI(prompt);
@@ -1008,14 +1013,7 @@ public class AiClient {
                 List<Question> hits = blank ? List.of() : bank.retrieve(job, ans, 2);
                 int hitCount = hits.size();
 
-                int score;
-                if (blank) {
-                    score = 0;
-                } else if (hitCount == 0) {
-                    score = 5;
-                } else {
-                    score = Math.min(95, 55 + hitCount * 12 + Math.min(20, ans.length() / 5));
-                }
+                int score = demoScore(blank, hitCount, ans.length());
                 totalScore += score;
 
                 System.out.println("[检索] 题目《" + q + "》→ 命中知识库 " + hitCount + " 条："
@@ -1024,7 +1022,7 @@ public class AiClient {
                 Map<String, Object> ev = new LinkedHashMap<>();
                 ev.put("question", q);
                 ev.put("quote", ans.length() > 30 ? ans.substring(0, 30) + "…" : ans);
-                ev.put("verdict", blank || hitCount == 0 ? "fail" : "partial");
+                ev.put("verdict", blank ? "fail" : "partial");
                 ev.put("reason", blank ? "回答为空" : (hitCount == 0 ? "回答未覆盖核心考点" : "涵盖了部分考点，可进一步深入"));
                 ev.put("weakPoint", hits.isEmpty() ? "相关基础知识" : hits.get(0).point());
                 ev.put("knowledge", hits.isEmpty() ? "（无命中）" : hits.get(0).reference());
@@ -1051,6 +1049,16 @@ public class AiClient {
         result.put("evidence", evidence);
         result.put("mode", "demo");
         return result;
+    }
+
+    /**
+     * 演示模式逐题规则分：空白回答仍为 0；有回答但关键词未命中时给 40~55 的中性参考分，
+     * 避免朴素整句检索漏匹配就被误判为完全不会；命中时保留原有规则。
+     */
+    static int demoScore(boolean blank, int hitCount, int answerLength) {
+        if (blank) return 0;
+        if (hitCount <= 0) return 40 + Math.min(15, Math.max(0, answerLength) / 10);
+        return Math.min(95, 55 + hitCount * 12 + Math.min(20, Math.max(0, answerLength) / 5));
     }
 
     private int clamp(int v) {
