@@ -865,7 +865,8 @@ public class AiClient {
 
     /**
      * 为每条主问题 evidence 补齐复练对比所需的稳定元数据。
-     * questionId 只接受题库 ID 与题干一致的精确映射；旧请求仍可通过题干精确查到 ID。
+     * evidence 与本轮 answers 按 questionIndex/生成顺序对应；题目身份优先使用请求中的题库 ID。
+     * 旧请求没有 ID 时才用题干精确查题库，不做模糊匹配。
      * answerStatus 只有明确的 skipped 请求值会被保留，其余按答案文本判定。
      */
     @SuppressWarnings("unchecked")
@@ -874,37 +875,34 @@ public class AiClient {
         Object evObj = result.get("evidence");
         if (!(evObj instanceof List<?> evidenceList)) return;
 
-        Map<String, Deque<Map<String, String>>> answersByQuestion = new LinkedHashMap<>();
-        if (answers != null) {
-            for (Map<String, String> answer : answers) {
-                String key = normalizeQuestion(Objects.toString(answer.get("q"), ""));
-                answersByQuestion.computeIfAbsent(key, ignored -> new ArrayDeque<>()).addLast(answer);
-            }
-        }
-
         String mode = Objects.toString(result.get("mode"), "unknown").trim().toLowerCase(Locale.ROOT);
         String scoreStatus = scoreStatusForMode(mode);
         Integer maxScore = maxScoreForMode(mode);
 
-        for (Object itemObj : evidenceList) {
+        for (int i = 0; i < evidenceList.size(); i++) {
+            Object itemObj = evidenceList.get(i);
             if (!(itemObj instanceof Map<?, ?> rawMap)) continue;
             Map<String, Object> evidence = (Map<String, Object>) rawMap;
             String question = Objects.toString(evidence.get("question"), "");
-            Deque<Map<String, String>> matches = answersByQuestion.get(normalizeQuestion(question));
-            Map<String, String> answer = (matches == null || matches.isEmpty()) ? null : matches.removeFirst();
 
-            String questionId = null;
-            Optional<Question> exactQuestion = bank.findByQuestion(job, question);
-            if (answer != null) {
-                String requestedId = Objects.toString(answer.get("questionId"), "").trim();
-                Optional<Question> requestedQuestion = bank.findById(job, requestedId);
-                if (requestedQuestion.isPresent()
-                        && normalizeQuestion(requestedQuestion.get().question()).equals(normalizeQuestion(question))) {
-                    questionId = requestedQuestion.get().id();
+            int answerIndex = i;
+            Object questionIndex = evidence.get("questionIndex");
+            if (questionIndex instanceof Number n) {
+                int candidate = n.intValue() - 1;
+                if (candidate >= 0 && answers != null && candidate < answers.size()) {
+                    answerIndex = candidate;
                 }
             }
-            if (questionId == null && exactQuestion.isPresent()) {
-                questionId = exactQuestion.get().id();
+            Map<String, String> answer = answers != null && answerIndex >= 0 && answerIndex < answers.size()
+                    ? answers.get(answerIndex) : null;
+
+            String questionId = null;
+            if (answer != null) {
+                String requestedId = Objects.toString(answer.get("questionId"), "").trim();
+                questionId = bank.findById(job, requestedId).map(Question::id).orElse(null);
+            }
+            if (questionId == null) {
+                questionId = bank.findByQuestion(job, question).map(Question::id).orElse(null);
             }
 
             evidence.put("questionId", questionId);
