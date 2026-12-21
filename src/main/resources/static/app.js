@@ -3132,19 +3132,26 @@
    * 评分计算过程：只用报告已有字段。
    * 报告没有逐题分数/权重/维度归属时不反推，只展示 verdict、理由、命中知识与来源。
    */
+  /**
+   * 评分计算过程：只展示报告实际保存的逐题分数和维度，不反推权重或总分贡献。
+   * 维度统计只计算主问题 evidence；followUps 仅统计轮数，不参与维度题数和均分。
+   */
   function scoreDetailSection(report, scores) {
     var details = document.createElement('details');
     details.className = 'panel score-detail';
 
     var summary = document.createElement('summary');
     summary.className = 'score-detail-summary';
-    summary.textContent = '查看评分计算过程';
+    summary.textContent = '查看评分明细';
     details.appendChild(summary);
 
     var body = document.createElement('div');
     body.className = 'score-detail-body';
 
     var mode = asText(report.mode, 'unknown');
+    // 真实模型/演示模式按 100 分展示；本地 fallback 明确采用 50 分参考口径。
+    // 未标注模式的旧报告不猜测满分。
+    var questionScoreMax = mode === 'fallback' ? 50 : ((mode === 'real' || mode === 'demo') ? 100 : null);
     var sourceLine;
     if (mode === 'real') {
       sourceLine = '本次四维总分为大模型对整场面试的整体评价（mode = real）';
@@ -3156,14 +3163,16 @@
       sourceLine = '评分来源未标注（mode = unknown）';
     }
 
-    var note = document.createElement('p');
-    note.className = 'score-detail-note';
-    note.textContent = sourceLine +
-      '。报告仅保存四维总分与逐题证据，未保存逐题分数、维度归属和权重，因此无法精确还原每题对总分的贡献；以下展示可追溯字段。';
-    body.appendChild(note);
-
     var evidence = (Array.isArray(report.evidence) ? report.evidence : [])
       .filter(function (item) { return item && typeof item === 'object'; });
+    var scoredEvidence = evidence.filter(function (item) {
+      return typeof item.score === 'number' && isFinite(item.score) &&
+        Math.floor(item.score) === item.score && item.score >= 0 && item.score <= 100;
+    });
+    var dimensionEvidence = scoredEvidence.filter(function (item) {
+      return ['technical', 'depth', 'logic', 'match'].indexOf(asText(item.dimension, '').trim()) >= 0;
+    });
+    var dimensionsAvailable = dimensionEvidence.length > 0;
 
     var mainAnswered = 0;
     var mainUnanswered = 0;
@@ -3185,6 +3194,7 @@
         mainUnknown += 1;
       }
 
+      // 追问只统计轮数和作答情况，不纳入逐题分数及维度均分。
       var rounds = Array.isArray(item.followUps)
         ? item.followUps.filter(function (round) { return round && typeof round === 'object'; })
         : [];
@@ -3197,25 +3207,31 @@
         }
       });
 
-      var src = asText(item.source, '').trim().toLowerCase();
-      if (src === 'model') {
+      var scoreSrc = asText(item.scoreSource, '').trim().toLowerCase();
+      if (scoreSrc === 'model') {
         modelCount += 1;
-      } else if (src === 'local') {
+      } else if (scoreSrc === 'rule') {
         localCount += 1;
       } else {
         sourceUnknown += 1;
       }
     });
 
+    var note = document.createElement('p');
+    note.className = 'score-detail-note';
+    note.textContent = sourceLine +
+      '。下方展示每道题的得分、满分、主归属维度、扣分原因和命中知识；逐题分数仅用于本题展示和维度内统计，不参与四维总分合成，也不计算单题对总分的贡献。';
+    body.appendChild(note);
+
     var stats = document.createElement('ul');
     stats.className = 'score-detail-stats';
     [
       '主问题证据：' + evidence.length + ' 题（已作答 ' + mainAnswered + '，未作答 ' + mainUnanswered +
         '，未标注 ' + mainUnknown + '）',
-      '追问证据：' + followTotal + ' 轮（已作答 ' + followAnswered + '，未作答 ' + followUnanswered + '）',
-      '跳过题目：报告未保存该状态，无法统计',
-      '逐题判分来源：大模型 ' + modelCount + ' 题 · 本地规则 ' + localCount + ' 题' +
-        (sourceUnknown ? ' · 未标注 ' + sourceUnknown + ' 题' : '')
+      '追问证据：' + followTotal + ' 轮（已作答 ' + followAnswered + '，未作答 ' + followUnanswered +
+        '；不计入维度题数与均分）',
+      '逐题分数来源：大模型 ' + modelCount + ' 题 · 规则兜底 ' + localCount + ' 题' +
+        (sourceUnknown ? ' · 未标注/旧报告 ' + sourceUnknown + ' 题' : '')
     ].forEach(function (text) {
       var li = document.createElement('li');
       li.textContent = text;
@@ -3234,13 +3250,25 @@
       head.appendChild(name);
       var value = document.createElement('span');
       value.className = 'score-dim-value';
-      value.textContent = asScore(scores[dim[0]]) + ' 分';
+      value.textContent = asScore(scores[dim[0]]) + ' 分（整场总分）';
       head.appendChild(value);
       block.appendChild(head);
 
+      var matched = dimensionEvidence.filter(function (item) {
+        return item.dimension === dim[0];
+      });
       var meta = document.createElement('p');
       meta.className = 'score-dim-meta';
-      meta.textContent = '参与题目数、每题得分、权重与维度归属：当前报告未保存逐题评分字段，暂无法拆分到该维度。';
+      if (matched.length) {
+        var total = matched.reduce(function (sum, item) { return sum + item.score; }, 0);
+        var average = Math.round((total / matched.length) * 10) / 10;
+        meta.textContent = '主问题参与题数：' + matched.length + ' · 逐题均分：' + average +
+          ' 分（仅统计有合法 score 且 dimension=' + dim[0] + ' 的 evidence）';
+      } else {
+        meta.textContent = dimensionsAvailable
+          ? '主问题参与题数：0 · 暂无该维度的有效逐题分数'
+          : '当前报告没有可用的逐题 score / dimension 字段，旧报告或未评估题目不做推算。';
+      }
       block.appendChild(meta);
       body.appendChild(block);
     });
@@ -3248,7 +3276,7 @@
     if (!evidence.length) {
       var empty = document.createElement('p');
       empty.className = 'score-detail-note';
-      empty.textContent = '当前报告缺少逐题评分字段，暂无法展示明细。';
+      empty.textContent = '当前报告缺少逐题证据，暂无法展示逐题评分明细。';
       body.appendChild(empty);
       details.appendChild(body);
       return details;
@@ -3256,7 +3284,7 @@
 
     var listTitle = document.createElement('h4');
     listTitle.className = 'score-q-title';
-    listTitle.textContent = '逐题评分依据（全报告，维度归属未保存）';
+    listTitle.textContent = '逐题评分明细（仅主问题；追问不计入维度统计）';
     body.appendChild(listTitle);
 
     var list = document.createElement('div');
@@ -3301,11 +3329,24 @@
       }
       card.appendChild(headRow);
 
-      var src = asText(item.source, '').trim().toLowerCase();
-      var srcText = src === 'model' ? '大模型' : (src === 'local' ? '本地规则' : '未标注');
+      var scoreValid = typeof item.score === 'number' && isFinite(item.score) &&
+        Math.floor(item.score) === item.score && item.score >= 0 && item.score <= 100;
+      var scoreSrc = asText(item.scoreSource, '').trim().toLowerCase();
+      var scoreSrcText = scoreSrc === 'model' ? '大模型' : (scoreSrc === 'rule' ? '规则参考' : '未标注/旧报告');
+      var dimensionNames = {
+        technical: '技术正确性',
+        depth: '知识深度',
+        logic: '表达逻辑',
+        match: '岗位匹配度'
+      };
+      var dimensionName = dimensionNames[asText(item.dimension, '').trim()] || '未记录';
       var meta = document.createElement('p');
       meta.className = 'score-q-meta';
-      meta.textContent = '判分来源：' + srcText +
+      meta.textContent = '逐题得分：' + (scoreValid
+          ? (questionScoreMax ? item.score + ' / ' + questionScoreMax + ' 分' : item.score + ' 分（满分口径未标注）')
+          : '暂无') +
+        ' · 主归属维度：' + dimensionName +
+        ' · 分数来源：' + scoreSrcText +
         ' · 命中知识：' + asText(item.knowledge, '（未记录）') +
         (rounds.length ? ' · 追问 ' + rounds.length + ' 轮（未作答 ' + unansweredRounds + '）' : '');
       card.appendChild(meta);
@@ -3318,10 +3359,11 @@
 
       var extra = document.createElement('p');
       extra.className = 'score-q-extra';
-      extra.textContent = '逐题分数与权重：报告未保存；' +
-        (state === 'unanswered'
-          ? '未作答不计入已作答平均分（具体口径由评分方决定）。'
-          : '仅保留结论与理由，无法计算本题贡献。');
+      if (scoreValid && dimensionNames[asText(item.dimension, '').trim()]) {
+        extra.textContent = '本题分数仅用于逐题展示及所属维度的题数/均分统计；报告未保存题目权重、维度权重和总分合成公式，因此不计算本题对四维总分的贡献。';
+      } else {
+        extra.textContent = '该题缺少有效的逐题分数或维度字段（常见于旧报告、未评估题目），不推算、不补造。';
+      }
       card.appendChild(extra);
 
       list.appendChild(card);

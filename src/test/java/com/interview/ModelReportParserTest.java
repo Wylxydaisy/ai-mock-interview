@@ -33,6 +33,63 @@ class ModelReportParserTest {
             """;
 
     @Test
+    void acceptsValidPerQuestionScoreAndDimension() {
+        String json = VALID_JSON.replace("\"question\": \"HashMap 的底层实现是什么？\"",
+                "\"question\": \"HashMap 的底层实现是什么？\", \"score\": 76, \"dimension\": \"technical\"");
+        Map<String, Object> result = ModelReportParser.parseAndValidate(json, mapper);
+        Map<?, ?> item = (Map<?, ?>) ((List<?>) result.get("evidence")).get(0);
+        assertEquals(76, item.get("score"));
+        assertEquals("technical", item.get("dimension"));
+    }
+
+    @Test
+    void allowsMissingOrNullPerQuestionScoreAndDimensionForBackendFallback() {
+        String json = VALID_JSON.replace("\"question\": \"HashMap 的底层实现是什么？\"",
+                "\"question\": \"HashMap 的底层实现是什么？\", \"score\": null, \"dimension\": null");
+        Map<String, Object> result = ModelReportParser.parseAndValidate(json, mapper);
+        Map<?, ?> item = (Map<?, ?>) ((List<?>) result.get("evidence")).get(0);
+        assertNull(item.get("score"));
+        assertNull(item.get("dimension"));
+    }
+
+    @Test
+    void rejectsInvalidPerQuestionScore() {
+        String json = VALID_JSON.replace("\"question\": \"HashMap 的底层实现是什么？\"",
+                "\"question\": \"HashMap 的底层实现是什么？\", \"score\": 101");
+        assertThrows(IllegalArgumentException.class, () -> ModelReportParser.parseAndValidate(json, mapper));
+    }
+
+    @Test
+    void rejectsDecimalPerQuestionScore() {
+        String json = VALID_JSON.replace("\"question\": \"HashMap 的底层实现是什么？\"",
+                "\"question\": \"HashMap 的底层实现是什么？\", \"score\": 75.5");
+        assertThrows(IllegalArgumentException.class, () -> ModelReportParser.parseAndValidate(json, mapper));
+    }
+
+    @Test
+    void rejectsInvalidPerQuestionDimension() {
+        String json = VALID_JSON.replace("\"question\": \"HashMap 的底层实现是什么？\"",
+                "\"question\": \"HashMap 的底层实现是什么？\", \"dimension\": \"communication\"");
+        assertThrows(IllegalArgumentException.class, () -> ModelReportParser.parseAndValidate(json, mapper));
+    }
+
+    @Test
+    void mapsVerdictToRuleScoreAndLeavesUnknownUnscored() {
+        assertEquals(85, AiClient.scoreForVerdict("pass"));
+        assertEquals(60, AiClient.scoreForVerdict("partial"));
+        assertEquals(0, AiClient.scoreForVerdict("fail"));
+        assertNull(AiClient.scoreForVerdict("unknown"));
+    }
+
+    @Test
+    void infersQuestionDimensionFromQuestionType() {
+        assertEquals("technical", AiClient.inferDimension("HashMap 的基本结构是什么？"));
+        assertEquals("depth", AiClient.inferDimension("为什么 HashMap 扩容？"));
+        assertEquals("logic", AiClient.inferDimension("线上接口故障如何排查？"));
+        assertEquals("match", AiClient.inferDimension("介绍一个与你应聘岗位相关的项目经历"));
+    }
+
+    @Test
     void parsesPlainJsonObject() {
         Map<String, Object> result = ModelReportParser.parseAndValidate(VALID_JSON, mapper);
         assertNotNull(result.get("scores"));

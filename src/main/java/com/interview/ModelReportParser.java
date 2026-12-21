@@ -16,7 +16,8 @@ public final class ModelReportParser {
     private static final List<String> SCORE_FIELDS = List.of("technical", "depth", "logic", "match");
     private static final List<String> TEXT_LIST_FIELDS = List.of("highlights", "weaknesses", "suggestions");
     private static final List<String> EVIDENCE_TEXT_FIELDS =
-            List.of("question", "quote", "verdict", "reason", "weakPoint", "knowledge", "suggestion");
+            List.of("question", "quote", "verdict", "reason", "weakPoint", "knowledge", "suggestion", "scoreSource");
+    private static final List<String> EVIDENCE_DIMENSIONS = List.of("technical", "depth", "logic", "match");
 
     private ModelReportParser() {}
 
@@ -167,10 +168,32 @@ public final class ModelReportParser {
             if (questionIndex != null && (!questionIndex.isIntegralNumber() || questionIndex.intValue() < 1)) {
                 throw new IllegalArgumentException("evidence[" + i + "].questionIndex 必须是正整数");
             }
+            validateEvidenceScore(item, "evidence[" + i + "]");
+            validateEvidenceDimension(item, "evidence[" + i + "]");
             JsonNode source = item.get("source");
             if (source != null && !source.isTextual()) {
                 throw new IllegalArgumentException("evidence[" + i + "].source 必须是字符串");
             }
+        }
+    }
+
+    private static void validateEvidenceScore(JsonNode item, String prefix) {
+        JsonNode score = item.get("score");
+        if (score == null || score.isNull()) return;
+        if (!score.isIntegralNumber() || !score.canConvertToInt()) {
+            throw new IllegalArgumentException(prefix + ".score 必须是 0 到 100 的整数或 null");
+        }
+        int value = score.intValue();
+        if (value < 0 || value > 100) {
+            throw new IllegalArgumentException(prefix + ".score 必须在 0 到 100 之间");
+        }
+    }
+
+    private static void validateEvidenceDimension(JsonNode item, String prefix) {
+        JsonNode dimension = item.get("dimension");
+        if (dimension == null || dimension.isNull()) return;
+        if (!dimension.isTextual() || !EVIDENCE_DIMENSIONS.contains(dimension.asText())) {
+            throw new IllegalArgumentException(prefix + ".dimension 必须是 technical/depth/logic/match 之一");
         }
     }
 
@@ -204,6 +227,8 @@ public final class ModelReportParser {
         if (questionIndex != null && (!questionIndex.isIntegralNumber() || questionIndex.intValue() < 1)) {
             throw new IllegalArgumentException("evidence.questionIndex 必须是正整数");
         }
+        validateEvidenceScore(root, "evidence");
+        validateEvidenceDimension(root, "evidence");
         return mapper.convertValue(root, new TypeReference<LinkedHashMap<String, Object>>() {});
     }
 }
