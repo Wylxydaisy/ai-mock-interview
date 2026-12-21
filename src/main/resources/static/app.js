@@ -139,6 +139,11 @@
     voiceSubmitting: false,         // 语音回答自动提交中
     listening: false,
     recognition: null,
+    dictating: false,               // 文本输入框语音输入中（只转写，不自动提交）
+    dictationRec: null,             // 语音输入专用识别实例（与语音模式互不共用）
+    dictationBase: '',              // 开始录音时输入框已有内容
+    dictationFinal: '',             // 本轮已确认的识别文本
+    dictationInterim: '',           // 本轮临时识别文本（停止时一并保留，避免丢最后一句）
     busy: false
   };
 
@@ -235,6 +240,9 @@
   var VIEWS = ['jobs', 'prep', 'interview', 'report', 'growth'];
 
   function showView(name) {
+    if (name !== 'interview') {
+      stopDictation(false); // 离开答题页立即停止录音并释放麦克风
+    }
     if (name === 'jobs' && (state.prepJob || state.resumeText || state.focusPlan)) {
       clearPrepState(); // 回到岗位选择即视为重新选岗位，清空准备状态
     }
@@ -1171,6 +1179,7 @@
 
   function renderQuestion() {
     haltVoice(); // 新题渲染时统一回到未聆听状态，不携带上一题的聆听提示或禁用态
+    stopDictation(false); // 切题后不再保留上一题的语音输入
     haltVoiceAnswer(); // 停止上一题的语音回答识别
     haltSpeech(); // 切题时停止上一题的播报，避免旧声音串到新题
     hideVoiceTranscript();
@@ -1448,6 +1457,7 @@
     if (state.busy) {
       return;
     }
+    stopDictation(true); // 正在语音输入时先收口，把已识别文本并入本次回答
     var input = el('answer-input');
     var answer = input.value.trim();
     if (!answer) {
@@ -1607,6 +1617,7 @@
       return;
     }
     saveCurrentQuestionState();
+    stopDictation(true); // 切题前把已识别文本留在草稿里
     markQuestionSkipped(state.index);
     haltVoice(); // 切换题目时停止识别，避免语音结果落到另一题
     state.index -= 1;
@@ -1621,6 +1632,7 @@
       return;
     }
     saveCurrentQuestionState();
+    stopDictation(true); // 切题前把已识别文本留在草稿里
     keepTypedAnswer();
     markQuestionSkipped(state.index);
     haltVoice();
@@ -1865,6 +1877,250 @@
     state.recognition = null;
     updateVoiceUI(false);
     setVoiceStatus('', '');
+  }
+
+  /* ===== 普通文字输入框的语音输入（复用 SpeechRecognition，只转写填入） ===== */
+  var dictationSession = 0; // 语音输入会话号：停止/取消后旧回调自动失效
+
+  function dictationErrorMessage(code) {
+    var map = {
+      'not-allowed': '麦克风权限被拒绝，请在地址栏允许麦克风后重试，或直接输入文字。',
+      'service-not-allowed': '浏览器禁止使用语音识别服务，可直接输入文字。',
+      'audio-capture': '没有检测到可用的麦克风设备，可直接输入文字。',
+      'no-speech': '没有检测到语音，请靠近麦克风重试或直接输入文字。',
+      'network': '语音识别服务网络异常，请检查网络后重试。',
+      'aborted': '语音输入已停止。'
+    };
+    return map[code] || ('语音识别失败（' + (code || '未知') + '），可直接输入文字。');
+  }
+
+  function setDictationStatus(text, variant) {
+    var node = el('dictate-status');
+    if (!node) {
+      return;
+    }
+    node.textContent = text || '';
+    node.className = 'dictate-status' + (variant ? ' dictate-status--' + variant : '');
+  }
+
+  function updateDictationUI() {
+    var btn = el('btn-dictate');
+    var cancel = el('btn-dictate-cancel');
+    if (!btn) {
+      return;
+    }
+    var on = !!state.dictating;
+    btn.classList.toggle('is-recording', on);
+    btn.setAttribute('aria-pressed', on ? 'true' : 'false');
+    btn.setAttribute('aria-label', on ? '停止语音输入' : '语音输入');
+    btn.title = on
+      ? '正在录音，点击停止并填入输入框'
+      : '语音输入：识别结果会追加到输入框，不会自动提交';
+    var label = el('dictate-label');
+    if (label) {
+      label.textContent = on ? '停止语音输入' : '语音输入';
+    }
+    if (cancel) {
+      cancel.hidden = !on;
+    }
+  }
+
+  /** 追加拼接：已有内容结尾是空白就直接接，否则补一个空格 */
+  function appendDictationText(base, text) {
+    var left = typeof base === 'string' ? base : '';
+    var right = asText(text, '');
+    if (!left) {
+      return right;
+    }
+    if (!right) {
+      return left;
+    }
+    return /[\s]$/.test(left) ? left + right : left + ' ' + right;
+  }
+
+  /**
+   * 结束语音输入：commit=true 把已识别文本追加进输入框；false 丢弃（取消）。
+   * 统一在这里 abort 并让旧回调失效，保证不会同时存在多个识别会话。
+   */
+  function stopDictation(commit) {
+    if (!state.dictating && !state.dictationRec) {
+      return;
+    }
+    var rec = state.dictationRec;
+    var base = state.dictationBase || '';
+    var spoken = asText(state.dictationFinal + state.dictationInterim, '').trim();
+    dictationSession += 1; // 本次识别的 onresult / onerror / onend 全部失效
+    state.dictationRec = null;
+    state.dictating = false;
+    state.dictationBase = '';
+    state.dictationFinal = '';
+    state.dictationInterim = '';
+    if (rec) {
+      try {
+        rec.abort();
+      } catch (e) {
+        /* 忽略中止异常 */
+      }
+    }
+    var input = el('answer-input');
+    if (input && commit && spoken) {
+      input.value = appendDictationText(base, spoken);
+      state.drafts[state.index] = input.value;
+    }
+    updateDictationUI();
+    if (!commit) {
+      setDictationStatus('已取消语音输入，未写入文本。', '');
+    } else if (spoken) {
+      setDictationStatus('已填入输入框，可继续编辑后手动提交。', 'ok');
+    } else {
+      setDictationStatus('没有识别到语音内容，可直接输入文字或重试。', 'warn');
+    }
+  }
+
+  function startDictation() {
+    var input = el('answer-input');
+    if (!input || state.voiceMode || state.busy) {
+      return;
+    }
+    var Ctor = getRecognitionCtor();
+    if (!Ctor) {
+      setDictationStatus('当前浏览器不支持语音识别，可直接输入文字。', 'warn');
+      return;
+    }
+    if (state.dictating) {
+      stopDictation(true);
+      return;
+    }
+
+    haltVoice();  // 复用同一套识别能力，先停掉连续语音识别，避免串音
+    haltSpeech(); // 播报声会被录进去，先停播报
+
+    var rec;
+    try {
+      rec = new Ctor();
+    } catch (e) {
+      setDictationStatus('语音识别启动失败，可直接输入文字。', 'error');
+      return;
+    }
+
+    var session = ++dictationSession;
+    var failed = '';
+
+    state.dictationBase = input.value;
+    state.dictationFinal = '';
+    state.dictationInterim = '';
+    state.dictationRec = rec;
+    state.dictating = true;
+    updateDictationUI();
+    setDictationStatus('正在录音，点击「停止语音输入」结束；按 Esc 取消。', '');
+
+    rec.lang = 'zh-CN';
+    rec.continuous = false;
+    rec.interimResults = true;
+    rec.maxAlternatives = 1;
+
+    rec.onresult = function (event) {
+      if (session !== dictationSession) {
+        return;
+      }
+      var finals = '';
+      var interim = '';
+      var results = event && event.results ? event.results : [];
+      var start = event && typeof event.resultIndex === 'number' ? event.resultIndex : 0;
+      for (var i = start; i < results.length; i++) {
+        var result = results[i];
+        var piece = result && result[0] && result[0].transcript ? result[0].transcript : '';
+        if (result && result.isFinal) {
+          finals += piece;
+        } else {
+          interim += piece;
+        }
+      }
+      if (finals) {
+        state.dictationFinal += finals;
+      }
+      state.dictationInterim = interim;
+      // 只做状态预览，不实时改写输入框，避免覆盖用户手动编辑
+      var preview = asText(state.dictationFinal + interim, '').trim();
+      setDictationStatus('正在录音：' + (preview.length > 40 ? preview.slice(-40) + '…' : preview), '');
+    };
+    rec.onerror = function (event) {
+      if (session !== dictationSession) {
+        return;
+      }
+      failed = dictationErrorMessage(event && event.error ? String(event.error) : '');
+    };
+    rec.onend = function () {
+      if (session !== dictationSession) {
+        return; // 已由 stopDictation 收口
+      }
+      state.dictationRec = null;
+      state.dictating = false;
+      state.dictationBase = '';
+      var spoken = asText(state.dictationFinal + state.dictationInterim, '').trim();
+      state.dictationFinal = '';
+      state.dictationInterim = '';
+      updateDictationUI();
+      if (spoken && input) {
+        input.value = appendDictationText(input.value, spoken);
+        state.drafts[state.index] = input.value;
+      }
+      if (failed) {
+        setDictationStatus(failed, 'error');
+      } else if (spoken) {
+        setDictationStatus('已填入输入框，可继续编辑后手动提交。', 'ok');
+      } else {
+        setDictationStatus('没有识别到语音内容，可直接输入文字或重试。', 'warn');
+      }
+    };
+
+    try {
+      rec.start();
+    } catch (e) {
+      dictationSession += 1;
+      state.dictationRec = null;
+      state.dictating = false;
+      state.dictationBase = '';
+      state.dictationFinal = '';
+      updateDictationUI();
+      setDictationStatus('语音识别启动失败，可直接输入文字。', 'error');
+    }
+  }
+
+  /** 语音输入入口：不支持语音识别时禁用并说明原因，不留下点了没反应的按钮 */
+  function setupDictation() {
+    var btn = el('btn-dictate');
+    if (!btn) {
+      return;
+    }
+    if (!getRecognitionCtor()) {
+      btn.disabled = true;
+      btn.setAttribute('aria-label', '语音输入不可用：当前浏览器不支持语音识别');
+      btn.title = '当前浏览器不支持语音识别，可直接输入文字';
+      setDictationStatus('当前浏览器不支持语音识别，可直接输入文字。', 'warn');
+      return;
+    }
+    btn.addEventListener('click', function () {
+      if (state.dictating) {
+        stopDictation(true);
+      } else {
+        startDictation();
+      }
+    });
+    var cancel = el('btn-dictate-cancel');
+    if (cancel) {
+      cancel.addEventListener('click', function () {
+        stopDictation(false);
+      });
+    }
+    // 键盘取消：录音期间按 Esc 丢弃本次识别结果
+    document.addEventListener('keydown', function (event) {
+      if (!state.dictating || event.key !== 'Escape') {
+        return;
+      }
+      event.preventDefault();
+      stopDictation(false);
+    });
   }
 
   /* ===== 语音模式：题目/追问播报（浏览器原生 speechSynthesis） ===== */
@@ -2252,6 +2508,7 @@
     var voiceWrap = el('btn-voice') ? el('btn-voice').parentNode : null;
     var submitBtn = el('btn-submit');
     var textTip = document.querySelector('#answer-box .answer-tip');
+    var toolbar = document.querySelector('#answer-box .answer-toolbar');
     var panel = el('voice-panel');
 
     if (label) {
@@ -2268,6 +2525,9 @@
     }
     if (textTip) {
       textTip.hidden = voice;
+    }
+    if (toolbar) {
+      toolbar.hidden = voice; // 语音模式下由语音面板接管，不再显示文本框语音输入
     }
     if (panel) {
       panel.hidden = !voice;
@@ -2510,6 +2770,7 @@
 
   function setVoiceMode(enabled) {
     var next = !!enabled;
+    stopDictation(false); // 进入语音模式前结束文本框语音输入，避免两套识别同时占用麦克风
     if (state.voiceMode === next) {
       applyModeUI();
       updateVoiceModeUI();
@@ -2778,6 +3039,7 @@
     haltSpeech();      // 结束前停止播报
     haltVoiceAnswer(); // 结束前停止语音回答识别
     haltVoice();
+    stopDictation(true); // 结束前把语音输入的识别结果并入回答
     keepTypedAnswer();
 
     // 提交范围：已作答 + 主动跳过 +（复练子集内）未作答的题；普通面试未接触的题不上报
@@ -8612,6 +8874,7 @@
     });
 
     setupVoice();
+    setupDictation();
     initTtsVoices();
     setBusy(false);
     setupHomeBanner();

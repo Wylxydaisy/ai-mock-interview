@@ -200,6 +200,23 @@
       <div id="answer-box" class="card answer-box" hidden>
         <label id="answer-label" class="label" for="answer-input">你的回答</label>
         <textarea id="answer-input" rows="6" placeholder="输入你的回答"></textarea>
+        <!-- 文本输入框的语音输入：只转写填入，不自动提交、不切换语音模式 -->
+        <div class="answer-toolbar">
+          <button id="btn-dictate" class="btn btn-ghost btn-sm dictation-btn" type="button"
+            aria-label="语音输入" aria-pressed="false"
+            title="语音输入：识别结果会追加到输入框，不会自动提交">
+            <svg viewBox="0 0 20 20" width="16" height="16" fill="none" stroke="currentColor"
+              stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <rect x="7.5" y="2.5" width="5" height="9" rx="2.5"></rect>
+              <path d="M4.5 9.5a5.5 5.5 0 0 0 11 0"></path>
+              <path d="M10 15v2.5"></path>
+            </svg>
+            <span class="dictation-dot" aria-hidden="true"></span>
+            <span id="dictate-label">语音输入</span>
+          </button>
+          <button id="btn-dictate-cancel" class="btn btn-ghost btn-sm" type="button" hidden>取消</button>
+          <span id="dictate-status" class="dictate-status" role="status" aria-live="polite"></span>
+        </div>
         <div class="answer-actions">
           <div class="submit-group">
             <button id="btn-prev" class="btn btn-ghost" type="button">上一题</button>
