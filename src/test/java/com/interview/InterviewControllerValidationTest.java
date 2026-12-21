@@ -21,7 +21,7 @@ class InterviewControllerValidationTest {
     }
 
     private static InterviewController.ReportRequest.Answer ans(String q, String a) {
-        return new InterviewController.ReportRequest.Answer(q, a, null, null);
+        return new InterviewController.ReportRequest.Answer(q, a, null, null, null, null);
     }
 
     @Test

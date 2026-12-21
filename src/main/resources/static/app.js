@@ -4659,14 +4659,11 @@
     return isFinite(n) && n > 0 ? n : null;
   }
 
-  /** 满分口径是否可比：任一侧缺失时沿用现有 mode/岗位兼容判断，不把缺失当满分 100 */
+  /** 满分口径是否可比：两侧都必须明确声明满分，且数值一致；缺失时只展示分数、不计算差值 */
   function maxScoreCompatible(a, b) {
     var ma = declaredMaxScore(a);
     var mb = declaredMaxScore(b);
-    if (ma === null || mb === null) {
-      return true;
-    }
-    return ma === mb;
+    return ma !== null && mb !== null && ma === mb;
   }
 
   /** 逐题分数文案：只有有效数字分才显示数字，未评分不按 0 分处理 */
@@ -4861,7 +4858,8 @@
 
   /**
    * 复练前后逐题分数文案：只有两侧都有效已评分、岗位/评分口径/满分口径一致、
-   * 且匹配结论可信时才计算差值；skipped / unanswered 不按 0 分处理。
+   * 且匹配结论为精确（稳定 ID 或题干一致）时才计算差值；模糊待确认与
+   * skipped / unanswered 等均不计算差值。
    * 返回 { text, diff }，diff 为 null 表示本次没有计算差值。
    */
   function buildPracticeScoreText(beforeItem, afterItem, options) {
@@ -4873,25 +4871,29 @@
       ? Math.round(Number(afterItem.score)) : null;
     var beforeAnswerKey = answerStatusKeyOf(beforeItem);
     var afterAnswerKey = answerStatusKeyOf(afterItem);
-    var pairComparable = pairState === 'id' || pairState === 'text' || pairState === 'fuzzy';
+    var pairComparable = pairState === 'id' || pairState === 'text';
     var text = '';
     var diffValue = null;
 
     if (beforeScore !== null && afterScore !== null) {
-      if (!opts.sameJob || !opts.sameMode) {
-        text = '本题分数：' + beforeScore + ' → ' + afterScore + ' 分（' +
-          (!opts.sameJob ? '岗位不同' : '评分口径不同') + '，不计算差值）。';
+      if (!opts.sameJob) {
+        text = '本题分数：' + beforeScore + ' → ' + afterScore +
+          ' 分（岗位信息缺失或岗位不同，不计算差值）。';
+      } else if (!opts.sameMode) {
+        text = '本题分数：' + beforeScore + ' → ' + afterScore +
+          ' 分（评分来源未标注或评分模式不同，不计算差值）。';
       } else if (!pairComparable) {
         text = '本题分数：' + beforeScore + ' → ' + afterScore +
-          ' 分（题目匹配不可信，不计算差值）。';
+          (pairState === 'fuzzy'
+            ? ' 分（题目为模糊匹配待确认，不计算差值）。'
+            : ' 分（题目匹配不可信，不计算差值）。');
       } else if (!maxScoreCompatible(beforeItem, afterItem)) {
         text = '本题分数：' + beforeScore + ' → ' + afterScore +
-          ' 分（两次满分口径不一致，不计算差值）。';
+          ' 分（满分口径缺失或不一致，不计算差值）。';
       } else {
         diffValue = afterScore - beforeScore;
         text = '本题分数：' + beforeScore + ' → ' + afterScore + ' 分，差值 ' +
-          (diffValue > 0 ? '+' + diffValue : (diffValue < 0 ? String(diffValue) : '0（持平）')) +
-          (pairState === 'fuzzy' ? '（题目为模糊匹配，差值仅供参考）。' : '。');
+          (diffValue > 0 ? '+' + diffValue : (diffValue < 0 ? String(diffValue) : '0（持平）')) + '。';
       }
     } else if (afterScore !== null) {
       if (beforeAnswerKey === 'skipped') {
@@ -4908,6 +4910,8 @@
         text = '本题分数：' + beforeScore + ' 分 → 本次主动跳过（不按 0 分计算，不计算差值）。';
       } else if (afterAnswerKey === 'unanswered') {
         text = '本题分数：' + beforeScore + ' 分 → 本次未作答（不按 0 分计算，不计算差值）。';
+      } else if (!afterItem) {
+        text = '本题分数：' + beforeScore + ' 分；新报告未匹配到对应题目，无法计算差值。';
       } else {
         text = '本题分数：' + beforeScore + ' 分 → 新报告无有效逐题分（无法计算差值）。';
       }
@@ -5043,13 +5047,20 @@
         body.appendChild(changeBadge);
       }
 
-      // 逐题分数：两侧都已评分、口径一致、匹配结论可信时才计算差值
-      var sameMode = ctx.original
-        ? asText(ctx.original.mode, 'unknown') === asText(report.mode, 'unknown')
-        : false;
-      var sameJob = ctx.original
-        ? asText(ctx.original.job, '') === asText(report.job, '')
-        : false;
+      // 逐题分数：两侧都已评分、口径一致、匹配结论为精确（ID/题干一致）时才计算差值
+      var originalMode = asText(ctx.original && ctx.original.mode, '').trim().toLowerCase();
+      var currentMode = asText(report.mode, '').trim().toLowerCase();
+      var knownModes = ['real', 'demo', 'fallback'];
+      // 只有两侧模式都明确且一致时才允许进入差值计算；unknown 不视为相同模式。
+      var sameMode = !!ctx.original &&
+        knownModes.indexOf(originalMode) >= 0 &&
+        knownModes.indexOf(currentMode) >= 0 &&
+        originalMode === currentMode;
+      var originalJob = asText(ctx.original && ctx.original.job, '').trim();
+      var currentJob = asText(report.job, '').trim();
+      // 岗位信息缺失也不推定为相同岗位。
+      var sameJob = !!ctx.original && !!originalJob && !!currentJob &&
+        originalJob === currentJob;
       var scoreResult = buildPracticeScoreText(beforeItem, afterItem, {
         pairState: pair.state,
         sameMode: sameMode,
@@ -5065,7 +5076,7 @@
       var note = document.createElement('p');
       note.className = 'practice-compare-note';
       note.textContent = '逐题分数与状态只来自报告实际保存的 score / answerStatus；' +
-        'skipped、unanswered、未评分、满分口径不一致或题目匹配不可信时都不计算差值。' +
+        'skipped、unanswered、未评分、模糊匹配待确认、满分口径不一致或题目匹配不可信时都不计算差值。' +
         (state.practiceSource === 'manual' ? '本次为手动选择考点复练。' : '');
       body.appendChild(note);
 
@@ -5212,7 +5223,7 @@
         if (pair.state === 'fuzzy') {
           var fuzzyNote = document.createElement('p');
           fuzzyNote.className = 'practice-compare-note';
-          fuzzyNote.textContent = '模糊匹配只按题干相似度关联，需人工确认是否为同一道题；即使给出差值，也仅作参考，不能当作确定的成绩提升。';
+          fuzzyNote.textContent = '模糊匹配只按题干相似度关联，需人工确认是否为同一道题；待确认前不计算分数差值。';
           body.appendChild(fuzzyNote);
         } else if (pair.state === 'conflict') {
           var conflictNote = document.createElement('p');
