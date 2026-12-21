@@ -227,6 +227,15 @@
         可继续回答追问
       </div>
 
+      <!-- 请求失败后的重试入口：不会自动重复提交，已保存的回答与草稿不受影响 -->
+      <div id="retry-bar" class="retry-bar" role="status" aria-live="polite" hidden>
+        <span id="retry-text" class="retry-text"></span>
+        <span class="retry-actions">
+          <button id="btn-retry" class="btn btn-ghost btn-sm" type="button">重试</button>
+          <button id="btn-retry-dismiss" class="btn btn-ghost btn-sm" type="button">知道了</button>
+        </span>
+      </div>
+
       <div id="answer-box" class="card answer-box" hidden>
         <label id="answer-label" class="label" for="answer-input">你的回答</label>
         <textarea id="answer-input" rows="6" placeholder="输入你的回答"></textarea>

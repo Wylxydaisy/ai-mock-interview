@@ -4506,6 +4506,44 @@ body {
   }
 }
 
+/* ===== 失败重试条（接口失败 / 超时后的可重试入口） ===== */
+.retry-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 10px;
+  margin: 0 0 12px;
+  padding: 10px 12px;
+  font-size: 13px;
+  line-height: 1.65;
+  color: var(--warn-strong);
+  background: var(--warn-soft);
+  border: 1px solid var(--warn-border);
+  border-radius: 10px;
+}
+
+.retry-text {
+  flex: 1 1 240px;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.retry-actions {
+  display: inline-flex;
+  flex: none;
+  gap: 6px;
+}
+
+@media (max-width: 640px) {
+  .retry-actions {
+    width: 100%;
+  }
+
+  .retry-actions .btn {
+    flex: 1 1 auto;
+  }
+}
+
 /* ===== 复练前后「差异摘要」 ===== */
 .diff-summary {
   margin: 4px 0 12px;
@@ -4807,6 +4845,7 @@ body {
   .theme-switch,
   .interview-progress,
   .question-nav,
+  .retry-bar,
   .confirm-dialog,
   .growth-filter-bar,
   .growth-actions,

@@ -146,7 +146,8 @@
     dictationInterim: '',           // 本轮临时识别文本（停止时一并保留，避免丢最后一句）
     busy: false,
     busyPhase: '',                  // '' | 'answer' | 'followup'：本次请求是首答还是追问，仅影响按钮文案
-    followUpSkipped: Object.create(null) // 题号 -> true：本轮的追问被用户主动跳过（仅前端会话状态）
+    followUpSkipped: Object.create(null), // 题号 -> true：本轮的追问被用户主动跳过（仅前端会话状态）
+    retryContext: null              // 最近一次可重试失败（仅内存，不落盘）
   };
 
   // 报告渲染令牌：异步对比结果回来时，只有当前这一次渲染还能写入 DOM
@@ -167,8 +168,46 @@
   // 单次请求上限：避免网络挂起时按钮与题号一直停在“等待判断”
   var API_TIMEOUT_MS = 60000;
 
+  /* ===== 诊断信息：只记录最近 5 次失败的操作 / 接口 / 错误码 / 摘要 =====
+     不记录回答内容、简历、token 等敏感信息；控制台可通过 __aiInterviewDiagnostics() 查看。 */
+  var diagnostics = [];
+
+  function recordDiagnostic(action, detail) {
+    var info = detail || {};
+    var item = {
+      at: new Date().toISOString(),
+      action: asText(action, 'unknown'),
+      path: asText(info.path, ''),
+      code: asText(info.code, ''),
+      message: asText(info.message, '')
+    };
+    diagnostics.push(item);
+    if (diagnostics.length > 5) {
+      diagnostics.shift();
+    }
+    try {
+      console.warn('[诊断]', item);
+    } catch (e) {
+      // 控制台不可用时忽略
+    }
+  }
+
+  if (typeof window !== 'undefined') {
+    window.__aiInterviewDiagnostics = function () {
+      return diagnostics.slice();
+    };
+  }
+
+  /** 统一构造并记录请求错误，避免每个分支重复写诊断日志 */
+  function apiFailure(action, path, code, message) {
+    recordDiagnostic(action || path, { path: path, code: code, message: message });
+    return new ApiError(message, code);
+  }
+
   async function apiFetch(path, options) {
     var opts = Object.assign({ headers: {} }, options || {});
+    var action = asText(opts.action, '') || path;
+    delete opts.action;
     var controller = typeof AbortController === 'function' ? new AbortController() : null;
     var timer = 0;
     if (controller) {
@@ -190,10 +229,11 @@
       }
     } catch (e) {
       if (e && (e.name === 'AbortError' || e.code === 20)) {
-        throw new ApiError('请求超时（' + Math.round(API_TIMEOUT_MS / 1000) + ' 秒），请稍后重试（' +
-          path + '）。', 'TIMEOUT');
+        throw apiFailure(action, path, 'TIMEOUT',
+          '请求超时（' + Math.round(API_TIMEOUT_MS / 1000) + ' 秒），请稍后重试（' + path + '）。');
       }
-      throw new ApiError('网络请求失败，请确认后端服务已启动（' + path + '）。', 'NETWORK');
+      throw apiFailure(action, path, 'NETWORK',
+        '网络请求失败，请确认后端服务已启动（' + path + '）。');
     } finally {
       if (timer) {
         window.clearTimeout(timer);
@@ -204,25 +244,27 @@
       var msg = data && typeof data.error === 'string' && data.error
         ? data.error
         : '请求失败（HTTP ' + res.status + '）';
-      throw new ApiError(msg, data && data.code ? String(data.code) : 'HTTP_' + res.status);
+      throw apiFailure(action, path,
+        data && data.code ? String(data.code) : 'HTTP_' + res.status, msg);
     }
 
     // 后端部分接口（如 /api/reports/{file}）出错时仍是 200 + { error }
     if (data && typeof data === 'object' && typeof data.error === 'string' && data.error) {
-      throw new ApiError(data.error, data.code ? String(data.code) : '');
+      throw apiFailure(action, path, data.code ? String(data.code) : 'BUSINESS_ERROR', data.error);
     }
 
     if (badJson) {
-      throw new ApiError('服务端返回的内容不是合法 JSON。', 'BAD_JSON');
+      throw apiFailure(action, path, 'BAD_JSON', '服务端返回的内容不是合法 JSON。');
     }
     return data;
   }
 
-  function postJSON(path, payload) {
+  function postJSON(path, payload, action) {
     return apiFetch(path, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify(payload)
+      body: JSON.stringify(payload),
+      action: action || ''
     });
   }
 
@@ -637,6 +679,43 @@
     }, 3600);
   }
 
+  /* ===== 失败重试条：只重放可安全重试的请求，不自动重复提交 ===== */
+  function clearRetry() {
+    state.retryContext = null;
+    var bar = el('retry-bar');
+    if (bar) {
+      bar.hidden = true;
+    }
+  }
+
+  function showRetry(context) {
+    state.retryContext = context || null;
+    var bar = el('retry-bar');
+    var text = el('retry-text');
+    var btn = el('btn-retry');
+    if (!bar || !text || !btn) {
+      return;
+    }
+    text.textContent = asText(context && context.message, '操作失败，可重试。');
+    btn.textContent = asText(context && context.retryLabel, '重试');
+    bar.hidden = false;
+  }
+
+  function retryLastAction() {
+    var ctx = state.retryContext;
+    if (!ctx || state.busy) {
+      return;
+    }
+    if (ctx.index !== state.index) {
+      clearRetry(); // 已切题，不再重放旧题的请求
+      return;
+    }
+    clearRetry();
+    if (ctx.kind === 'chat') {
+      sendAnswer(ctx.answer, { repeat: true, replyingToFollowUp: !!ctx.replyingToFollowUp });
+    }
+  }
+
   /* ===== 视图一：岗位选择 ===== */
   async function loadJobs() {
     var box = el('jobs-list');
@@ -644,7 +723,7 @@
     box.appendChild(stateNode('正在加载岗位…'));
 
     try {
-      var data = await apiFetch(ENDPOINTS.jobs);
+      var data = await apiFetch(ENDPOINTS.jobs, { action: 'load-jobs' });
       var jobs = data && Array.isArray(data.jobs)
         ? data.jobs.filter(function (job) { return job && typeof job === 'object'; })
         : [];
@@ -1130,7 +1209,7 @@
     var plan = Array.isArray(state.focusPlan) ? state.focusPlan : [];
     setPrepBusy(true);
     try {
-      var data = await apiFetch(ENDPOINTS.questions(job.id));
+      var data = await apiFetch(ENDPOINTS.questions(job.id), { action: 'load-questions' });
       var all = data && Array.isArray(data.questions)
         ? data.questions.filter(function (q) { return q && typeof q === 'object'; })
         : [];
@@ -1252,6 +1331,7 @@
     state.busy = false;
     state.busyPhase = '';
     state.followUpSkipped = Object.create(null);
+    state.retryContext = null;
 
     el('job-badge').textContent = state.jobName;
     el('progress').textContent = preset ? '' : '正在加载题目…';
@@ -1286,7 +1366,7 @@
     }
 
     try {
-      var data = await apiFetch(ENDPOINTS.questions(state.jobId));
+      var data = await apiFetch(ENDPOINTS.questions(state.jobId), { action: 'load-questions' });
       var list = data && Array.isArray(data.questions)
         ? data.questions.filter(function (q) { return q && typeof q === 'object'; })
         : [];
@@ -1980,22 +2060,45 @@
       return false;
     }
 
-    // 先取历史（此时 threads 还没写入本次回答），再渲染本次气泡
-    var history = buildChatHistory(state.threads[state.index]);
-    // 本次提交是否在回答追问：只影响等待中的按钮文案
-    var replyingToFollowUp = hasPendingFollowUp();
-
-    pushMessage('user', answer);
-    delete state.followUpSkipped[state.index]; // 已回答追问，撤销“跳过追问”标记
-    state.answers[state.index] = answer; // 记录本题最新一次回答（含追问回答）
-    clearQuestionSkipped(state.index);   // 补答后不再是“主动跳过”
-    var existingMain = state.mainAnswers[state.index];
-    if (!(typeof existingMain === 'string' && existingMain.trim())) {
-      state.mainAnswers[state.index] = answer; // 首次提交作为主回答，后续追问不覆盖
+    // 重试（repeat）：上一次失败时用户回答已经在 threads 与 answers 里，不再重复写入
+    var repeat = !!opts.repeat;
+    if (!repeat) {
+      clearRetry(); // 新的正常提交会作废旧的重试入口
     }
-    if (opts.clearInput) {
-      el('answer-input').value = '';
-      state.drafts[state.index] = '';    // 已提交，清掉本题草稿，避免切回来重复出现
+
+    // 先取历史（此时 threads 还没写入本次回答），再渲染本次气泡
+    var history;
+    if (repeat) {
+      var retryMessages = (state.threads[state.index] || []).slice();
+      // 排除上次已写入的同一条回答与错误提示，避免 history 里重复出现
+      while (retryMessages.length) {
+        var tail = retryMessages[retryMessages.length - 1];
+        if (tail && (tail.role === 'user' || tail.role === 'error')) {
+          retryMessages.pop();
+        } else {
+          break;
+        }
+      }
+      history = buildChatHistory(retryMessages);
+    } else {
+      history = buildChatHistory(state.threads[state.index]);
+    }
+    // 本次提交是否在回答追问：只影响等待中的按钮文案
+    var replyingToFollowUp = repeat ? !!opts.replyingToFollowUp : hasPendingFollowUp();
+
+    if (!repeat) {
+      pushMessage('user', answer);
+      delete state.followUpSkipped[state.index]; // 已回答追问，撤销“跳过追问”标记
+      state.answers[state.index] = answer; // 记录本题最新一次回答（含追问回答）
+      clearQuestionSkipped(state.index);   // 补答后不再是“主动跳过”
+      var existingMain = state.mainAnswers[state.index];
+      if (!(typeof existingMain === 'string' && existingMain.trim())) {
+        state.mainAnswers[state.index] = answer; // 首次提交作为主回答，后续追问不覆盖
+      }
+      if (opts.clearInput) {
+        el('answer-input').value = '';
+        state.drafts[state.index] = '';    // 已提交，清掉本题草稿，避免切回来重复出现
+      }
     }
     updateProgress();
     state.busyPhase = replyingToFollowUp ? 'followup' : 'answer';
@@ -2012,8 +2115,9 @@
       if (history) {
         payload.history = history; // 首次提交无历史时不传该字段
       }
-      var data = await postJSON(ENDPOINTS.chat, payload);
+      var data = await postJSON(ENDPOINTS.chat, payload, 'chat-followup');
       var followUp = data && typeof data.followUp === 'string' ? data.followUp.trim() : '';
+      clearRetry(); // 追问判断成功，移除失败重试入口
       if (followUp) {
         pushMessage('ai', followUp);
       } else {
@@ -2044,8 +2148,29 @@
       }
       return true;
     } catch (err) {
-      var code = err && err.code ? '（' + err.code + '）' : '';
-      pushMessage('error', 'AI 追问请求失败' + code + '：' + ((err && err.message) || '未知错误'));
+      var failureCode = err && err.code ? String(err.code) : '';
+      var failureDetail = (err && err.message) ? err.message : '未知错误';
+      var uncertain = failureCode === 'TIMEOUT';
+      var failureText = uncertain
+        ? '请求超时，AI 追问结果可能已提交也可能未提交。你的回答已保存在本题，请先检查当前题目状态，再决定是否重试。'
+        : '获取追问失败：' + failureDetail + '。你的回答已保存在本题，可重试获取追问，或直接进入下一题。';
+
+      // 重试再次失败时先移除上一条错误气泡，避免同一错误刷屏
+      var threadList = state.threads[state.index] || [];
+      var lastMsg = threadList.length ? threadList[threadList.length - 1] : null;
+      if (repeat && lastMsg && lastMsg.role === 'error') {
+        threadList.pop();
+      }
+      pushMessage('error', failureText);
+
+      showRetry({
+        kind: 'chat',
+        index: state.index,
+        answer: answer,
+        replyingToFollowUp: replyingToFollowUp,
+        message: failureText,
+        retryLabel: uncertain ? '仍然重试获取追问' : '重新获取追问'
+      });
       if (state.voiceMode) {
         setVoiceState('提交失败，可重试或切换到纯文字模式。', 'error');
       }
@@ -2198,6 +2323,7 @@
   /** 切到目标题：保留草稿、未作答按现有逻辑记为跳过，不写入或覆盖任何回答 */
   function moveToQuestion(target) {
     var hasMain = !!mainAnswerText(state.index);
+    clearRetry(); // 切题后旧的重试入口失效，避免误重放别的题请求
     stopDictation(true); // 切题前先把已识别文本写入草稿
     saveCurrentQuestionState(); // 草稿保留：返回本题还能继续编辑
     if (!hasMain) {
@@ -2450,6 +2576,7 @@
     state.busy = false;
     state.busyPhase = '';
     state.followUpSkipped = Object.create(null);
+    state.retryContext = null;
 
     el('job-badge').textContent = '岗位';
     el('progress').textContent = '';
@@ -2460,6 +2587,10 @@
     var resetNav = el('question-nav');
     if (resetNav) {
       resetNav.hidden = true;
+    }
+    var resetRetry = el('retry-bar');
+    if (resetRetry) {
+      resetRetry.hidden = true;
     }
     questionNavSignature = '';
     renderPracticeBanner('', 0);
@@ -3926,7 +4057,7 @@
     setBusy(true);
 
     try {
-      var data = await postJSON(ENDPOINTS.report, { job: jobId, answers: answers });
+      var data = await postJSON(ENDPOINTS.report, { job: jobId, answers: answers }, 'generate-report');
       clearInterval(reportTimer);
       state.liveReport = (data && typeof data === 'object') ? data : {};
       state.growth = null; // 新报告落盘后让成长报告缓存失效
@@ -4024,6 +4155,18 @@
       var bannerText = document.createElement('span');
       bannerText.textContent = '正在查看历史报告：' + asText(info.file, '未命名文件');
       banner.appendChild(bannerText);
+
+      // 字段缺失 / 读取异常时可直接查看原始 JSON，便于定位问题
+      if (asText(info.file, '')) {
+        var rawLink = document.createElement('a');
+        rawLink.className = 'btn btn-ghost btn-sm';
+        rawLink.href = ENDPOINTS.reportFile(asText(info.file, ''));
+        rawLink.target = '_blank';
+        rawLink.rel = 'noopener noreferrer';
+        rawLink.textContent = '查看原始 JSON';
+        rawLink.title = '在新标签页打开该报告的原始 JSON';
+        banner.appendChild(rawLink);
+      }
 
       if (state.liveReport) {
         var backBtn = document.createElement('button');
@@ -6766,7 +6909,7 @@
     box.appendChild(stateNode('正在加载历史报告…'));
 
     try {
-      var data = await apiFetch(ENDPOINTS.reports);
+      var data = await apiFetch(ENDPOINTS.reports, { action: 'load-report-list' });
       var files = data && Array.isArray(data.reports)
         ? data.reports.filter(function (f) { return typeof f === 'string' && f.trim(); })
         : [];
@@ -6792,7 +6935,7 @@
       return state.historyFiles;
     }
     try {
-      var data = await apiFetch(ENDPOINTS.reports);
+      var data = await apiFetch(ENDPOINTS.reports, { action: 'load-report-list' });
       state.historyFiles = data && Array.isArray(data.reports)
         ? data.reports.filter(function (f) { return typeof f === 'string' && f.trim(); })
         : [];
@@ -6819,11 +6962,13 @@
       btn.disabled = true;
     }
     try {
-      var data = await apiFetch(ENDPOINTS.reportFile(file));
+      var data = await apiFetch(ENDPOINTS.reportFile(file), { action: 'load-report' });
       renderReport(data, { source: 'history', file: file });
       showView('report');
     } catch (err) {
-      showToast('读取历史报告失败：' + ((err && err.message) || '未知错误'));
+      showToast('读取历史报告失败：' + ((err && err.message) || '未知错误') +
+        ' 可再次点击该报告重试。');
+      loadHistory(); // 报告可能已被删除，刷新列表，避免继续点已失效的文件
     } finally {
       if (btn) {
         btn.disabled = false;
@@ -7105,9 +7250,24 @@
       return parsed;
     } catch (err) {
       practiceStoreCorrupted = true;
+      // 隔离损坏数据：删除无法解析的键，避免每次读取都失败；删除失败说明存储本身不可用
+      var removable = false;
+      try {
+        window.localStorage.removeItem(PRACTICE_STORE_KEY);
+        removable = true;
+      } catch (e) {
+        removable = false;
+      }
+      recordDiagnostic('practice-store-read', {
+        path: PRACTICE_STORE_KEY,
+        code: (err && err.name) || 'READ_FAILED',
+        message: '本地复练记录读取失败，已改用临时记录'
+      });
       if (!practiceStoreWarned) {
         practiceStoreWarned = true;
-        showToast('复练记录读取失败，已改用临时记录（不影响本次面试）。');
+        showToast(removable
+          ? '本地复练记录已损坏，已重置该缓存（不影响本次面试）。'
+          : '浏览器本地存储不可用（可能是隐私模式），复练记录仅保存在当前页面。');
       }
       return { version: 1, sessions: [] };
     }
@@ -7164,9 +7324,18 @@
       window.localStorage.setItem(PRACTICE_STORE_KEY, JSON.stringify({ version: 1, sessions: result }));
       return true;
     } catch (err) {
+      var quota = err && (err.name === 'QuotaExceededError' || err.code === 22 ||
+        err.code === 1014 || err.name === 'NS_ERROR_DOM_QUOTA_REACHED');
+      recordDiagnostic('practice-store-write', {
+        path: PRACTICE_STORE_KEY,
+        code: quota ? 'QUOTA_EXCEEDED' : ((err && err.name) || 'WRITE_FAILED'),
+        message: quota ? '本地存储空间不足' : '本地存储不可用'
+      });
       if (!practiceStoreWarned) {
         practiceStoreWarned = true;
-        showToast('复练记录保存失败（浏览器存储不可用）。');
+        showToast(quota
+          ? '浏览器本地存储空间不足，复练记录未保存；继续答题时会再次尝试。'
+          : '复练记录保存失败（浏览器存储不可用，可能是隐私模式），本次面试仍可继续。');
       }
       return false;
     }
@@ -10073,6 +10242,14 @@
     var skipFollowUpBtn = el('btn-skip-followup');
     if (skipFollowUpBtn) {
       skipFollowUpBtn.addEventListener('click', skipFollowUp);
+    }
+    var retryBtn = el('btn-retry');
+    if (retryBtn) {
+      retryBtn.addEventListener('click', retryLastAction);
+    }
+    var retryDismissBtn = el('btn-retry-dismiss');
+    if (retryDismissBtn) {
+      retryDismissBtn.addEventListener('click', clearRetry);
     }
     // 输入变化时同步“未提交 / 已输入”等提示与主按钮状态
     el('answer-input').addEventListener('input', function () {
