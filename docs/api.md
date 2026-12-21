@@ -64,10 +64,9 @@
   "job": "java",
   "questions": [
     {
-      "job": "java",
+      "id": "java-005",
       "question": "说说 HashMap 的底层实现原理？",
-      "point": "集合 / 数据结构",
-      "reference": "HashMap 基于数组加链表实现……"
+      "point": "集合 / 数据结构"
     }
   ]
 }
@@ -77,9 +76,9 @@
 
 | 字段 | 含义 |
 |---|---|
+| `id` | 题库稳定 ID（例如 `java-005`），用于两次练习按题精确对齐 |
 | `question` | 面试题目（显示在题目区） |
 | `point` | 考点（可显示为标签） |
-| `reference` | 参考要点（评分依据，前端一般不直接展示给考生） |
 
 ---
 
@@ -128,8 +127,8 @@
 {
   "job": "java",
   "answers": [
-    { "q": "说说 HashMap 的底层实现原理？", "a": "基于数组加链表，通过 hash 计算下标" },
-    { "q": "ArrayList 和 LinkedList 的区别？", "a": "一个数组一个链表" }
+    { "q": "说说 HashMap 的底层实现原理？", "a": "基于数组加链表，通过 hash 计算下标", "questionId": "java-005" },
+    { "q": "ArrayList 和 LinkedList 的区别？", "a": "一个数组一个链表", "questionId": "java-006", "answerStatus": "answered" }
   ]
 }
 ```
@@ -138,6 +137,8 @@
 |---|---|
 | `job` | 岗位，只允许 `java` / `web`（忽略大小写与首尾空格；缺省按 `java`） |
 | `answers` | 回答数组，每项 `q`=题目原文，`a`=学生回答；**不能为空**，且至少一条回答非空白 |
+| `answers[].questionId` | 可选。题库稳定 ID；新前端建议随题目一起传，后端会校验 ID 与题干一致。旧前端不传时，后端按题库题干精确匹配补齐 |
+| `answers[].answerStatus` | 可选。当前仅 `skipped` 表示用户主动跳过；其他情况由后端按答案文本判定：有文本为 `answered`，空文本为 `unanswered`。C 接入跳过状态后传此字段 |
 
 **参数校验（2026-12-20 起）**：以下情况返回 HTTP 400，响应体 `{ "error": "...", "code": 400 }`，不落报告、不调用模型：
 - `answers` 为 `null` 或空数组：`answers 不能为空，至少要有一道题的作答。`
@@ -168,7 +169,11 @@
       "knowledge": "HashMap 基于数组加链表实现……",
       "score": 76,
       "dimension": "technical",
-      "scoreSource": "model"
+      "scoreSource": "model",
+      "questionId": "java-005",
+      "answerStatus": "answered",
+      "scoreStatus": "demo",
+      "maxScore": 100
     }
   ],
   "mode": "demo",
@@ -188,6 +193,10 @@
 | `evidence[].score` | 单题得分（整数或 null；正常 real/demo 口径为 0-100，fallback 口径封顶 50） | 模型未提供时按 verdict 规则兜底（pass=85、partial=60、fail=0、unknown=null）；报告页按评分模式显示对应满分 |
 | `evidence[].dimension` | 主归属维度：`technical` / `depth` / `logic` / `match` | 按题目主要考察点归属一个维度，用于统计参与题数和逐题均分 |
 | `evidence[].scoreSource` | `model` 或 `rule` | 标明逐题分数来自模型还是后端规则兜底 |
+| `evidence[].questionId` | 题库稳定 ID，例如 `java-005` | 前后两次练习按同一道题精确对齐；仅当题干能在题库精确匹配时提供，匹配不到为 `null` |
+| `evidence[].answerStatus` | `answered` / `unanswered` / `skipped` | 区分已答、空白未答和用户主动跳过；旧请求按答案文本判断，只有前端明确传 `skipped` 才标主动跳过 |
+| `evidence[].scoreStatus` | `real` / `demo` / `fallback` | 标明本条 evidence 所属报告的评分模式；未知模式不会伪装成以上任一状态 |
+| `evidence[].maxScore` | 整数，real/demo 为 100，fallback 为 50 | 展示得分/满分，并识别不同分制；real/demo 与 fallback 不能直接相减比较 |
 | `mode` | `demo`、`real` 或 `fallback` | 当前是演示模式、真实 AI 评分或本地规则兜底 |
 | `reportFile` | 落盘文件名 | 后端已把这份报告存到 `data/reports/`，前端一般不用管 |
 | `fallbackReason` | fallback 原因对象，仅 `mode=fallback` 时返回 | `type` 区分 `model_output_invalid`（模型已返回但格式校验失败）、`ai_call_failed`（模型调用失败）、`report_processing_failed`（模型返回并通过校验，但报告后续处理失败）；`message` 为最后一次失败的简要原因。旧报告可能没有此字段 |
@@ -209,7 +218,7 @@
 > `evidence` 字段就是"评分可追溯"创新点的落地：报告里引用学生原话片段、给出扣分理由、
 > 显示命中的知识库条目，并补充逐题分数与主归属维度。报告页逐题明细同时显示满分：`real/demo` 按 100 分口径，`fallback` 按 50 分规则参考口径；旧报告未标注评分模式时不猜测满分。
 > **注意：现有四维总分仍由模型对整场面试整体评价，逐题分数不参与总分合成；当前没有题目权重、维度权重和明确的总分合成公式，因此不计算单题对四维总分的贡献，也不得把逐题分数相加后宣称等于四维总分。**
-> 旧报告可能没有 `score`、`dimension`、`scoreSource`，前端应按无数据降级展示，不要自行推算。
+> 旧报告可能没有 `questionId`、`answerStatus`、`scoreStatus`、`maxScore`、`score`、`dimension`、`scoreSource`。后端不会伪造历史字段；前端应显示“未记录/待确认”，不要仅凭题干猜测稳定 ID，也不要把不同 `scoreStatus` 或不同满分口径的原始分数直接相减。
 
 ---
 
