@@ -1,0 +1,42 @@
+{
+  "scores" : {
+    "technical" : 75,
+    "depth" : 40,
+    "logic" : 50,
+    "match" : 50
+  },
+  "highlights" : [ "候选人正确描述了盒模型的组成和两种盒模型的区别，并提到了 box-sizing 属性的使用。对 BFC 的定义和触发条件也有正确的理解，并提到了其解决的问题。" ],
+  "weaknesses" : [ "对盒模型中 width 的计算方式描述不够详细，例如标准盒模型中 width 的计算公式没有提及。对于 BFC 的触发条件，没有提到 display: flow-root。对于 BFC 解决的问题，没有详细说明如何解决 margin 重叠和外边距塌陷。" ],
+  "suggestions" : [ "建议更详细地解释盒模型中 width 的计算方式，包括 padding 和 border 的计算。对于 BFC 的触发条件，可以补充 display: flow-root 的说明。对于 BFC 解决的问题，可以具体说明如何通过 BFC 防止 margin 重叠和外边距塌陷。" ],
+  "mode" : "real",
+  "evidence" : [ {
+    "questionIndex" : 1,
+    "question" : "说说 CSS 盒模型，标准盒模型和 IE 盒模型有什么区别？",
+    "quote" : "盒模型包括 content、padding、border、margin 四部分。标准盒模型 content-box 的 width 只包含内容区，IE 盒模型 border-box 的 width 包含内容、内边距和边框。可以用 box-sizing 属性切换，实际开发常用 border-box。",
+    "verdict" : "pass",
+    "score" : 80,
+    "dimension" : "technical",
+    "reason" : "正确描述了盒模型的组成部分和两种盒模型的区别，以及 box-sizing 属性的作用。",
+    "weakPoint" : "无",
+    "knowledge" : "k-web-007 CSS 盒模型",
+    "suggestion" : "无",
+    "scoreSource" : "model",
+    "source" : "model",
+    "referenceAnswer" : "盒模型由内容 content、内边距 padding、边框 border、外边距 margin 四部分组成。标准盒模型 content-box 的 width 只包含内容区，加上内边距和边框后实际占位更大；IE 盒模型 border-box 的 width 包含内容、内边距和边框。用 box-sizing 可以切换，页面布局通常全局设置 border-box 更方便计算，也不容易把元素撑破。"
+  }, {
+    "questionIndex" : 2,
+    "question" : "什么是 BFC？它能解决哪些问题？",
+    "quote" : "BFC 是块级格式化上下文，是一块独立的渲染区域。可以通过 overflow 非 visible、float 非 none、display 为 inline-block 或 flex 等方式触发。它能解决外边距塌陷、清除浮动带来的影响、防止元素被浮动元素覆盖。",
+    "verdict" : "pass",
+    "score" : 80,
+    "dimension" : "technical",
+    "reason" : "回答准确，覆盖主要考点，没有事实错误。",
+    "weakPoint" : "无",
+    "knowledge" : "k-web-008 BFC 块级格式化上下文",
+    "suggestion" : "无",
+    "scoreSource" : "model",
+    "source" : "model",
+    "referenceAnswer" : "BFC 是块级格式化上下文，可以理解为一个独立的渲染区域，内部元素的布局不影响外部。触发方式有根元素、float 浮动、position 为 absolute 或 fixed、overflow 不为 visible 如 hidden、display 为 inline-block、flex、grid、table-cell 等。常见用途是清除浮动、解决 margin 重叠和外边距塌陷、防止元素被浮动元素覆盖、实现两栏自适应布局。"
+  } ],
+  "job" : "web"
+}

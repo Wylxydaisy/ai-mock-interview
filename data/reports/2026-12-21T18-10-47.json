@@ -1,0 +1,42 @@
+{
+  "scores" : {
+    "technical" : 90,
+    "depth" : 80,
+    "logic" : 80,
+    "match" : 80
+  },
+  "highlights" : [ "对跨域和CORS的描述准确，涵盖了预检请求、响应头设置等关键点。", "对Promise和async/await的使用方法解释清晰，并提到了Promise.all和Promise.allSettled等高级用法。", "逻辑清晰，先给出结论再展开，条理分明。" ],
+  "weaknesses" : [ "没有提到JSONP、开发环境代理、Nginx反向代理等其他解决方案，略显不足。" ],
+  "suggestions" : [ "可以进一步扩展对其他跨域解决方案的讨论，如JSONP、代理等，以展示更全面的了解。" ],
+  "mode" : "real",
+  "evidence" : [ {
+    "questionIndex" : 1,
+    "question" : "什么是跨域？CORS 是怎么解决的？",
+    "quote" : "跨域是浏览器同源策略限制下，协议、域名、端口任一不同就不能直接请求资源。CORS 是服务端在响应头加 Access-Control-Allow-Origin 等字段，声明允许哪些源访问，浏览器据此放行。简单请求直接发，复杂请求会先发 OPTIONS 预检请求，服务端同意后才发真实请求。",
+    "verdict" : "partial",
+    "score" : 80,
+    "dimension" : "technical",
+    "reason" : "回答准确描述了跨域和CORS的基本概念，但未提及携带cookie时的设置和Origin不能写星号等细节。",
+    "weakPoint" : "CORS细节处理",
+    "knowledge" : "k-web-013 跨域与 CORS",
+    "suggestion" : "补充CORS携带cookie时的设置细节和Origin不能写星号的要求。",
+    "scoreSource" : "model",
+    "source" : "model",
+    "referenceAnswer" : "同源策略要求协议、域名、端口三者完全一致，否则就是跨域，浏览器会拦截前端读取响应。CORS 靠服务端返回 Access-Control-Allow-Origin 等响应头放行，非简单请求会先发 OPTIONS 预检请求。携带 cookie 时前端要设置 withCredentials，服务端要返回 Access-Control-Allow-Credentials，而且 Origin 不能写星号。其他方案还有 JSONP、开发环境代理、Nginx 反向代理。"
+  }, {
+    "questionIndex" : 2,
+    "question" : "Promise 和 async/await 怎么用？异步错误怎么处理？",
+    "quote" : "Promise 用 then 链式处理异步，catch 捕获错误。async/await 是语法糖，用同步写法写异步，await 等待 Promise 完成，配合 try catch 捕获异常更直观。多个并发请求可以用 Promise.all，其中任何一个 reject 会整体失败，需要单独处理时用 Promise.allSettled。",
+    "verdict" : "pass",
+    "score" : 80,
+    "dimension" : "technical",
+    "reason" : "正确描述了 Promise 和 async/await 的使用方法，包括错误处理和并发请求的处理。",
+    "weakPoint" : "无",
+    "knowledge" : "k-web-005 Promise 与 async/await",
+    "suggestion" : "无",
+    "scoreSource" : "model",
+    "source" : "model",
+    "referenceAnswer" : "Promise 有三种状态 pending、fulfilled、rejected，状态一旦改变不可逆，用 then 处理成功、catch 捕获失败、finally 收尾。Promise.all 等所有成功，Promise.race 取最先完成，Promise.allSettled 拿到全部结果。async 函数返回 Promise，await 等待结果，用 try catch 捕获 reject，能避免回调地狱，代码更像同步写法。多个互不依赖的请求用 Promise.all 并发执行，比串行 await 快很多。"
+  } ],
+  "job" : "web"
+}
