@@ -302,7 +302,8 @@ const report = await post('/api/report', {
   answers: [{ q: firstQ.question, a: '学生的回答', questionId: firstQ.id }]
 });
 const labels = { technical:'技术正确性', depth:'知识深度', logic:'表达逻辑', match:'岗位匹配度' };
-console.log(report.scores, report.evidence, report.reportFile);\n// 用户主动跳过某题时，在该题的 answer 对象中传 answerStatus: 'skipped'。
+console.log(report.scores, report.evidence, report.reportFile);
+// 用户主动跳过某题时，在该题的 answer 对象中传 answerStatus: 'skipped'。
 ```
 
 ## 本地联调注意
