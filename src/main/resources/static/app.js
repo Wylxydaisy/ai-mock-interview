@@ -4027,17 +4027,164 @@
     return strong;
   }
 
-  /**
-   * 复练前后对比：仅使用原证据与本次报告逐题证据。
-   * 报告没有逐题分数，因此不展示分数变化，只对比结论 / 理由 / 命中知识。
-   */
-  function evidenceScoreValue(item) {
-    if (!item) {
-      return null;
+  /** 报告 evidence 的稳定题目 ID：只有后端明确提供时才用，前端不生成 */
+  function evidenceStableId(item) {
+    return asText(item && (item.questionId || item.question_id || item.id || item.code), '').trim();
+  }
+
+  /** 题干二元组相似度（0~1），用于模糊匹配时给出可解释的置信度 */
+  function questionSimilarity(a, b) {
+    if (!a || !b) {
+      return 0;
     }
-    var raw = item.score !== undefined ? item.score : item.points;
-    var n = Number(raw);
-    return isFinite(n) ? n : null;
+    var setA = Object.create(null);
+    var setB = Object.create(null);
+    var i;
+    for (i = 0; i < a.length - 1; i++) {
+      setA[a.substr(i, 2)] = true;
+    }
+    for (i = 0; i < b.length - 1; i++) {
+      setB[b.substr(i, 2)] = true;
+    }
+    var keysA = Object.keys(setA);
+    var keysB = Object.keys(setB);
+    if (!keysA.length || !keysB.length) {
+      return 0;
+    }
+    var shared = keysA.filter(function (key) { return setB[key]; }).length;
+    return shared / Math.max(keysA.length, keysB.length);
+  }
+
+  /**
+   * 在一组 evidence 中查找目标题目。
+   * 返回 { state: 'exact'|'fuzzy'|'none', item, by }：
+   * 优先级：稳定 ID → 归一化题干完全相等 → 包含关系 / 高相似度（标记 fuzzy）。
+   */
+  function findEvidenceForQuestion(evidence, questionText, stableId) {
+    var list = Array.isArray(evidence) ? evidence.filter(function (item) {
+      return item && typeof item === 'object';
+    }) : [];
+    var targetId = asText(stableId, '').trim();
+    if (targetId) {
+      var byId = list.filter(function (item) { return evidenceStableId(item) === targetId; })[0];
+      if (byId) {
+        return { state: 'exact', item: byId, by: 'id' };
+      }
+    }
+    var target = normalizeMatchText(questionText);
+    if (!target) {
+      return { state: 'none', item: null, by: '' };
+    }
+    var exact = list.filter(function (item) {
+      return normalizeMatchText(item.question) === target;
+    })[0];
+    if (exact) {
+      return { state: 'exact', item: exact, by: 'text' };
+    }
+
+    var fuzzy = null;
+    list.forEach(function (item) {
+      var q = normalizeMatchText(item.question);
+      if (!q) {
+        return;
+      }
+      var shortSide = Math.min(q.length, target.length);
+      var longSide = Math.max(q.length, target.length) || 1;
+      var contains = shortSide >= 5 && (q.indexOf(target) >= 0 || target.indexOf(q) >= 0);
+      var ratio = contains ? shortSide / longSide : 0;
+      var similarity = questionSimilarity(q, target);
+      var confidence = Math.max(ratio, similarity);
+      if (confidence >= 0.8 && (!fuzzy || confidence > fuzzy.score)) {
+        fuzzy = { state: 'fuzzy', item: item, by: contains ? 'contains' : 'similarity', score: confidence };
+      }
+    });
+    if (fuzzy) {
+      return fuzzy;
+    }
+    return { state: 'none', item: null, by: '' };
+  }
+
+  /** 新报告 evidence 与本次复练题目匹配：优先稳定 ID，其次归一化题干，最后模糊匹配 */
+  function matchPracticeEvidence(evidence, targetTexts, targetIds) {
+    var list = Array.isArray(evidence) ? evidence.filter(function (item) {
+      return item && typeof item === 'object';
+    }) : [];
+    var idSet = Object.create(null);
+    (targetIds || []).forEach(function (id) {
+      var text = asText(id, '').trim();
+      if (text) {
+        idSet[text] = true;
+      }
+    });
+    var normTargets = (targetTexts || []).map(function (text) {
+      return normalizeMatchText(text);
+    }).filter(Boolean);
+
+    var best = null;
+    list.forEach(function (item) {
+      var id = evidenceStableId(item);
+      if (id && idSet[id]) {
+        best = { state: 'exact', item: item, by: 'id' };
+        return;
+      }
+      if (best && best.state === 'exact' && best.by === 'id') {
+        return;
+      }
+      var q = normalizeMatchText(item.question);
+      if (!q) {
+        return;
+      }
+      if (normTargets.some(function (target) { return target === q; })) {
+        best = { state: 'exact', item: item, by: 'text' };
+        return;
+      }
+      if (best && best.state === 'exact') {
+        return;
+      }
+      var confidence = 0;
+      normTargets.forEach(function (target) {
+        var shortSide = Math.min(q.length, target.length);
+        var longSide = Math.max(q.length, target.length) || 1;
+        // 题干较短时只做相等匹配，避免“事件循环”误配到所有相关题
+        if (shortSide >= 5 && (q.indexOf(target) >= 0 || target.indexOf(q) >= 0)) {
+          confidence = Math.max(confidence, shortSide / longSide);
+        }
+        confidence = Math.max(confidence, questionSimilarity(q, target));
+      });
+      if (confidence >= 0.8 && (!best || best.state !== 'exact')) {
+        best = { state: 'fuzzy', item: item, by: 'similarity', score: confidence };
+      }
+    });
+    return best;
+  }
+
+  /** 逐题分数文案：只有有效数字分才显示数字，未评分不按 0 分处理 */
+  function practiceScoreText(item) {
+    if (!item) {
+      return '无记录';
+    }
+    var qState = questionScoreState(item);
+    if (qState === 'scored') {
+      return item.score + ' 分';
+    }
+    if (qState === 'unscored') {
+      return '未评分（未计入评分）';
+    }
+    return '无有效分数';
+  }
+
+  /** 原报告整场四维分（仅在原报告缺逐题数据时用于对照，不冒充逐题分） */
+  function practiceOverallScoreText(scores) {
+    if (!scores || typeof scores !== 'object') {
+      return '';
+    }
+    var parts = [];
+    DIMENSIONS.forEach(function (dim) {
+      if (isScoreValue(scores[dim[0]])) {
+        parts.push(dim[1] + ' ' + Math.round(Number(scores[dim[0]])));
+      }
+    });
+    return parts.length ? parts.join(' · ') : '';
   }
 
   function practiceAnswerStateText(item) {
@@ -4049,8 +4196,9 @@
       return '未作答';
     }
     if (state === 'answered') {
-      var verdict = verdictTextOf(item.verdict);
-      return verdict ? '已作答（' + verdict + '）' : '已作答（结论未标注）';
+      var v = asText(item.verdict, '').trim().toLowerCase();
+      var label = v === 'pass' ? '回答正确' : (v === 'partial' ? '部分正确' : (v === 'fail' ? '答错' : ''));
+      return label ? '已作答（' + label + '）' : '已作答（结论未标注）';
     }
     return '未记录';
   }
@@ -4070,14 +4218,16 @@
     state.practiceSourceQuestion = asText(session.sourceEvidenceQuestion, '');
     state.practiceSourceReportId = asText(session.sourceReportId, '');
     state.practicePointTotal = Array.isArray(session.selectedQuestions) ? session.selectedQuestions.length : 0;
-    state.practiceEvidence = session.sourceEvidenceQuestion ? {
-      reportFile: state.practiceSourceReportId,
-      weakPoint: state.practiceSourceWeakPoint,
-      question: state.practiceSourceQuestion,
-      verdict: '',
-      reason: '',
-      knowledge: ''
-    } : null;
+    state.practiceEvidence = (session.sourceEvidence && typeof session.sourceEvidence === 'object')
+      ? session.sourceEvidence
+      : (session.sourceEvidenceQuestion ? {
+        reportFile: state.practiceSourceReportId,
+        weakPoint: state.practiceSourceWeakPoint,
+        question: state.practiceSourceQuestion,
+        verdict: '',
+        reason: '',
+        knowledge: ''
+      } : null);
     state.practiceSession = session;
     state.practiceSessionId = session.sessionId || '';
   }
@@ -4175,183 +4325,358 @@
     return row;
   }
 
+  /**
+   * 复练前后对比：
+   * - 复练前：优先重新读取原报告（/api/reports/{file}）及其逐题 evidence；
+   * - 复练后：使用当前报告 evidence，按“稳定 ID → 归一化题干 → 模糊匹配”顺序匹配；
+   * - 匹配不到或报告缺逐题数据时只做明确提示，不伪造题目、分数、状态或理由。
+   */
   function practiceCompareSection(report) {
     if (state.practiceKind !== 'growth') {
       return null;
     }
-    var source = state.practiceEvidence;
+    var session = state.practiceSession || null;
+    var source = state.practiceEvidence || null;
     var evidence = (Array.isArray(report.evidence) ? report.evidence : [])
       .filter(function (item) { return item && typeof item === 'object'; });
-    if (!source && !evidence.length) {
+    var sourceFile = asText((source && source.reportFile) || state.practiceSourceReportId, '');
+    var sourceQuestionText = asText((source && source.question) || state.practiceSourceQuestion, '');
+    var sourceQuestionId = asText(source && source.questionId, '');
+    if (!source && !sourceQuestionText && !evidence.length && !sourceFile) {
       return null;
     }
 
+    var targetTexts = (state.practiceQuestionTexts || []).map(function (text) {
+      return asText(text, '');
+    }).filter(Boolean);
+    var targetIds = (session && Array.isArray(session.selectedQuestions) ? session.selectedQuestions : [])
+      .map(function (record) { return asText(record && record.questionId, ''); })
+      .filter(Boolean);
+
+    var ctx = {
+      original: null,
+      originalError: '',
+      loading: !!sourceFile,
+      match: { state: 'none', item: null, by: '' },
+      afterMatch: null,
+      matchedList: []
+    };
+
     var section = document.createElement('section');
     section.className = 'panel practice-compare';
-    var compareTitle = state.practiceSourceWeakPoint
-      ? '薄弱点复练前后对比'
-      : (state.practicePoint ? '考点复练前后对比' : '复练前后对比');
-    section.appendChild(panelTitle(compareTitle +
-      (state.practicePoint ? '（' + state.practicePoint + '）' : '')));
+    var body = document.createElement('div');
+    section.appendChild(body);
 
-    var note = document.createElement('p');
-    note.className = 'practice-compare-note';
-    note.textContent = '当前报告未记录逐题分数、维度权重和结构化得分，因此不展示具体分数变化；' +
-      '以下仅对比可识别的作答状态、结论、命中知识和扣分理由。' +
-      (state.practiceSource === 'manual' ? '本次为手动选择考点复练。' : '');
-    section.appendChild(note);
-
-    var targets = (state.practiceQuestionTexts || [])
-      .map(normalizeMatchText)
-      .filter(Boolean);
-    var matched = evidence.filter(function (item) {
-      var q = normalizeMatchText(item.question);
-      if (!q) {
-        return false;
+    function computeMatches() {
+      ctx.afterMatch = sourceQuestionText
+        ? findEvidenceForQuestion(evidence, sourceQuestionText, '')
+        : { state: 'none', item: null, by: '' };
+      if (!ctx.afterMatch || ctx.afterMatch.state === 'none') {
+        ctx.afterMatch = matchPracticeEvidence(evidence, targetTexts, targetIds);
       }
-      return targets.some(function (t) {
-        return q === t || q.indexOf(t) >= 0 || t.indexOf(q) >= 0;
-      });
-    });
-    // 不做兜底：题干无法可靠对应时不生成“复练后题目”关联
-    var unmatched = !matched.length;
-
-    var after = matched[0] || null;
-    var status = unmatched
-      ? { key: 'unknown', text: '无法比较' }
-      : practiceCompareStatus(source, after);
-    var statusBadge = document.createElement('span');
-    statusBadge.className = 'compare-status compare-status--' + status.key;
-    statusBadge.textContent = status.text;
-    section.appendChild(statusBadge);
-
-    var beforeScore = source ? evidenceScoreValue(source) : null;
-    var afterScore = after ? evidenceScoreValue(after) : null;
-    if (beforeScore !== null && afterScore !== null) {
-      var scoreLine = document.createElement('p');
-      scoreLine.className = 'practice-compare-score';
-      scoreLine.textContent = '本题分数：' + beforeScore + ' → ' + afterScore + ' 分。';
-      section.appendChild(scoreLine);
-    }
-
-    var grid = document.createElement('div');
-    grid.className = 'compare-grid practice-compare-grid';
-
-    // 复练前
-    var beforeCol = document.createElement('div');
-    beforeCol.className = 'compare-col';
-    var beforeTitle = document.createElement('h4');
-    beforeTitle.className = 'compare-col-title';
-    beforeTitle.textContent = '复练前';
-    beforeCol.appendChild(beforeTitle);
-
-    if (source) {
-      beforeCol.appendChild(practiceCompareRow('原薄弱方向', asText(source.weakPoint, '（未记录）')));
-      beforeCol.appendChild(practiceCompareRow('原题干/证据', asText(source.question, '（未记录）')));
-      beforeCol.appendChild(practiceCompareRow('原作答状态', practiceAnswerStateText(source)));
-      beforeCol.appendChild(practiceCompareRow('原结论', verdictTextOf(source.verdict) || '（未标注）'));
-      beforeCol.appendChild(practiceCompareRow('原扣分理由', asText(source.reason, '（未记录）')));
-      beforeCol.appendChild(practiceCompareRow('原命中知识', asText(source.knowledge, '（未记录）')));
-      if (source.reportFile) {
-        beforeCol.appendChild(practiceCompareRow('原报告', source.reportFile));
-      }
-    } else {
-      beforeCol.appendChild(stateNode('暂无法自动关联本次复练前记录。'));
-    }
-    grid.appendChild(beforeCol);
-
-    // 复练后
-    var afterCol = document.createElement('div');
-    afterCol.className = 'compare-col';
-    var afterTitle = document.createElement('h4');
-    afterTitle.className = 'compare-col-title';
-    afterTitle.textContent = '复练后';
-    afterCol.appendChild(afterTitle);
-
-    if (matched.length) {
-      matched.slice(0, 3).forEach(function (item) {
-        var card = document.createElement('div');
-        card.className = 'compare-item';
-
-        var head = document.createElement('div');
-        head.className = 'compare-item-head';
-        var q = document.createElement('span');
-        q.className = 'compare-item-q';
-        q.textContent = asText(item.question, '（题干缺失）');
-        head.appendChild(q);
-        var verdict = verdictInfo(item.verdict);
-        if (verdict) {
-          var badge = document.createElement('span');
-          badge.className = 'evidence-verdict evidence-verdict--' + verdict.key;
-          badge.textContent = verdict.text;
-          head.appendChild(badge);
-        } else if (scoreEvidenceState(item) === 'unanswered') {
-          var ua = document.createElement('span');
-          ua.className = 'evidence-verdict evidence-verdict--unanswered';
-          ua.textContent = '未作答';
-          head.appendChild(ua);
+      ctx.matchedList = [];
+      evidence.forEach(function (item) {
+        var hit = matchPracticeEvidence([item], targetTexts, targetIds);
+        if (hit && hit.state !== 'none') {
+          ctx.matchedList.push({ item: item, state: hit.state, by: hit.by, score: hit.score });
         }
-        card.appendChild(head);
-        card.appendChild(practiceCompareRow('复练作答状态', practiceAnswerStateText(item)));
-        card.appendChild(practiceCompareRow('复练理由', asText(item.reason, '（未记录）')));
-        card.appendChild(practiceCompareRow('复练命中知识', asText(item.knowledge, '（未记录）')));
-        var itemStatus = practiceCompareStatus(source, item);
-        card.appendChild(practiceCompareRow('变化状态', itemStatus.text));
-        afterCol.appendChild(card);
       });
-    } else {
-      afterCol.appendChild(stateNode('本次报告未找到可对应的题目证据。'));
-    }
-    grid.appendChild(afterCol);
-    section.appendChild(grid);
-
-    if (unmatched && evidence.length) {
-      var unmatchedNote = document.createElement('p');
-      unmatchedNote.className = 'practice-compare-note';
-      unmatchedNote.textContent = '未找到可可靠对应的复练题目，因此不进行逐题关联；' +
-        '以下仅展示本次报告中可识别的复练结果（非逐题对应）。';
-      section.appendChild(unmatchedNote);
-
-      var summaryList = document.createElement('div');
-      summaryList.className = 'compare-col practice-compare-summary';
-      var summaryTitle = document.createElement('h4');
-      summaryTitle.className = 'compare-col-title';
-      summaryTitle.textContent = '本次报告证据（非逐题对应）';
-      summaryList.appendChild(summaryTitle);
-      evidence.slice(0, 3).forEach(function (item) {
-        var card = document.createElement('div');
-        card.className = 'compare-item';
-        var q = document.createElement('div');
-        q.className = 'compare-item-q';
-        q.textContent = asText(item.question, '（题干缺失）');
-        card.appendChild(q);
-        card.appendChild(practiceCompareRow('作答状态', practiceAnswerStateText(item)));
-        card.appendChild(practiceCompareRow('结论', verdictTextOf(item.verdict) || '（未标注）'));
-        card.appendChild(practiceCompareRow('理由', asText(item.reason, '（未记录）')));
-        card.appendChild(practiceCompareRow('命中知识', asText(item.knowledge, '（未记录）')));
-        summaryList.appendChild(card);
-      });
-      section.appendChild(summaryList);
-    }
-
-    if (source && after && !unmatched) {
-      var beforeQ = normalizeMatchText(source.question);
-      var afterQ = normalizeMatchText(after.question);
-      if (beforeQ && afterQ && beforeQ !== afterQ &&
-          beforeQ.indexOf(afterQ) < 0 && afterQ.indexOf(beforeQ) < 0) {
-        var diffNote = document.createElement('p');
-        diffNote.className = 'practice-compare-note';
-        diffNote.textContent = '同考点不同题：原题干与本次复练题干不同，按考点关联，不代表同一道题。';
-        section.appendChild(diffNote);
+      if (ctx.afterMatch && ctx.afterMatch.state !== 'none' &&
+          !ctx.matchedList.some(function (entry) { return entry.item === ctx.afterMatch.item; })) {
+        ctx.matchedList.unshift({
+          item: ctx.afterMatch.item,
+          state: ctx.afterMatch.state,
+          by: ctx.afterMatch.by,
+          score: ctx.afterMatch.score
+        });
+      }
+      if (ctx.matchedList.length > 3) {
+        ctx.matchedList = ctx.matchedList.slice(0, 3);
       }
     }
 
-    if (!source) {
-      var fallbackNote = document.createElement('p');
-      fallbackNote.className = 'practice-compare-note';
-      fallbackNote.textContent = '暂无法自动关联本次复练前后记录；已保留本次报告的逐题证据，可在下方逐题证据链中查看。';
-      section.appendChild(fallbackNote);
+    function render() {
+      body.textContent = '';
+      var compareTitle = state.practiceSourceWeakPoint
+        ? '薄弱点复练前后对比'
+        : (state.practicePoint ? '考点复练前后对比' : '复练前后对比');
+      body.appendChild(panelTitle(compareTitle +
+        (state.practicePoint ? '（' + state.practicePoint + '）' : '')));
+
+      var originalEvidence = (ctx.original && Array.isArray(ctx.original.evidence) ? ctx.original.evidence : [])
+        .filter(function (item) { return item && typeof item === 'object'; });
+      var beforeItem = ctx.match && ctx.match.state !== 'none' ? ctx.match.item : null;
+      var afterItem = ctx.afterMatch && ctx.afterMatch.state !== 'none' ? ctx.afterMatch.item : null;
+      var beforeQText = normalizeMatchText(beforeItem ? beforeItem.question : sourceQuestionText);
+      var afterQText = normalizeMatchText(afterItem ? afterItem.question : '');
+      var crossQuestion = !!(beforeItem && afterItem && beforeQText && afterQText && beforeQText !== afterQText);
+
+      // 匹配状态：精确 / 模糊待确认 / 未匹配 / 原报告缺逐题 / 新报告缺逐题
+      var matchBadge;
+      if (ctx.loading) {
+        matchBadge = { key: 'unknown', text: '正在读取原报告…' };
+      } else if (!evidence.length) {
+        matchBadge = { key: 'unknown', text: '新报告缺逐题数据' };
+      } else if (sourceFile && !ctx.original) {
+        matchBadge = { key: 'unknown', text: '原报告不可用（仅展示会话记录的薄弱点）' };
+      } else if (sourceFile && !originalEvidence.length) {
+        matchBadge = { key: 'unknown', text: '原报告缺逐题数据' };
+      } else if (beforeItem && ctx.match.state === 'exact' && crossQuestion) {
+        matchBadge = { key: 'weak', text: '原题已精确匹配；复练题为同考点不同题' };
+      } else if (beforeItem && ctx.match.state === 'exact') {
+        matchBadge = { key: 'steady', text: '已精确匹配原题' };
+      } else if (beforeItem && ctx.match.state === 'fuzzy') {
+        matchBadge = { key: 'weak', text: '模糊匹配待确认' };
+      } else {
+        matchBadge = { key: 'unknown', text: '未匹配到原题' };
+      }
+      var statusBadge = document.createElement('span');
+      statusBadge.className = 'compare-status compare-status--' + matchBadge.key;
+      statusBadge.textContent = matchBadge.text;
+      body.appendChild(statusBadge);
+
+      if (beforeItem && afterItem) {
+        var change = practiceCompareStatus(beforeItem, afterItem);
+        var changeBadge = document.createElement('span');
+        changeBadge.className = 'compare-status compare-status--' + change.key + ' practice-match-change';
+        changeBadge.textContent = (crossQuestion ? '同考点变化：' : '变化：') + change.text;
+        body.appendChild(changeBadge);
+      }
+
+      // 逐题分数：只有两侧都是有效数字分，且评分口径与岗位一致时才计算差值
+      var beforeScore = beforeItem && questionScoreState(beforeItem) === 'scored' && isScoreValue(beforeItem.score)
+        ? Math.round(Number(beforeItem.score)) : null;
+      var afterScore = afterItem && questionScoreState(afterItem) === 'scored' && isScoreValue(afterItem.score)
+        ? Math.round(Number(afterItem.score)) : null;
+      var scoreText = '';
+      if (beforeScore !== null && afterScore !== null) {
+        var sameMode = ctx.original
+          ? asText(ctx.original.mode, 'unknown') === asText(report.mode, 'unknown')
+          : false;
+        var sameJob = ctx.original
+          ? asText(ctx.original.job, '') === asText(report.job, '')
+          : false;
+        if (sameMode && sameJob && !crossQuestion) {
+          var diff = afterScore - beforeScore;
+          scoreText = '本题分数：' + beforeScore + ' → ' + afterScore + ' 分，差值 ' +
+            (diff > 0 ? '+' + diff : (diff < 0 ? String(diff) : '0（持平）')) + '。';
+        } else if (sameMode && sameJob) {
+          scoreText = '本题分数：' + beforeScore + ' → ' + afterScore +
+            ' 分（原题与本次复练题不同，不计算差值）。';
+        } else {
+          scoreText = '本题分数：' + beforeScore + ' → ' + afterScore + ' 分（' +
+            (!sameJob ? '岗位不同' : '评分口径不同') + '，不计算差值）。';
+        }
+      } else if (afterScore !== null) {
+        scoreText = '本题分数：原报告无有效逐题分 → ' + afterScore + ' 分（无法计算差值）。';
+      } else if (beforeScore !== null) {
+        scoreText = '本题分数：' + beforeScore + ' 分 → 新报告无有效逐题分（无法计算差值）。';
+      } else if (beforeItem || afterItem) {
+        scoreText = '本题分数：两侧均无有效逐题分，不计算差值。';
+      }
+      if (scoreText) {
+        var scoreLine = document.createElement('p');
+        scoreLine.className = 'practice-compare-score';
+        scoreLine.textContent = scoreText;
+        body.appendChild(scoreLine);
+      }
+
+      var note = document.createElement('p');
+      note.className = 'practice-compare-note';
+      note.textContent = '逐题分数只来自报告实际保存的 score；差值仅在两侧都匹配到题目、分数有效且评分口径与岗位一致时计算。' +
+        (state.practiceSource === 'manual' ? '本次为手动选择考点复练。' : '');
+      body.appendChild(note);
+
+      var grid = document.createElement('div');
+      grid.className = 'compare-grid practice-compare-grid';
+
+      // 复练前
+      var beforeCol = document.createElement('div');
+      beforeCol.className = 'compare-col';
+      var beforeTitle = document.createElement('h4');
+      beforeTitle.className = 'compare-col-title';
+      beforeTitle.textContent = '复练前';
+      beforeCol.appendChild(beforeTitle);
+
+      if (ctx.loading) {
+        beforeCol.appendChild(stateNode('正在读取原报告逐题数据…'));
+      } else if (beforeItem) {
+        beforeCol.appendChild(practiceCompareRow('匹配状态', ctx.match.state === 'fuzzy'
+          ? '模糊匹配待确认（题干相似度 ' + Math.round((ctx.match.score || 0) * 100) + '%）'
+          : '已精确匹配'));
+        beforeCol.appendChild(practiceCompareRow('原题干', asText(beforeItem.question,
+          sourceQuestionText || '（未记录）')));
+        beforeCol.appendChild(practiceCompareRow('原作答状态', practiceAnswerStateText(beforeItem)));
+        beforeCol.appendChild(practiceCompareRow('原作答内容',
+          asText(beforeItem.quote, '') || asText(beforeItem.mainAnswer, '') || '（报告未保存作答原文）'));
+        beforeCol.appendChild(practiceCompareRow('原结论', verdictTextOf(beforeItem.verdict) || '（未标注）'));
+        beforeCol.appendChild(practiceCompareRow('原扣分理由', asText(beforeItem.reason, '（未记录）')));
+        beforeCol.appendChild(practiceCompareRow('原命中知识', asText(beforeItem.knowledge, '（未记录）')));
+        beforeCol.appendChild(practiceCompareRow('原题分数', practiceScoreText(beforeItem)));
+      } else {
+        beforeCol.appendChild(practiceCompareRow('原薄弱方向', asText(state.practiceSourceWeakPoint, '（未记录）')));
+        beforeCol.appendChild(practiceCompareRow('原题干/证据', sourceQuestionText || '（未记录）'));
+        if (ctx.original) {
+          var overall = practiceOverallScoreText(ctx.original.scores);
+          if (overall) {
+            beforeCol.appendChild(practiceCompareRow('原报告整场四维分',
+              overall + '（整场评价，非逐题分）'));
+          }
+        }
+        beforeCol.appendChild(practiceCompareRow('匹配状态', !ctx.original
+          ? '原报告不可用'
+          : (originalEvidence.length ? '未匹配到原题（需人工确认）' : '原报告缺逐题数据')));
+      }
+      if (sourceFile) {
+        beforeCol.appendChild(practiceCompareRow('原报告', sourceFile));
+      }
+      grid.appendChild(beforeCol);
+
+      // 复练后
+      var afterCol = document.createElement('div');
+      afterCol.className = 'compare-col';
+      var afterTitle = document.createElement('h4');
+      afterTitle.className = 'compare-col-title';
+      afterTitle.textContent = '复练后';
+      afterCol.appendChild(afterTitle);
+
+      if (ctx.matchedList.length) {
+        ctx.matchedList.forEach(function (entry) {
+          var item = entry.item;
+          var card = document.createElement('div');
+          card.className = 'compare-item';
+
+          var head = document.createElement('div');
+          head.className = 'compare-item-head';
+          var q = document.createElement('span');
+          q.className = 'compare-item-q';
+          q.textContent = asText(item.question, '（题干缺失）');
+          head.appendChild(q);
+          var verdict = verdictInfo(item.verdict);
+          if (verdict) {
+            var badge = document.createElement('span');
+            badge.className = 'evidence-verdict evidence-verdict--' + verdict.key;
+            badge.textContent = verdict.text;
+            head.appendChild(badge);
+          } else if (scoreEvidenceState(item) === 'unanswered') {
+            var ua = document.createElement('span');
+            ua.className = 'evidence-verdict evidence-verdict--unanswered';
+            ua.textContent = '未作答';
+            head.appendChild(ua);
+          }
+          card.appendChild(head);
+          card.appendChild(practiceCompareRow('匹配状态',
+            entry.state === 'exact' ? '已精确匹配' : '模糊匹配待确认'));
+          card.appendChild(practiceCompareRow('复练作答状态', practiceAnswerStateText(item)));
+          card.appendChild(practiceCompareRow('复练作答内容',
+            asText(item.quote, '') || asText(item.mainAnswer, '') || '（报告未保存作答原文）'));
+          card.appendChild(practiceCompareRow('复练结论', verdictTextOf(item.verdict) || '（未标注）'));
+          card.appendChild(practiceCompareRow('复练理由', asText(item.reason, '（未记录）')));
+          card.appendChild(practiceCompareRow('复练命中知识', asText(item.knowledge, '（未记录）')));
+          card.appendChild(practiceCompareRow('本题分数', practiceScoreText(item)));
+          var cardCross = !!(beforeItem &&
+            normalizeMatchText(beforeItem.question || sourceQuestionText) &&
+            normalizeMatchText(item.question) &&
+            normalizeMatchText(beforeItem.question || sourceQuestionText) !== normalizeMatchText(item.question));
+          card.appendChild(practiceCompareRow(cardCross ? '同考点变化状态' : '变化状态',
+            practiceCompareStatus(beforeItem, item).text));
+          afterCol.appendChild(card);
+        });
+      } else if (!evidence.length) {
+        afterCol.appendChild(stateNode('新报告缺逐题数据。'));
+      } else {
+        afterCol.appendChild(stateNode('新报告中未匹配到复练题目（需人工确认）。'));
+      }
+      grid.appendChild(afterCol);
+      body.appendChild(grid);
+
+      // 未匹配时不伪造关联，只列出本次报告证据（明确标注非逐题对应）
+      if (!ctx.matchedList.length && evidence.length) {
+        var unmatchedNote = document.createElement('p');
+        unmatchedNote.className = 'practice-compare-note';
+        unmatchedNote.textContent = '未匹配到原题，以下仅展示本次报告证据（非逐题对应），请人工核对题干与报告文件。';
+        body.appendChild(unmatchedNote);
+
+        var summaryList = document.createElement('div');
+        summaryList.className = 'compare-col practice-compare-summary';
+        var summaryTitle = document.createElement('h4');
+        summaryTitle.className = 'compare-col-title';
+        summaryTitle.textContent = '本次报告证据（非逐题对应）';
+        summaryList.appendChild(summaryTitle);
+        evidence.slice(0, 3).forEach(function (item) {
+          var card = document.createElement('div');
+          card.className = 'compare-item';
+          var q = document.createElement('div');
+          q.className = 'compare-item-q';
+          q.textContent = asText(item.question, '（题干缺失）');
+          card.appendChild(q);
+          card.appendChild(practiceCompareRow('作答状态', practiceAnswerStateText(item)));
+          card.appendChild(practiceCompareRow('结论', verdictTextOf(item.verdict) || '（未标注）'));
+          card.appendChild(practiceCompareRow('理由', asText(item.reason, '（未记录）')));
+          card.appendChild(practiceCompareRow('命中知识', asText(item.knowledge, '（未记录）')));
+          card.appendChild(practiceCompareRow('本题分数', practiceScoreText(item)));
+          summaryList.appendChild(card);
+        });
+        body.appendChild(summaryList);
+      }
+
+      if (beforeItem && afterItem) {
+        var beforeQ = normalizeMatchText(beforeItem.question || sourceQuestionText);
+        var afterQ = normalizeMatchText(afterItem.question);
+        if (ctx.match.state === 'fuzzy') {
+          var fuzzyNote = document.createElement('p');
+          fuzzyNote.className = 'practice-compare-note';
+          fuzzyNote.textContent = '模糊匹配只按题干相似度关联，需人工确认是否为同一道题；未确认前不把逐题差值当作确定结论。';
+          body.appendChild(fuzzyNote);
+        } else if (beforeQ && afterQ && beforeQ !== afterQ) {
+          var diffNote = document.createElement('p');
+          diffNote.className = 'practice-compare-note';
+          diffNote.textContent = '同考点不同题：原题干与本次复练题干不同，按考点关联，不代表同一道题。';
+          body.appendChild(diffNote);
+        }
+      }
+
+      if (!source && !sourceFile) {
+        var fallbackNote = document.createElement('p');
+        fallbackNote.className = 'practice-compare-note';
+        fallbackNote.textContent = '暂无法自动关联本次复练前记录；已保留本次报告的逐题证据，可在下方逐题证据链中查看。';
+        body.appendChild(fallbackNote);
+      }
     }
+
+    function loadOriginal() {
+      if (!sourceFile) {
+        ctx.loading = false;
+        computeMatches();
+        render();
+        return;
+      }
+      apiFetch(ENDPOINTS.reportFile(sourceFile)).then(function (original) {
+        if (original && typeof original === 'object' && !original.error) {
+          ctx.original = original;
+          var originalEvidence = Array.isArray(original.evidence) ? original.evidence : [];
+          ctx.match = findEvidenceForQuestion(originalEvidence, sourceQuestionText, sourceQuestionId);
+        } else {
+          ctx.originalError = (original && original.error) || '读取失败';
+        }
+        ctx.loading = false;
+        computeMatches();
+        if (body.isConnected) {
+          render();
+        }
+      }).catch(function (err) {
+        ctx.originalError = (err && err.message) || '读取失败';
+        ctx.loading = false;
+        computeMatches();
+        if (body.isConnected) {
+          render();
+        }
+      });
+    }
+
+    computeMatches();
+    render();
+    loadOriginal();
 
     return section;
   }
@@ -5302,11 +5627,15 @@
 
         var evidenceRef = {
           reportFile: asText(r.file, ''),
+          questionId: evidenceStableId(ev),
           weakPoint: ev.weakPoint,
           question: ev.question,
           verdict: asText(ev.verdict, ''),
           reason: asText(ev.reason, ''),
-          knowledge: asText(ev.knowledge, '')
+          knowledge: asText(ev.knowledge, ''),
+          score: isScoreValue(ev.score) ? ev.score : null,
+          quote: asText(ev.quote, ''),
+          mainAnswer: asText(ev.mainAnswer, '')
         };
         if (!pointSources[hit.point]) {
           pointSources[hit.point] = evidenceRef;
@@ -5412,6 +5741,19 @@
       sourceReportCreatedAt: sourceTime ? sourceTime.toISOString() : null,
       sourceWeakPoint: asText(opts.weakPoint, '') || (source ? asText(source.weakPoint, '') : ''),
       sourceEvidenceQuestion: source ? asText(source.question, '') : '',
+      // 会话内保留原证据快照，刷新/恢复后仍能展示真实结论、理由与分数（不依赖后端）
+      sourceEvidence: source ? {
+        reportFile: asText(source.reportFile, ''),
+        questionId: asText(source.questionId, ''),
+        weakPoint: asText(source.weakPoint, ''),
+        question: asText(source.question, ''),
+        verdict: asText(source.verdict, ''),
+        reason: asText(source.reason, ''),
+        knowledge: asText(source.knowledge, ''),
+        score: isScoreValue(source.score) ? source.score : null,
+        quote: asText(source.quote, ''),
+        mainAnswer: asText(source.mainAnswer, '')
+      } : null,
       sourceDirectionType: asText(opts.directionType, '') ||
         ((source && source.weakPoint) ? 'weakpoint' : 'auto'),
       practicePoint: points.join('、'),
@@ -5727,14 +6069,16 @@
         practiceSource: latest.practiceSource,
         practiceTopic: latest.practiceTopic,
         practiceQuestionTexts: validRecords.map(function (r) { return r.questionText; }),
-        practiceEvidence: latest.sourceEvidenceQuestion ? {
-          reportFile: latest.sourceReportId,
-          weakPoint: latest.sourceWeakPoint,
-          question: latest.sourceEvidenceQuestion,
-          verdict: '',
-          reason: '',
-          knowledge: ''
-        } : null,
+        practiceEvidence: (latest.sourceEvidence && typeof latest.sourceEvidence === 'object')
+          ? latest.sourceEvidence
+          : (latest.sourceEvidenceQuestion ? {
+            reportFile: latest.sourceReportId,
+            weakPoint: latest.sourceWeakPoint,
+            question: latest.sourceEvidenceQuestion,
+            verdict: '',
+            reason: '',
+            knowledge: ''
+          } : null),
         practiceSourceReportId: latest.sourceReportId,
         practiceSourceWeakPoint: latest.sourceWeakPoint,
         practiceSourceQuestion: latest.sourceEvidenceQuestion,
