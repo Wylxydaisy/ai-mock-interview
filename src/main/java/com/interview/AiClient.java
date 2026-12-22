@@ -312,8 +312,30 @@ public class AiClient {
      *          两次失败则走本地规则兜底并标 fallback（绝不伪装成 real）。
      */
     public Map<String, Object> report(String job, List<Map<String, String>> answers, QuestionBank bank) {
+        List<Map<String, String>> scorableAnswers = scorableAnswers(answers);
         if (!config.isDemoMode()) {
-            String prompt = buildReportPrompt(job, answers, bank);
+            // 全部跳过/未作答时没有可评分内容：不调模型，四维记 0，evidence 仍逐题保留原始状态。
+            if (scorableAnswers.isEmpty()) {
+                Map<String, Object> result = new LinkedHashMap<>();
+                Map<String, Integer> scores = new LinkedHashMap<>();
+                scores.put("technical", 0);
+                scores.put("depth", 0);
+                scores.put("logic", 0);
+                scores.put("match", 0);
+                result.put("scores", scores);
+                result.put("highlights", List.of());
+                result.put("weaknesses", List.of());
+                result.put("suggestions", List.of());
+                result.put("mode", "real");
+                generateEvidence(result, job, answers, bank);
+                fillKnowledge(result, job, answers);
+                fillReferenceAnswer(result, job, answers, bank);
+                attachComparisonMetadata(result, job, answers, bank);
+                attachScoreScopeNotice(result, answers);
+                return result;
+            }
+            // 评分材料只送已作答题目；evidence 仍覆盖全部题目，跳过/未作答不进入四维计算。
+            String prompt = buildReportPrompt(job, scorableAnswers, bank);
             String lastFailureType = "ai_call_failed";
             String lastFailureMessage = "AI 调用失败，未获得模型返回";
             for (int attempt = 1; attempt <= 2; attempt++) {
@@ -336,6 +358,7 @@ public class AiClient {
                     log.info("[AI评分] 后端对齐后的 evidence={}", mapper.writeValueAsString(result.get("evidence")));
                     dropPlaceholders(result);
                     flagInjection(result, answers);
+                    attachScoreScopeNotice(result, answers);
                     return result;
                 } catch (Exception e) {
                     int status = (e instanceof ModelCallException mce) ? mce.status() : -1;
@@ -367,10 +390,12 @@ public class AiClient {
             result.put("fallbackReason", fallbackReason);
             capFallbackScores(result); // 规则分封顶 50，避免"AI 评分未成功时规则分反而更高"
             attachComparisonMetadata(result, job, answers, bank);
+            attachScoreScopeNotice(result, answers);
             return result;
         }
         Map<String, Object> result = demoReport(job, answers, bank);
         attachComparisonMetadata(result, job, answers, bank);
+        attachScoreScopeNotice(result, answers);
         return result;
     }
 
@@ -555,7 +580,9 @@ public class AiClient {
             for (int i = 0; i < total; i++) {
                 final int index = i + 1;
                 final Map<String, String> answer = answers.get(i);
-                futures.add(pool.submit(() -> generateOneEvidence(job, index, answer, bank)));
+                futures.add(pool.submit(() -> isScorableAnswer(answer)
+                        ? generateOneEvidence(job, index, answer, bank)
+                        : skippedEvidence(answer)));
             }
             for (int i = 0; i < futures.size(); i++) {
                 Map<String, Object> evidence;
@@ -679,6 +706,28 @@ public class AiClient {
 
     private static String normalizeQuestion(String question) {
         return question == null ? "" : question.replaceAll("\\s+", "").replace("？", "?").toLowerCase(Locale.ROOT);
+    }
+
+    /**
+     * 跳过/未作答的逐题证据：保留本题记录与原始状态，但不向模型要评价、不伪造 0 分。
+     * score 固定为 null，answerStatus 由 attachComparisonMetadata 统一写入。
+     */
+    private Map<String, Object> skippedEvidence(Map<String, String> answer) {
+        String text = cleanAnswer(Objects.toString(answer.get("a"), ""));
+        boolean explicitSkip = "skipped".equalsIgnoreCase(
+                Objects.toString(answer.get("answerStatus"), "").trim());
+        Map<String, Object> evidence = new LinkedHashMap<>();
+        evidence.put("question", Objects.toString(answer.get("q"), ""));
+        evidence.put("quote", text.isBlank() ? "（未作答）"
+                : (text.length() > 40 ? text.substring(0, 40) + "…" : text));
+        evidence.put("verdict", "unanswered");
+        evidence.put("score", null);
+        evidence.put("dimension", inferDimension(Objects.toString(answer.get("q"), "")));
+        evidence.put("reason", explicitSkip ? "本题已跳过，不计入评分" : "回答为空，不计入评分");
+        evidence.put("weakPoint", "未评估");
+        evidence.put("knowledge", "（待回填）");
+        evidence.put("source", "local");
+        return evidence;
     }
 
     private Map<String, Object> localEvidence(Map<String, String> answer, String reason) {
@@ -913,6 +962,11 @@ public class AiClient {
             } else {
                 evidence.put("answerStatus", "unknown");
             }
+            // 跳过/未作答不参与评分，evidence 里不保留伪造的 0 分，但仍保留本题原始记录
+            String answerStatus = Objects.toString(evidence.get("answerStatus"), "");
+            if ("skipped".equals(answerStatus) || "unanswered".equals(answerStatus)) {
+                evidence.put("score", null);
+            }
             evidence.put("scoreStatus", scoreStatus);
             if (maxScore != null) {
                 evidence.put("maxScore", maxScore);
@@ -925,6 +979,60 @@ public class AiClient {
             return "skipped";
         }
         return answer == null || answer.isBlank() ? "unanswered" : "answered";
+    }
+
+    /** 有效评分题：既非主动跳过，也不是空白未作答 */
+    static boolean isScorableAnswer(Map<String, String> answer) {
+        if (answer == null) return false;
+        return "answered".equals(resolveAnswerStatus(
+                answer.get("a"), answer.get("answerStatus")));
+    }
+
+    /** 只保留有效评分题，供评分素材使用（evidence 仍覆盖全部题目） */
+    static List<Map<String, String>> scorableAnswers(List<Map<String, String>> answers) {
+        List<Map<String, String>> scorable = new ArrayList<>();
+        if (answers != null) {
+            for (Map<String, String> a : answers) {
+                if (isScorableAnswer(a)) scorable.add(a);
+            }
+        }
+        return scorable;
+    }
+
+    /**
+     * 报告顶部标注有效评分样本：跳过/未作答不参与四维和均分，但必须显式告知样本数，
+     * 避免“只答会的题刷高分”；跳过比例过半时另加“有效作答样本不足”提示。
+     */
+    @SuppressWarnings("unchecked")
+    static void attachScoreScopeNotice(Map<String, Object> result, List<Map<String, String>> answers) {
+        int total = answers == null ? 0 : answers.size();
+        int skipped = 0;
+        int unanswered = 0;
+        if (answers != null) {
+            for (Map<String, String> a : answers) {
+                String status = resolveAnswerStatus(
+                        a == null ? "" : a.get("a"), a == null ? "" : a.get("answerStatus"));
+                if ("skipped".equals(status)) skipped++;
+                else if ("unanswered".equals(status)) unanswered++;
+            }
+        }
+        int excluded = skipped + unanswered;
+        if (excluded == 0) return;
+
+        int scored = total - excluded;
+        String note = (skipped > 0 ? "本次跳过 " + skipped + " 题" : "")
+                + (skipped > 0 && unanswered > 0 ? "、" : "")
+                + (unanswered > 0 ? "本次未作答 " + unanswered + " 题" : "")
+                + "，评分仅基于已作答的 " + scored + " 题。";
+        // 有效样本过半缺失（或只有 1 题可评分）时，降低分数参考性并明确提示
+        if (scored == 0 || (total >= 2 && excluded * 2 >= total) || scored <= 1) {
+            note += "有效作答样本不足，评分参考性有限。";
+        }
+        result.put("totalQuestionCount", total);
+        result.put("skippedCount", skipped);
+        result.put("unansweredCount", unanswered);
+        result.put("scoredCount", scored);
+        result.put("scoreScopeNote", note);
     }
 
     static String scoreStatusForMode(String mode) {
@@ -1141,7 +1249,7 @@ public class AiClient {
         return s == null ? "" : s.replace("<answer>", "").replace("</answer>", "");
     }
 
-    /** 本地规则评分（演示/兜底共用）：按知识库命中判断内容质量，空白为 0 分 */
+    /** 本地规则评分（演示/兜底共用）：按知识库命中判断内容质量；跳过/未作答不计入均分，evidence 保留原始状态且 score 为 null */
     @SuppressWarnings("unchecked")
     private Map<String, Object> demoReport(String job, List<Map<String, String>> answers, QuestionBank bank) {
         int totalScore = 0;
@@ -1152,14 +1260,18 @@ public class AiClient {
             for (Map<String, String> a : answers) {
                 String q = a.getOrDefault("q", "");
                 String ans = a.getOrDefault("a", "");
-                count++;
+                String answerStatus = resolveAnswerStatus(ans, a.get("answerStatus"));
+                boolean scorable = "answered".equals(answerStatus);
 
                 boolean blank = ans.isBlank();
                 List<Question> hits = blank ? List.of() : bank.retrieve(job, ans, 2);
                 int hitCount = hits.size();
 
-                int score = demoScore(blank, hitCount, ans.length());
-                totalScore += score;
+                int score = scorable ? demoScore(blank, hitCount, ans.length()) : 0;
+                if (scorable) {
+                    count++;
+                    totalScore += score;
+                }
 
                 System.out.println("[检索] 题目《" + q + "》→ 命中知识库 " + hitCount + " 条："
                         + (hits.isEmpty() ? "无" : hits.stream().map(Question::point).toList()));
@@ -1167,11 +1279,17 @@ public class AiClient {
                 Map<String, Object> ev = new LinkedHashMap<>();
                 ev.put("question", q);
                 ev.put("quote", ans.length() > 30 ? ans.substring(0, 30) + "…" : ans);
-                ev.put("verdict", demoVerdict(blank));
-                ev.put("score", score);
-                ev.put("scoreSource", "rule");
+                ev.put("answerStatus", answerStatus);
+                String verdict = (!scorable && "skipped".equals(answerStatus) && !blank)
+                        ? "unanswered" : demoVerdict(blank);
+                ev.put("verdict", verdict);
+                ev.put("score", scorable ? score : null);
+                if (scorable) ev.put("scoreSource", "rule");
                 ev.put("dimension", inferDimension(q));
-                ev.put("reason", blank ? "回答为空" : (hitCount == 0 ? "回答未覆盖核心考点" : "涵盖了部分考点，可进一步深入"));
+                String reason = !scorable
+                        ? ("skipped".equals(answerStatus) ? "本题已跳过，不计入评分" : "回答为空")
+                        : (hitCount == 0 ? "回答未覆盖核心考点" : "涵盖了部分考点，可进一步深入");
+                ev.put("reason", reason);
                 ev.put("weakPoint", hits.isEmpty() ? "相关基础知识" : hits.get(0).point());
                 ev.put("knowledge", hits.isEmpty() ? "（无命中）" : hits.get(0).reference());
                 // 题库标准解释按题干精确匹配，匹配不到就不塞该字段

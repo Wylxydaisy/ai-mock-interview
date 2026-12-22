@@ -4799,6 +4799,14 @@
       unknownNotice.textContent = '本次评估未标明评分来源，请勿作为真实大模型评分引用。';
       head.appendChild(unknownNotice);
     }
+    // 有效评分样本标注：跳过/未作答不参与四维与均分，报告顶部显式告知样本数
+    var scopeNote = asText(report.scoreScopeNote, '').trim();
+    if (scopeNote) {
+      var scopeNotice = document.createElement('p');
+      scopeNotice.className = 'notice notice--fallback';
+      scopeNotice.textContent = scopeNote;
+      head.appendChild(scopeNotice);
+    }
     root.appendChild(head);
 
     // 岗位能力模型（静态展示，仅用于强化岗位差异）
