@@ -173,6 +173,15 @@
         <div class="bar-left">
           <span id="job-badge" class="badge">岗位</span>
           <span id="progress" class="progress"></span>
+          <!-- 可选倒计时：默认不限时，由用户主动开启；只提醒，不自动提交/跳题 -->
+          <div class="timer-control">
+            <label class="timer-label" for="timer-limit">计时</label>
+            <select id="timer-limit" class="timer-select" aria-label="每题答题计时">
+              <option value="0" selected>不限时</option>
+              <option value="180">每题 3 分钟</option>
+              <option value="300">每题 5 分钟</option>
+            </select>
+          </div>
         </div>
         <div class="bar-right">
           <div class="mode-switch" role="group" aria-label="回答模式">
@@ -214,6 +223,8 @@
           <strong id="ip-step" class="ip-step">第 1 / 1 题</strong>
           <span id="ip-point" class="ip-point"></span>
           <span id="ip-state" class="ip-state ip-state--idle" role="status" aria-live="polite">当前题：未作答</span>
+          <span id="timer-display" class="timer-display" role="timer" aria-live="off" hidden></span>
+          <span id="timer-live" class="sr-only" aria-live="polite"></span>
         </div>
         <div id="ip-track" class="interview-progress-track" role="progressbar"
           aria-valuemin="0" aria-valuemax="1" aria-valuenow="0" aria-label="面试进度">
@@ -226,6 +237,12 @@
           <span id="ip-unanswered" class="ip-stat ip-stat--unanswered">未答 0</span>
           <span id="ip-left" class="ip-stat ip-stat--left">预计剩余 0 题</span>
         </div>
+      </div>
+
+      <!-- 倒计时提醒：时间到 / 刷新中断 / 可重新开始，不阻断作答 -->
+      <div id="timer-hint" class="timer-hint" role="status" hidden>
+        <span id="timer-hint-text" class="timer-hint-text"></span>
+        <button id="btn-timer-restart" class="btn btn-ghost btn-sm" type="button" hidden>重新开始本题计时</button>
       </div>
 
       <!-- 题号导航：状态由前端会话实时计算，点击切题复用现有确认流程 -->

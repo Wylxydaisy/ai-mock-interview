@@ -149,6 +149,18 @@
     busyPhase: '',                  // '' | 'answer' | 'followup'：本次请求是首答还是追问，仅影响按钮文案
     followUpSkipped: Object.create(null), // 题号 -> true：本轮的追问被用户主动跳过（仅前端会话状态）
     uncertainIndexes: Object.create(null), // 题号 -> true：提交结果不确定（超时 / 网络 / 5xx），答案尚未确认入库
+    timerLimitSec: 0,               // 0=不限时，180 / 300 = 每题秒数（仅本次面试会话，不伪造剩余时间）
+    timer: {
+      questionIndex: -1,
+      running: false,
+      expired: false,
+      deadlineAt: 0,
+      remainingMs: 0,
+      reason: '',                   // ''|'judging'|'dialog'|'hidden'|'done'|'skipped'|'expired'
+      followUp: false,
+      warned30: false
+    },
+    timerRestorePending: false,     // 刷新恢复：只恢复偏好，不恢复精确剩余时间
     retryContext: null              // 最近一次可重试失败（仅内存，不落盘）
   };
 
@@ -852,7 +864,8 @@
       // 只有“正在等 AI 判断回答 / 追问”才需要刷新后提示确认；
       // 生成报告期间的 busy 不代表某道题提交状态未知，不做成恢复提示。
       wasBusy: !!state.busy && !!state.busyPhase,
-      busyPhase: state.busyPhase || ''
+      busyPhase: state.busyPhase || '',
+      timerLimitSec: timerLimitSec() // 只保存偏好；剩余时间不落盘，刷新后不伪造
     };
   }
 
@@ -1223,6 +1236,13 @@
       state.busy = false;
       state.busyPhase = '';
       state.retryContext = null;
+
+      // 计时：刷新只恢复“不限时 / 3 分钟 / 5 分钟”偏好，剩余秒数交给用户重新开始
+      var restoredLimit = Number(snap.timerLimitSec);
+      state.timerLimitSec = TIMER_LIMIT_OPTIONS.indexOf(restoredLimit) >= 0 ? restoredLimit : 0;
+      state.timerRestorePending = true;
+      timerResetState(state.index);
+      stopTimerTick();
 
       hideResumeNotice();
       clearRetry();
@@ -1920,6 +1940,11 @@
     state.followUpSkipped = Object.create(null);
     state.uncertainIndexes = Object.create(null);
     state.retryContext = null;
+    // 计时偏好只属于单场面试：新面试默认关闭，且不伪造任何剩余时间
+    state.timerLimitSec = 0;
+    timerResetState(-1);
+    stopTimerTick();
+    hideTimerHint();
 
     el('job-badge').textContent = state.jobName;
     el('progress').textContent = preset ? '' : '正在加载题目…';
@@ -2300,6 +2325,7 @@
       speakCurrentQuestion();
     }
     scheduleInterviewSnapshot(); // 切题 / 恢复后同步落盘，刷新能回到同一题
+    onQuestionRendered(); // 新题按当前设置重新计时（恢复时不伪造剩余秒数）
   }
 
   function renderThread() {
@@ -2462,6 +2488,359 @@
     }
 
     renderQuestionNav(); // 题号状态跟随当前答题状态实时刷新
+  }
+
+  /* ===== 可选倒计时：只做节奏提醒，绝不自动提交 / 自动跳题 ===== */
+  var TIMER_LIMIT_OPTIONS = [0, 180, 300];
+  var TIMER_WARN_SEC = 30;
+  var timerTickId = 0;
+  var timerPausedByDialog = false;
+  var timerPausedByHidden = false;
+
+  function timerLimitSec() {
+    var value = Number(state.timerLimitSec);
+    return TIMER_LIMIT_OPTIONS.indexOf(value) >= 0 ? value : 0;
+  }
+
+  function timerCanCount(phase) {
+    // 只有真正可作答的阶段才计时；判断中 / 完成 / 已跳过都不计
+    return phase === 'idle' || phase === 'typing' || phase === 'followup' || phase === 'uncertain';
+  }
+
+  function timerResetState(index) {
+    state.timer = {
+      questionIndex: typeof index === 'number' ? index : -1,
+      running: false,
+      expired: false,
+      deadlineAt: 0,
+      remainingMs: 0,
+      reason: '',
+      followUp: false,
+      warned30: false
+    };
+  }
+
+  function stopTimerTick() {
+    if (timerTickId) {
+      clearInterval(timerTickId);
+      timerTickId = 0;
+    }
+  }
+
+  function scheduleTimerTick() {
+    stopTimerTick();
+    timerTickId = setInterval(timerTick, 250);
+  }
+
+  function formatTimerClock(ms) {
+    var total = Math.max(0, Math.ceil(ms / 1000));
+    var minutes = Math.floor(total / 60);
+    var seconds = total % 60;
+    return (minutes < 10 ? '0' : '') + minutes + ':' + (seconds < 10 ? '0' : '') + seconds;
+  }
+
+  /** 屏幕阅读器只在关键节点播报，避免每秒朗读 */
+  function announceTimer(text) {
+    var live = el('timer-live');
+    if (live) {
+      live.textContent = asText(text, '');
+    }
+  }
+
+  function renderTimer() {
+    var display = el('timer-display');
+    var select = el('timer-limit');
+    var limit = timerLimitSec();
+    if (select && Number(select.value) !== limit) {
+      select.value = String(limit);
+    }
+    if (!display) {
+      return;
+    }
+    if (!limit) {
+      display.hidden = true;
+      display.textContent = '';
+      display.className = 'timer-display';
+      display.removeAttribute('title');
+      return;
+    }
+    var timer = state.timer || {};
+    var prefix = timer.followUp ? '追问 ' : '';
+    var text = '';
+    var className = 'timer-display';
+    if (timer.running) {
+      text = prefix + formatTimerClock(timer.remainingMs);
+      if (timer.remainingMs <= TIMER_WARN_SEC * 1000) {
+        className += ' timer-display--warn';
+      }
+    } else if (timer.expired) {
+      text = '00:00';
+      className += ' timer-display--expired';
+    } else if (timer.reason === 'judging') {
+      text = '等待判断';
+      className += ' timer-display--muted';
+    } else if (timer.reason === 'done') {
+      text = '已完成';
+      className += ' timer-display--muted';
+    } else if (timer.reason === 'skipped') {
+      text = '已跳过';
+      className += ' timer-display--muted';
+    } else if (timer.remainingMs > 0) {
+      text = prefix + formatTimerClock(timer.remainingMs);
+      if (timer.remainingMs <= TIMER_WARN_SEC * 1000) {
+        className += ' timer-display--warn';
+      }
+    } else {
+      text = '--:--';
+      className += ' timer-display--muted';
+    }
+    display.hidden = false;
+    if (display.textContent !== text) {
+      display.textContent = text;
+    }
+    if (display.className !== className) {
+      display.className = className;
+    }
+    display.title = '本题倒计时（前端本地估算，仅作节奏提醒；不会自动提交或跳题）';
+  }
+
+  function startQuestionTimer(options) {
+    var opts = options || {};
+    var limit = timerLimitSec();
+    stopTimerTick();
+    timerPausedByDialog = false;
+    timerResetState(state.index);
+    state.timer.followUp = hasPendingFollowUp();
+    hideTimerHint();
+    if (!limit) {
+      renderTimer();
+      return;
+    }
+    if (!timerCanCount(currentAnswerPhase())) {
+      renderTimer();
+      return;
+    }
+    state.timer.running = true;
+    state.timer.remainingMs = limit * 1000;
+    state.timer.deadlineAt = Date.now() + state.timer.remainingMs;
+    scheduleTimerTick();
+    renderTimer();
+    if (opts.announce) {
+      announceTimer(state.timer.followUp
+        ? '追问单独计时开始，限时 ' + Math.round(limit / 60) + ' 分钟。'
+        : '本题计时开始，限时 ' + Math.round(limit / 60) + ' 分钟。');
+    }
+  }
+
+  function pauseQuestionTimer(reason) {
+    if (!state.timer.running) {
+      return;
+    }
+    state.timer.remainingMs = Math.max(0, state.timer.deadlineAt - Date.now());
+    state.timer.running = false;
+    state.timer.reason = reason || 'paused';
+    stopTimerTick();
+    renderTimer();
+  }
+
+  function resumeQuestionTimer() {
+    if (timerLimitSec() <= 0 || state.timer.running || state.timer.expired) {
+      return;
+    }
+    if (state.timer.remainingMs <= 0 || state.timer.questionIndex !== state.index) {
+      return;
+    }
+    if (!timerCanCount(currentAnswerPhase())) {
+      return;
+    }
+    state.timer.running = true;
+    state.timer.reason = '';
+    state.timer.deadlineAt = Date.now() + state.timer.remainingMs;
+    scheduleTimerTick();
+    renderTimer();
+  }
+
+  function stopQuestionTimer(reason) {
+    stopTimerTick();
+    state.timer.running = false;
+    state.timer.deadlineAt = 0;
+    state.timer.remainingMs = 0;
+    state.timer.reason = reason || 'done';
+    renderTimer();
+  }
+
+  function timerTick() {
+    if (!state.timer.running) {
+      return;
+    }
+    var left = state.timer.deadlineAt - Date.now();
+    if (left <= 0) {
+      state.timer.remainingMs = 0;
+      expireQuestionTimer();
+      return;
+    }
+    state.timer.remainingMs = left;
+    if (!state.timer.warned30 && left <= TIMER_WARN_SEC * 1000) {
+      state.timer.warned30 = true;
+      renderTimer();
+      announceTimer('剩余不足 30 秒，请抓紧作答；时间到后不会自动提交。');
+      return;
+    }
+    renderTimer();
+  }
+
+  /** 时间到：只提示，不提交、不清空、不跳题 */
+  function expireQuestionTimer() {
+    stopTimerTick();
+    state.timer.running = false;
+    state.timer.deadlineAt = 0;
+    state.timer.expired = true;
+    state.timer.reason = 'expired';
+    renderTimer();
+    showTimerHint('时间到，可提交答案或继续作答；不会自动提交或跳题。', true);
+    announceTimer('时间到，可提交答案或继续作答。');
+  }
+
+  function showTimerHint(text, showRestart) {
+    var hint = el('timer-hint');
+    var textNode = el('timer-hint-text');
+    var restartBtn = el('btn-timer-restart');
+    if (!hint || !textNode) {
+      return;
+    }
+    textNode.textContent = asText(text, '');
+    if (restartBtn) {
+      restartBtn.hidden = !showRestart;
+    }
+    hint.hidden = false;
+  }
+
+  function hideTimerHint() {
+    var hint = el('timer-hint');
+    if (hint) {
+      hint.hidden = true;
+    }
+  }
+
+  /** 每次渲染题目后：新题重新计时；刷新恢复时只提示可重新开始，不伪造剩余时间 */
+  function onQuestionRendered() {
+    stopTimerTick();
+    hideTimerHint();
+    if (state.timerRestorePending) {
+      state.timerRestorePending = false;
+      timerResetState(state.index);
+      var restoredPhase = currentAnswerPhase();
+      if (timerLimitSec() > 0 && timerCanCount(restoredPhase)) {
+        renderTimer();
+        showTimerHint('计时已中断（刷新只恢复偏好，不恢复剩余秒数），可重新开始当前题计时。', true);
+        announceTimer('计时已中断，可重新开始当前题计时。');
+      } else {
+        if (timerLimitSec() > 0) {
+          // 已完成 / 已跳过的题目没有可计时的作答阶段，直接显示对应状态
+          state.timer.reason = restoredPhase === 'skipped' ? 'skipped' : 'done';
+        }
+        renderTimer();
+      }
+      return;
+    }
+    if (timerLimitSec() <= 0) {
+      timerResetState(state.index);
+      renderTimer();
+      return;
+    }
+    var phase = currentAnswerPhase();
+    if (!timerCanCount(phase)) {
+      timerResetState(state.index);
+      state.timer.reason = phase === 'skipped' ? 'skipped' : (phase === 'done' ? 'done' : 'judging');
+      renderTimer();
+      return;
+    }
+    startQuestionTimer();
+  }
+
+  /** 提交结束（成功 / 失败）后：追问重新计时，完成/跳过停表，失败恢复剩余时间 */
+  function syncTimerAfterSubmit() {
+    if (timerLimitSec() <= 0) {
+      renderTimer();
+      return;
+    }
+    var phase = currentAnswerPhase();
+    if (phase === 'followup') {
+      // 追问单独计时：每收到一条新追问都重新获得完整时长
+      startQuestionTimer({ announce: true });
+      return;
+    }
+    if (phase === 'done') {
+      stopQuestionTimer('done');
+      return;
+    }
+    if (phase === 'skipped') {
+      stopQuestionTimer('skipped');
+      return;
+    }
+    // 提交失败 / 结果不确定：沿用暂停时的剩余时间继续提醒，不覆盖错误提示
+    resumeQuestionTimer();
+    if (!state.timer.running) {
+      renderTimer();
+    }
+  }
+
+  function syncTimerAfterSkip() {
+    var phase = currentAnswerPhase();
+    if (phase === 'done' || phase === 'skipped') {
+      stopQuestionTimer(phase === 'skipped' ? 'skipped' : 'done');
+      hideTimerHint();
+      return;
+    }
+    renderTimer();
+  }
+
+  function setTimerLimit(value) {
+    var next = Number(value);
+    if (TIMER_LIMIT_OPTIONS.indexOf(next) < 0) {
+      next = 0;
+    }
+    state.timerLimitSec = next;
+    var select = el('timer-limit');
+    if (select && Number(select.value) !== next) {
+      select.value = String(next);
+    }
+    scheduleInterviewSnapshot(0); // 只保存偏好，不保存剩余时间
+    if (!next) {
+      stopTimerTick();
+      timerResetState(state.index);
+      hideTimerHint();
+      renderTimer();
+      showToast('已关闭倒计时（不限时）。');
+      return;
+    }
+    if (timerCanCount(currentAnswerPhase())) {
+      startQuestionTimer({ announce: true });
+      showToast('已开启每题 ' + Math.round(next / 60) + ' 分钟，当前题已重新计时。');
+    } else {
+      timerResetState(state.index);
+      state.timer.reason = 'done';
+      renderTimer();
+      showToast('已设置为每题 ' + Math.round(next / 60) + ' 分钟，将在下一题开始计时。');
+    }
+  }
+
+  function pauseTimerForDialog() {
+    if (state.timer.running) {
+      timerPausedByDialog = true;
+      pauseQuestionTimer('dialog');
+    }
+  }
+
+  function resumeTimerAfterDialog() {
+    if (!timerPausedByDialog) {
+      return;
+    }
+    timerPausedByDialog = false;
+    if (state.timer.reason !== 'dialog' || state.timer.expired) {
+      return;
+    }
+    resumeQuestionTimer();
   }
 
   /**
@@ -2812,8 +3191,9 @@
     // 先展示“待确认”的用户气泡：失败时保留，重试时就地复用，成功后再确认，避免重复插入
     showPendingUserAnswer(questionIndex, answer);
 
-    // 关键：请求返回前不写 answers / mainAnswers，也不清空输入与草稿。
+    // 请求返回前不写 answers / mainAnswers，也不清空输入与草稿。
     // 只有 /api/chat 明确成功后才视为“已提交”；失败则保留输入并标记“结果不确定”。
+    pauseQuestionTimer('judging'); // 等待 AI 判断期间不计入普通作答时间
     state.busyPhase = replyingToFollowUp ? 'followup' : 'answer';
     setBusy(true);
     state.voiceSubmitting = true;
@@ -2917,6 +3297,7 @@
       setBusy(false);
       state.voiceSubmitting = false;
       updateVoiceAnswerButton();
+      syncTimerAfterSubmit(); // 成功：追问重新计时 / 完成停表；失败：沿用剩余时间
     }
   }
 
@@ -3013,6 +3394,7 @@
       : '已跳过本轮追问，本轮回答完成，可进入下一题。');
     updateAnswerPrompt();
     updateProgress(); // 进度卡、题号导航与统计一起刷新
+    syncTimerAfterSkip(); // 本轮已完成：停止倒计时，不再按作答时间提醒
     scheduleInterviewSnapshot(0); // “跳过追问”标记要能刷新后恢复，避免再次追问
   }
 
@@ -3340,6 +3722,11 @@
     state.followUpSkipped = Object.create(null);
     state.uncertainIndexes = Object.create(null);
     state.retryContext = null;
+    state.timerLimitSec = 0;
+    timerResetState(-1);
+    stopTimerTick();
+    hideTimerHint();
+    renderTimer();
 
     el('job-badge').textContent = '岗位';
     el('progress').textContent = '';
@@ -3395,7 +3782,7 @@
       return Promise.resolve(false); // 防重复弹窗
     }
     confirmOpen = true;
-
+    pauseTimerForDialog(); // 打开确认框时暂停倒计时，取消后按剩余时间继续
     var titleNode = el('confirm-title');
     var textNode = el('confirm-text');
     var cancelBtn = el('confirm-cancel');
@@ -3429,6 +3816,7 @@
             dialog.removeAttribute('open');
           }
         }
+        resumeTimerAfterDialog(); // 取消 / 确认后恢复（若期间进入判断中则保持暂停）
         resolve(result);
       }
 
@@ -4776,6 +5164,8 @@
     haltVoiceAnswer(); // 结束前停止语音回答识别
     haltVoice();
     stopDictation(true); // 结束前把语音输入的识别结果并入回答
+    stopQuestionTimer('done'); // 结束面试：不再按作答时间提醒
+    hideTimerHint();
     keepTypedAnswer();
 
     // 提交范围：已作答 + 主动跳过 +（复练子集内）未作答的题；普通面试未接触的题不上报
@@ -11654,6 +12044,40 @@
     el('btn-finish').addEventListener('click', finishInterview);
     el('btn-reselect').addEventListener('click', reselectJob);
     el('btn-history-refresh').addEventListener('click', loadHistory);
+
+    // 可选倒计时：偏好切换、手动重新开始、页面隐藏时暂停（基于时间戳，避免节流偏差）
+    var timerSelect = el('timer-limit');
+    if (timerSelect) {
+      timerSelect.addEventListener('change', function () {
+        setTimerLimit(timerSelect.value);
+      });
+    }
+    var timerRestartBtn = el('btn-timer-restart');
+    if (timerRestartBtn) {
+      timerRestartBtn.addEventListener('click', function () {
+        if (timerLimitSec() <= 0) {
+          showToast('当前为不限时，请先选择 3 分钟或 5 分钟。');
+          return;
+        }
+        hideTimerHint();
+        startQuestionTimer({ announce: true });
+      });
+    }
+    document.addEventListener('visibilitychange', function () {
+      if (document.hidden) {
+        if (state.timer.running) {
+          timerPausedByHidden = true;
+          pauseQuestionTimer('hidden');
+        }
+        return;
+      }
+      if (timerPausedByHidden) {
+        timerPausedByHidden = false;
+        if (state.timer.reason === 'hidden') {
+          resumeQuestionTimer();
+        }
+      }
+    });
 
     var printBtn = el('btn-print');
     if (printBtn) {
