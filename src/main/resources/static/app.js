@@ -800,6 +800,9 @@
         if (msg.note) {
           item.note = true;
         }
+        if (msg.pending) {
+          item.pending = true; // 保留“待确认”标记，刷新后重试仍能去重
+        }
         kept.push(item);
       });
       if (kept.length) {
@@ -2321,13 +2324,14 @@
       return false;
     }
     var msgs = state.threads[idx] || [];
-    // 错误气泡只是临时提示：跳过它继续判断，避免“追问未答”被误判成已完成
+    // 错误气泡只是临时提示，pending 的用户气泡尚未确认提交：都跳过，继续找最后一条有效消息
     var last = null;
     for (var i = msgs.length - 1; i >= 0; i -= 1) {
-      if (msgs[i] && msgs[i].role === 'error') {
+      var msg = msgs[i];
+      if (msg && (msg.role === 'error' || (msg.role === 'user' && msg.pending))) {
         continue;
       }
-      last = msgs[i];
+      last = msg;
       break;
     }
     return !!(last && last.role === 'ai' && !last.note && asText(last.text, '').trim());
@@ -2581,7 +2585,7 @@
       : (role === 'error' ? '提示' : (msg && msg.note ? '面试官' : '面试官追问'));
 
     var bubble = document.createElement('div');
-    bubble.className = 'bubble bubble--' + role;
+    bubble.className = 'bubble bubble--' + role + (msg && msg.pending ? ' bubble--pending' : '');
 
     var body = document.createElement('p');
     body.className = 'bubble-text';
@@ -2603,9 +2607,65 @@
     if (meta && meta.note) {
       msg.note = true; // “没有额外追问”等提示：不是追问轮次，不参与待回答判断
     }
+    if (meta && meta.pending) {
+      msg.pending = true; // 已显示但尚未确认服务端保存：不进入 history / 不算已回答
+    }
     state.threads[state.index].push(msg);
     renderThread();
     scheduleInterviewSnapshot(); // 追问 / 回答气泡一并保存，刷新后能显示已完成的追问轮次
+  }
+
+  /**
+   * 提交时先展示用户回答气泡（pending：尚未确认已保存）。
+   * 若本题末尾已有待确认的用户气泡，就地更新文本，保证重试 / 多次重试不会重复插入同一回答。
+   */
+  function showPendingUserAnswer(index, answer) {
+    var list = state.threads[index];
+    if (!Array.isArray(list)) {
+      list = [];
+      state.threads[index] = list;
+    }
+    for (var i = list.length - 1; i >= 0; i -= 1) {
+      var msg = list[i];
+      if (!msg) {
+        continue;
+      }
+      if (msg.role === 'error') {
+        continue; // 错误提示可以直接跳过
+      }
+      if (msg.role === 'user' && msg.pending) {
+        msg.text = answer;
+        renderThread();
+        scheduleInterviewSnapshot();
+        return msg;
+      }
+      break; // 末尾已是确认过的气泡，需要新增
+    }
+    var added = { role: 'user', text: answer, pending: true };
+    list.push(added);
+    renderThread();
+    scheduleInterviewSnapshot();
+    return added;
+  }
+
+  /** 提交成功后确认用户气泡：清除 pending 标记（气泡本身保留，不重建线程） */
+  function confirmPendingUserAnswer(index) {
+    var list = state.threads[index];
+    if (!Array.isArray(list)) {
+      return false;
+    }
+    var changed = false;
+    list.forEach(function (msg) {
+      if (msg && msg.role === 'user' && msg.pending) {
+        delete msg.pending;
+        changed = true;
+      }
+    });
+    if (changed) {
+      renderThread();
+      scheduleInterviewSnapshot();
+    }
+    return changed;
   }
 
   /** 移除某题末尾的错误气泡：重试成功或再次失败时避免同一错误刷屏 */
@@ -2644,8 +2704,8 @@
       }
       var role = asText(item.role, '');
       var text = asText(item.text, '').trim();
-      if (!text || item.note) {
-        return; // 空文本与“没有额外追问”等提示不进入 history
+      if (!text || item.note || item.pending) {
+        return; // 空文本、“没有额外追问”提示与未确认提交的回答都不进入 history
       }
       if (role === 'ai') {
         lines.push('面试官追问：' + text);
@@ -2730,6 +2790,9 @@
     // 本次提交是否在回答追问：只影响等待中的按钮文案
     var replyingToFollowUp = hasPendingFollowUp();
 
+    // 先展示“待确认”的用户气泡：失败时保留，重试时就地复用，成功后再确认，避免重复插入
+    showPendingUserAnswer(questionIndex, answer);
+
     // 关键：请求返回前不写 answers / mainAnswers，也不清空输入与草稿。
     // 只有 /api/chat 明确成功后才视为“已提交”；失败则保留输入并标记“结果不确定”。
     state.busyPhase = replyingToFollowUp ? 'followup' : 'answer';
@@ -2753,7 +2816,7 @@
       clearRetry();
       delete state.uncertainIndexes[questionIndex]; // 结果已确认，撤销“待确认”标记
       dropTrailingErrorMessages(questionIndex);
-      pushMessage('user', answer);
+      confirmPendingUserAnswer(questionIndex); // 保留原气泡，只去掉“待确认”标记
       delete state.followUpSkipped[questionIndex]; // 已回答追问，撤销“跳过追问”标记
       state.answers[questionIndex] = answer;       // 记录本题最新一次回答（含追问回答）
       clearQuestionSkipped(questionIndex);         // 补答后不再是“主动跳过”
@@ -11008,15 +11071,18 @@
       });
     }
 
-    el('btn-retry').addEventListener('click', function () {
-      clearPrepState();
-      setVoiceMode(false); // 重新面试回到纯文字模式，保持既有自动化流程
-      if (state.jobId) {
-        startInterview({ id: state.jobId, name: state.jobName });
-      } else {
-        showView('jobs');
-      }
-    });
+    var restartBtn = el('btn-restart-interview');
+    if (restartBtn) {
+      restartBtn.addEventListener('click', function () {
+        clearPrepState();
+        setVoiceMode(false); // 重新面试回到纯文字模式，保持既有自动化流程
+        if (state.jobId) {
+          startInterview({ id: state.jobId, name: state.jobName });
+        } else {
+          showView('jobs');
+        }
+      });
+    }
 
     el('btn-home').addEventListener('click', function () {
       showView('jobs');

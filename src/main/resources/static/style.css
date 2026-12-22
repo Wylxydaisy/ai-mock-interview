@@ -789,6 +789,11 @@ body {
   color: var(--danger);
 }
 
+/* 用户气泡尚未确认服务端已保存：虚线边框（重试成功后自动去掉） */
+.bubble--pending {
+  border-style: dashed;
+}
+
 .bubble-text {
   margin: 0;
   font-size: 16px;
