@@ -310,10 +310,52 @@
       <div class="bar">
         <h2 class="view-title view-title--inbar">能力评估报告</h2>
         <div class="bar-right">
+          <button id="btn-demo" class="btn btn-ghost" type="button" aria-pressed="false"
+            title="投影演示视图：隐藏调试与次要信息，放大核心内容">演示模式</button>
+          <button id="btn-copy-summary" class="btn btn-ghost" type="button"
+            title="复制纯文本摘要：岗位、四维评分、逐题依据与追问">复制文本摘要</button>
+          <button id="btn-export-json" class="btn btn-ghost" type="button"
+            title="导出已过滤敏感信息的结构化 JSON">导出 JSON</button>
           <button id="btn-growth" class="btn btn-ghost" type="button">成长报告（历史趋势）</button>
           <button id="btn-print" class="btn btn-ghost" type="button">打印 / 导出报告</button>
           <button id="btn-restart-interview" class="btn btn-ghost" type="button">重新面试</button>
           <button id="btn-home" class="btn btn-primary" type="button">返回岗位选择</button>
+        </div>
+      </div>
+
+      <!-- 演示模式目录：仅页面锚点 + 滚动高亮，不做分页，避免截断长证据 -->
+      <nav id="report-toc" class="report-toc" aria-label="报告目录" hidden>
+        <span class="report-toc-label">目录</span>
+        <ul class="report-toc-list">
+          <li class="report-toc-item" data-target="rp-overview">
+            <a class="report-toc-link" href="#rp-overview" data-target="rp-overview">总览</a>
+          </li>
+          <li class="report-toc-item" data-target="rp-scores">
+            <a class="report-toc-link" href="#rp-scores" data-target="rp-scores">四维评分</a>
+          </li>
+          <li class="report-toc-item" data-target="rp-summary">
+            <a class="report-toc-link" href="#rp-summary" data-target="rp-summary">核心结论</a>
+          </li>
+          <li class="report-toc-item" data-target="rp-evidence">
+            <a class="report-toc-link" href="#rp-evidence" data-target="rp-evidence">逐题分析</a>
+          </li>
+          <li class="report-toc-item" data-target="rp-followups">
+            <a class="report-toc-link" href="#rp-followups" data-target="rp-followups">追问记录</a>
+          </li>
+          <li class="report-toc-item" data-target="rp-practice-diff">
+            <a class="report-toc-link" href="#rp-practice-diff" data-target="rp-practice-diff">复练差异</a>
+          </li>
+        </ul>
+        <button id="btn-demo-exit" class="btn btn-ghost btn-sm" type="button">退出演示</button>
+      </nav>
+
+      <!-- 剪贴板不可用时的降级：可直接手动全选复制 -->
+      <div id="copy-fallback" class="copy-fallback" role="region" aria-label="手动复制文本摘要" hidden>
+        <p class="copy-fallback-tip">浏览器未允许自动复制，请点击文本框后按 Ctrl+A / Cmd+A 全选，再复制。</p>
+        <textarea id="copy-fallback-text" class="copy-fallback-text" readonly rows="10"></textarea>
+        <div class="copy-fallback-actions">
+          <button id="btn-copy-select" class="btn btn-primary btn-sm" type="button">全选文本</button>
+          <button id="btn-copy-close" class="btn btn-ghost btn-sm" type="button">关闭</button>
         </div>
       </div>
 

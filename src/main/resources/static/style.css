@@ -4893,6 +4893,234 @@ body {
   }
 }
 
+/* ===== 报告页：演示模式 / 目录导航 / 复制降级 ===== */
+.report-toc {
+  position: sticky;
+  top: 8px;
+  z-index: 30;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  margin: 0 0 12px;
+  padding: 8px 10px;
+  background: var(--dialog-bg);
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  box-shadow: var(--shadow);
+}
+
+.report-toc-label {
+  flex: none;
+  font-size: 12px;
+  font-weight: 600;
+  letter-spacing: 0.04em;
+  color: var(--muted);
+}
+
+.report-toc-list {
+  display: flex;
+  flex: 1 1 auto;
+  gap: 4px;
+  min-width: 0;
+  margin: 0;
+  padding: 0;
+  overflow-x: auto;
+  list-style: none;
+}
+
+.report-toc-item[hidden] {
+  display: none !important;
+}
+
+.report-toc-link {
+  display: inline-block;
+  padding: 4px 12px;
+  font-size: 13px;
+  color: var(--muted);
+  white-space: nowrap;
+  text-decoration: none;
+  border: 1px solid transparent;
+  border-radius: 999px;
+}
+
+.report-toc-link:hover {
+  color: var(--primary-strong);
+  background: var(--primary-soft);
+}
+
+.report-toc-link.is-active {
+  font-weight: 600;
+  color: var(--primary-strong);
+  background: var(--primary-soft);
+  border-color: var(--primary-border);
+}
+
+.report-toc-link:focus-visible {
+  outline: 3px solid var(--focus-ring);
+  outline-offset: 2px;
+}
+
+/* 目录锚点跳转时预留 sticky 高度，避免标题被压住 */
+#rp-overview,
+#rp-scores,
+#rp-summary,
+#rp-evidence,
+#rp-followups,
+#rp-practice-diff {
+  scroll-margin-top: 90px;
+}
+
+#btn-demo.is-active {
+  color: var(--primary-strong);
+  background: var(--primary-soft);
+  border-color: var(--primary-border);
+}
+
+/* 演示模式：隐藏内部/次要信息（只做展示层收敛，不改报告结构） */body.report-demo #view-report .history,
+body.report-demo #view-report .banner,
+body.report-demo #view-report .report-meta,
+body.report-demo #view-report .panel--capability,
+body.report-demo #view-report .panel--compare,
+body.report-demo #view-report .score-detail,
+body.report-demo #view-report .reference-answer,
+body.report-demo #view-report .evidence-card .btn,
+body.report-demo #btn-growth,
+body.report-demo #btn-restart-interview,
+body.report-demo #btn-home {
+  display: none !important;
+}
+
+/* 演示模式：放大标题、题干、评分与正文，便于投影 */
+body.report-demo #view-report {
+  font-size: 17px;
+}
+
+body.report-demo #view-report .report-head h3 {
+  font-size: 30px;
+  line-height: 1.35;
+}
+
+body.report-demo #view-report .panel-title {
+  font-size: 22px;
+}
+
+body.report-demo #view-report .score-grid {
+  gap: 18px;
+}
+
+body.report-demo #view-report .score-card {
+  padding: 18px 20px;
+}
+
+body.report-demo #view-report .score-name {
+  font-size: 17px;
+}
+
+body.report-demo #view-report .score-value {
+  font-size: 40px;
+  line-height: 1.15;
+}
+
+body.report-demo #view-report .evidence-question {
+  font-size: 20px;
+  line-height: 1.5;
+}
+
+body.report-demo #view-report .evidence-label {
+  font-size: 15px;
+}
+
+body.report-demo #view-report .evidence-value {
+  font-size: 17px;
+  line-height: 1.8;
+}
+
+body.report-demo #view-report .followup-round-head,
+body.report-demo #view-report .followup-line {
+  font-size: 16px;
+  line-height: 1.8;
+}
+
+body.report-demo #view-report .list-grid {
+  font-size: 16px;
+  line-height: 1.8;
+}
+
+/* 复制降级区域 */
+.copy-fallback {
+  margin: 0 0 12px;
+  padding: 12px 14px;
+  background: var(--surface-2);
+  border: 1px solid var(--border);
+  border-radius: 12px;
+}
+
+.copy-fallback-tip {
+  margin: 0 0 8px;
+  font-size: 13px;
+  line-height: 1.7;
+  color: var(--muted);
+}
+
+.copy-fallback-text {
+  width: 100%;
+  min-height: 180px;
+  padding: 10px 12px;
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-size: 13px;
+  line-height: 1.7;
+  color: var(--text);
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  resize: vertical;
+}
+
+.copy-fallback-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-top: 8px;
+}
+
+@media (max-width: 640px) {
+  .report-toc {
+    top: 4px;
+  }
+
+  .report-toc-list {
+    order: 3;
+    flex-basis: 100%;
+  }
+
+  body.report-demo #view-report {
+    font-size: 16px;
+  }
+
+  body.report-demo #view-report .report-head h3 {
+    font-size: 24px;
+  }
+
+  body.report-demo #view-report .panel-title {
+    font-size: 19px;
+  }
+
+  body.report-demo #view-report .score-value {
+    font-size: 32px;
+  }
+
+  body.report-demo #view-report .evidence-question {
+    font-size: 18px;
+  }
+
+  body.report-demo #view-report .evidence-value,
+  body.report-demo #view-report .followup-round-head,
+  body.report-demo #view-report .followup-line {
+    font-size: 16px;
+  }
+}
+
 @media print {
   /* 打印强制浅色：深色主题下也不出现黑底 */
   :root,
@@ -4923,6 +5151,45 @@ body {
     background: #fff !important;
     background-image: none !important;
     color: var(--text);
+  }
+
+  /* 演示模式与复制降级在打印时回落到常规报告排版 */
+  .report-toc,
+  .copy-fallback {
+    display: none !important;
+  }
+
+  body.report-demo #view-report {
+    font-size: 12px;
+  }
+
+  body.report-demo #view-report .report-head h3 {
+    font-size: 20px;
+  }
+
+  body.report-demo #view-report .panel-title {
+    font-size: 15px;
+  }
+
+  body.report-demo #view-report .score-value {
+    font-size: 26px;
+  }
+
+  body.report-demo #view-report .evidence-question {
+    font-size: 14px;
+  }
+
+  body.report-demo #view-report .evidence-value,
+  body.report-demo #view-report .followup-round-head,
+  body.report-demo #view-report .followup-line,
+  body.report-demo #view-report .list-grid {
+    font-size: 12px;
+  }
+
+  /* 演示模式隐藏的模块在纸张上也不需要 */
+  body.report-demo #view-report .score-detail,
+  body.report-demo #view-report .reference-answer {
+    display: none !important;
   }
 
   .app-header,

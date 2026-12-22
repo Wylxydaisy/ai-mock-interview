@@ -131,6 +131,7 @@
     focusPlan: null,                // 面试准备：本轮重点考察方向
     prepJob: null,                  // 面试准备中的岗位
     liveReport: null,               // 本次面试生成的报告
+    reportView: null,               // 当前报告页展示的数据 { report, meta }：演示/复制/导出共用
     growth: null,                   // 成长报告聚合结果缓存（前端缓存，刷新才重拉）
     historyFiles: [],               // 历史报告文件名缓存（判断原报告是否可打开）
     practiceReportCandidates: null, // 复练记录中心：报告候选缓存（file/job/createdAt）
@@ -4898,6 +4899,8 @@
     var report = (raw && typeof raw === 'object') ? raw : {};
     var info = meta || {};
     var token = ++reportRenderToken;
+    // 复制摘要 / 导出 JSON / 演示模式都基于这份数据，避免各自再解析一遍 DOM
+    state.reportView = { report: report, meta: info };
 
     // 实时报告落盘后统一完成复练会话（即使 finish 流程里 state 出现异常也能写回）
     if (info.source === 'live' && state.practiceKind === 'growth') {
@@ -4952,6 +4955,7 @@
 
     var head = document.createElement('div');
     head.className = 'card report-head';
+    head.id = 'rp-overview'; // 演示模式目录锚点
 
     var headTitle = document.createElement('h3');
     headTitle.textContent = reportJobName ? reportJobName + ' · 面试评估' : '面试评估';
@@ -5041,13 +5045,16 @@
     }
     root.appendChild(head);
 
-    // 岗位能力模型（静态展示，仅用于强化岗位差异）
-    root.appendChild(capabilityModelSection(reportJobId));
+    // 岗位能力模型（静态展示，仅用于强化岗位差异；演示模式下作为次要信息隐藏）
+    var capabilitySection = capabilityModelSection(reportJobId);
+    capabilitySection.classList.add('panel--capability');
+    root.appendChild(capabilitySection);
 
     // 四维分数
     var scores = (report.scores && typeof report.scores === 'object') ? report.scores : {};
     var scoreSection = document.createElement('section');
     scoreSection.className = 'panel';
+    scoreSection.id = 'rp-scores';
     scoreSection.appendChild(panelTitle('四维评分'));
 
     var scoreGrid = document.createElement('div');
@@ -5064,7 +5071,8 @@
 
     // 与上次报告对比（异步填充）
     var compareSection = document.createElement('section');
-    compareSection.className = 'panel';
+    compareSection.className = 'panel panel--compare';
+    compareSection.id = 'rp-compare';
     compareSection.appendChild(panelTitle('与上次报告对比'));
     var compareBody = document.createElement('div');
     compareBody.id = 'compare-body';
@@ -5075,6 +5083,7 @@
     // 亮点 / 不足 / 建议
     var listSection = document.createElement('section');
     listSection.className = 'panel';
+    listSection.id = 'rp-summary';
     listSection.appendChild(panelTitle('总体评价'));
 
     var generalSuggestions = asList(report.suggestions);
@@ -5087,7 +5096,9 @@
     root.appendChild(listSection);
 
     // 逐题证据
-    root.appendChild(evidenceSection(report.evidence, generalSuggestions, reportJobId, isHistory));
+    var evidenceNode = evidenceSection(report.evidence, generalSuggestions, reportJobId, isHistory);
+    evidenceNode.id = 'rp-evidence';
+    root.appendChild(evidenceNode);
 
     // 复练来源与前后对比：live 用内存会话；history 按新报告文件名构造只读上下文，不改写全局 state
     var practiceCtx = null;
@@ -5106,12 +5117,566 @@
       }
       var compareSectionNode = practiceCompareSection(report, practiceCtx);
       if (compareSectionNode) {
+        compareSectionNode.id = 'rp-practice-diff'; // 演示模式「复练差异」目录锚点
         root.appendChild(compareSectionNode);
       }
     }
 
     // 对比数据异步填充，token 变化后旧结果自动丢弃
     fillComparison(token, report, scores, fileName);
+
+    // 新报告渲染完成后同步演示模式、目录与复制/导出按钮状态
+    refreshReportToolbar();
+  }
+
+  /* ===== 报告页：演示模式 / 复制文本摘要 / 导出 JSON（纯前端） ===== */
+  var REPORT_DEMO_KEY = 'aiMockInterview.reportDemo.v1';
+  var reportTocSpyBound = false;
+  var reportTocFrame = 0;
+
+  function reportDemoEnabled() {
+    return document.body.classList.contains('report-demo');
+  }
+
+  /** 演示模式展开所有追问记录；退出时只关闭本次自动展开的，尊重用户手动状态 */
+  function openReportDemoDetails() {
+    var root = el('report-root');
+    if (!root) {
+      return;
+    }
+    Array.prototype.forEach.call(root.querySelectorAll('.followup-details'), function (node) {
+      if (!node.hasAttribute('open')) {
+        node.setAttribute('open', '');
+        node.setAttribute('data-demo-opened', '1');
+      }
+    });
+  }
+
+  function closeReportDemoDetails() {
+    var root = el('report-root');
+    if (!root) {
+      return;
+    }
+    Array.prototype.forEach.call(root.querySelectorAll('details[data-demo-opened="1"]'), function (node) {
+      node.removeAttribute('open');
+      node.removeAttribute('data-demo-opened');
+    });
+  }
+
+  function setReportDemo(on, options) {
+    var enabled = !!on;
+    var opts = options || {};
+    document.body.classList.toggle('report-demo', enabled);
+    try {
+      window.localStorage.setItem(REPORT_DEMO_KEY, enabled ? '1' : '0');
+    } catch (e) {
+      // 隐私模式下仅本次生效
+    }
+    var btn = el('btn-demo');
+    if (btn) {
+      btn.setAttribute('aria-pressed', enabled ? 'true' : 'false');
+      btn.textContent = enabled ? '退出演示' : '演示模式';
+      btn.classList.toggle('is-active', enabled);
+    }
+    var toc = el('report-toc');
+    if (toc) {
+      toc.hidden = !enabled;
+    }
+    if (enabled) {
+      openReportDemoDetails();
+      bindReportTocSpy();
+      updateReportTocActive();
+    } else {
+      closeReportDemoDetails();
+    }
+    if (!opts.silent) {
+      showToast(enabled ? '已进入演示模式（Esc 或「退出演示」可返回完整报告）。' : '已退出演示模式。');
+    }
+  }
+
+  function jumpReportSection(targetId) {
+    var target = targetId ? document.getElementById(targetId) : null;
+    if (!target) {
+      showToast('当前报告没有该模块。');
+      return;
+    }
+    var reduce = window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+    target.scrollIntoView({ block: 'start', behavior: reduce ? 'auto' : 'smooth' });
+  }
+
+  function bindReportTocSpy() {
+    if (reportTocSpyBound) {
+      return;
+    }
+    reportTocSpyBound = true;
+    window.addEventListener('scroll', function () {
+      if (!reportDemoEnabled() || reportTocFrame) {
+        return;
+      }
+      reportTocFrame = window.requestAnimationFrame(function () {
+        reportTocFrame = 0;
+        updateReportTocActive();
+      });
+    }, { passive: true });
+  }
+
+  function updateReportTocActive() {
+    var links = document.querySelectorAll('#report-toc .report-toc-link');
+    if (!links.length) {
+      return;
+    }
+    var currentId = '';
+    var offset = 120;
+    Array.prototype.forEach.call(links, function (link) {
+      var targetId = asText(link.getAttribute('data-target'), '');
+      var target = targetId ? document.getElementById(targetId) : null;
+      if (!target) {
+        return;
+      }
+      if (target.getBoundingClientRect().top - offset <= 0) {
+        currentId = targetId;
+      }
+    });
+    if (!currentId) {
+      for (var i = 0; i < links.length; i += 1) {
+        var tid = asText(links[i].getAttribute('data-target'), '');
+        var node = tid ? document.getElementById(tid) : null;
+        if (node && node.getBoundingClientRect().top >= 0) {
+          currentId = tid;
+          break;
+        }
+      }
+    }
+    Array.prototype.forEach.call(links, function (link) {
+      var active = link.getAttribute('data-target') === currentId;
+      link.classList.toggle('is-active', active);
+      link.setAttribute('aria-current', active ? 'true' : 'false');
+    });
+  }
+
+  /** 报告渲染完成后统一刷新：目录可用项、追问锚点、复制/导出按钮、演示模式 */
+  function refreshReportToolbar() {
+    var view = state.reportView;
+    var copyBtn = el('btn-copy-summary');
+    var exportBtn = el('btn-export-json');
+    if (copyBtn) {
+      copyBtn.disabled = !(view && view.report);
+    }
+    if (exportBtn) {
+      exportBtn.disabled = !(view && view.report);
+    }
+    hideCopyFallback();
+
+    var root = el('report-root');
+    if (root) {
+      var firstFollowUp = root.querySelector('.followup-details');
+      if (firstFollowUp && !document.getElementById('rp-followups')) {
+        firstFollowUp.id = 'rp-followups'; // 「追问记录」目录锚点：定位到第一处追问
+      }
+    }
+    var toc = el('report-toc');
+    if (toc) {
+      Array.prototype.forEach.call(toc.querySelectorAll('.report-toc-item'), function (item) {
+        var targetId = asText(item.getAttribute('data-target'), '');
+        item.hidden = !(targetId && document.getElementById(targetId));
+      });
+    }
+    var stored = '0';
+    try {
+      stored = window.localStorage.getItem(REPORT_DEMO_KEY) || '0';
+    } catch (e) {
+      stored = '0';
+    }
+    setReportDemo(stored === '1', { silent: true });
+  }
+
+  /** 报告时间：优先用报告文件名里的时间戳，其次当前时间 */
+  function reportStampInfo(file) {
+    var time = file ? parseReportTime(file) : null;
+    if (!time || isNaN(time.getTime())) {
+      time = new Date();
+    }
+    var pad = function (n) { return (n < 10 ? '0' : '') + n; };
+    return {
+      dateTime: time.getFullYear() + '-' + pad(time.getMonth() + 1) + '-' + pad(time.getDate()) +
+        ' ' + pad(time.getHours()) + ':' + pad(time.getMinutes()),
+      fileName: time.getFullYear() + pad(time.getMonth() + 1) + pad(time.getDate()) +
+        '-' + pad(time.getHours()) + pad(time.getMinutes())
+    };
+  }
+
+  function reportModeText(mode) {
+    var m = asText(mode, '').trim().toLowerCase();
+    if (m === 'real') return '真实大模型评分';
+    if (m === 'demo') return '模拟评分（本地知识库关键词）';
+    if (m === 'fallback') return '本地规则兜底评分（0~50 口径）';
+    return '未标明评分来源';
+  }
+
+  /** 纯文本压缩：去 Markdown 记号与多余空白，供摘要使用 */
+  function plainSummaryText(value, max) {
+    var text = asText(value, '')
+      .replace(/```[\s\S]*?```/g, ' ')
+      .replace(/[`*_>#]/g, '')
+      .replace(/\s+/g, ' ')
+      .trim();
+    if (!text) {
+      return '';
+    }
+    return text.length > max ? text.slice(0, max) + '…' : text;
+  }
+
+  function reportScoreSummary(report) {
+    var scores = (report && report.scores && typeof report.scores === 'object') ? report.scores : {};
+    var lines = [];
+    var values = [];
+    DIMENSIONS.forEach(function (dim) {
+      var value = scores[dim[0]];
+      if (isScoreValue(value)) {
+        values.push(Number(value));
+        lines.push('- ' + dim[1] + '：' + Math.round(Number(value)) + ' / 100');
+      } else {
+        lines.push('- ' + dim[1] + '：未提供');
+      }
+    });
+    var totalText = '未提供';
+    if (values.length) {
+      var avg = Math.round(values.reduce(function (sum, v) { return sum + v; }, 0) / values.length);
+      totalText = avg + ' / 100（四维平均，报告未单独返回总分字段）';
+    }
+    return { totalText: totalText, dimsText: lines.join('\n') };
+  }
+
+  /** 复练差异摘要：只读会话里已有的对比字段，不重新计算差异 */
+  function practiceDiffSummaryLines(reportView) {
+    var view = reportView || state.reportView;
+    if (!view || !view.report) {
+      return [];
+    }
+    var info = view.meta || {};
+    var file = asText(view.report.reportFile, info.file || '');
+    var session = null;
+    if (info.source === 'live' && state.practiceSession) {
+      session = state.practiceSession;
+    } else if (file) {
+      session = findSessionByReport(file);
+    }
+    if (!session) {
+      return [];
+    }
+    var point = asText(session.practicePoint, '') || asText(session.sourceWeakPoint, '');
+    if (!point && !session.sourceReportId) {
+      return [];
+    }
+    var lines = [];
+    if (point) {
+      lines.push('- 复练考点：' + point);
+    }
+    if (session.sourceReportId) {
+      lines.push('- 原报告：' + session.sourceReportId);
+    }
+    if (session.newReportId) {
+      lines.push('- 本次报告：' + session.newReportId);
+    }
+    if (session.answeredCount) {
+      lines.push('- 本次复练已答：' + session.answeredCount + ' 题');
+    }
+    if (session.comparisonNote) {
+      lines.push('- 对比口径：' + session.comparisonNote);
+    }
+    return lines;
+  }
+
+  /** 复制用纯文本摘要：只含报告展示字段，不含接口地址 / 调试信息 */
+  function buildReportSummaryText() {
+    var view = state.reportView;
+    if (!view || !view.report) {
+      return '';
+    }
+    var report = view.report;
+    var info = view.meta || {};
+    var jobId = asText(report.job, '').trim().toLowerCase();
+    if (!jobId && info.source !== 'history') {
+      jobId = asText(state.jobId, '').trim().toLowerCase();
+    }
+    var jobName = JOB_NAME_FALLBACK[jobId] || (!info.source || info.source === 'live' ? state.jobName : '') || jobId || '未记录';
+    var file = asText(report.reportFile, info.source === 'history' ? asText(info.file, '') : '');
+    var stamp = reportStampInfo(file);
+
+    var lines = [];
+    lines.push('AI 模拟面试 · 能力评估摘要');
+    lines.push('');
+    lines.push('岗位：' + jobName);
+    lines.push('评分模式：' + reportModeText(report.mode));
+    if (file) {
+      lines.push('报告 ID：' + file);
+      lines.push('面试时间：' + stamp.dateTime);
+    }
+    lines.push('数据来源：' + (info.source === 'history' ? '历史报告' : '本次面试'));
+
+    var scores = reportScoreSummary(report);
+    lines.push('');
+    lines.push('总分：' + scores.totalText);
+    lines.push('四维评分：');
+    lines.push(scores.dimsText);
+
+    var highlights = asList(report.highlights);
+    var weaknesses = asList(report.weaknesses);
+    var suggestions = asList(report.suggestions);
+    if (highlights.length || weaknesses.length || suggestions.length) {
+      lines.push('');
+      lines.push('核心结论：');
+      if (highlights.length) {
+        lines.push('亮点：' + highlights.map(function (t) { return plainSummaryText(t, 80); }).join('；'));
+      }
+      if (weaknesses.length) {
+        lines.push('不足：' + weaknesses.map(function (t) { return plainSummaryText(t, 80); }).join('；'));
+      }
+      if (suggestions.length) {
+        lines.push('建议：' + suggestions.map(function (t) { return plainSummaryText(t, 80); }).join('；'));
+      }
+    }
+
+    var evidence = Array.isArray(report.evidence) ? report.evidence : [];
+    if (evidence.length) {
+      lines.push('');
+      lines.push('逐题作答：');
+      evidence.forEach(function (item, index) {
+        var data = item && typeof item === 'object' ? item : {};
+        lines.push((index + 1) + '. ' + asText(data.question, '（题干缺失）'));
+        var verdict = verdictInfo(data.verdict);
+        var metaParts = [];
+        metaParts.push(verdict ? '结论：' + verdict.text : '结论：未提供');
+        var status = asText(data.answerStatus, '').trim().toLowerCase();
+        if (status === 'skipped') {
+          metaParts.push('状态：已跳过');
+        } else if (status === 'unanswered') {
+          metaParts.push('状态：未作答');
+        }
+        if (isScoreValue(data.score)) {
+          var scoreText = Math.round(Number(data.score));
+          if (isScoreValue(data.maxScore)) {
+            scoreText += ' / ' + Math.round(Number(data.maxScore));
+          }
+          metaParts.push('得分：' + scoreText);
+        } else {
+          metaParts.push('得分：未提供');
+        }
+        lines.push('   ' + metaParts.join('；'));
+        var answerText = plainSummaryText(asText(data.mainAnswer, '') || data.quote, 90);
+        if (answerText) {
+          lines.push('   回答摘要：' + answerText);
+        }
+        var reasonText = plainSummaryText(data.reason, 110);
+        if (reasonText) {
+          lines.push('   主要依据：' + reasonText);
+        }
+        var rounds = Array.isArray(data.followUps) ? data.followUps : [];
+        rounds.forEach(function (round, i) {
+          var q = plainSummaryText(round && round.q, 60);
+          var a = plainSummaryText(round && round.a, 60);
+          if (!q && !a) {
+            return;
+          }
+          lines.push('   追问 ' + (i + 1) + '：' + (q || '（无追问问题）') + ' → ' + (a || '（未作答）'));
+        });
+      });
+    }
+
+    var diffLines = practiceDiffSummaryLines(view);
+    if (diffLines.length) {
+      lines.push('');
+      lines.push('复练差异：');
+      lines.push(diffLines.join('\n'));
+    }
+
+    lines.push('');
+    lines.push('（本摘要由报告页生成，仅含页面展示字段，不含接口地址与调试信息）');
+    return lines.join('\n');
+  }
+
+  function legacyCopyText(text) {
+    var area = document.createElement('textarea');
+    area.value = text;
+    area.setAttribute('readonly', '');
+    area.style.position = 'fixed';
+    area.style.left = '-9999px';
+    area.style.top = '0';
+    document.body.appendChild(area);
+    var ok = false;
+    try {
+      area.select();
+      ok = document.execCommand && document.execCommand('copy');
+    } catch (e) {
+      ok = false;
+    }
+    document.body.removeChild(area);
+    return !!ok;
+  }
+
+  function showCopyFallback(text) {
+    var box = el('copy-fallback');
+    var area = el('copy-fallback-text');
+    if (!box || !area) {
+      return;
+    }
+    area.value = text;
+    box.hidden = false;
+    area.focus();
+    try {
+      area.select();
+    } catch (e) {
+      // 选择失败时仍保留文本，供用户手动选中
+    }
+  }
+
+  function hideCopyFallback() {
+    var box = el('copy-fallback');
+    if (box) {
+      box.hidden = true;
+    }
+  }
+
+  async function copyReportSummary() {
+    var text = buildReportSummaryText();
+    if (!text) {
+      showToast('当前没有可复制的报告内容，请先打开或生成报告。');
+      return;
+    }
+    var copied = false;
+    if (navigator.clipboard && typeof navigator.clipboard.writeText === 'function') {
+      try {
+        await navigator.clipboard.writeText(text);
+        copied = true;
+      } catch (e) {
+        copied = false;
+      }
+    }
+    if (!copied) {
+      copied = legacyCopyText(text);
+    }
+    if (copied) {
+      hideCopyFallback();
+      showToast('已复制文本摘要，可直接粘贴到文档或聊天窗口。');
+      return;
+    }
+    showCopyFallback(text);
+    showToast('浏览器不允许自动复制，已在下方生成可手动复制的文本。');
+  }
+
+  /* 导出过滤：敏感字段、调试字段、内部接口地址一律不写入文件 */
+  var EXPORT_BLOCKED_KEY = /(token|authorization|cookie|password|passwd|secret|api[-_]?key|access[-_]?key|private[-_]?key|phone|mobile|idcard|id_card|身份证|手机号|debug|stack|trace|prompt|headers)/i;
+  var EXPORT_BLOCKED_VALUE = /^(https?:\/\/(localhost|127\.0\.0\.1)(:|\/|$))|^\/api\//i;
+
+  function sanitizeReportValue(value, depth) {
+    if (depth > 8) {
+      return undefined; // 防止异常深层的循环结构
+    }
+    if (Array.isArray(value)) {
+      var arr = [];
+      value.forEach(function (item) {
+        var next = sanitizeReportValue(item, depth + 1);
+        if (next !== undefined) {
+          arr.push(next);
+        }
+      });
+      return arr;
+    }
+    if (value && typeof value === 'object') {
+      var out = {};
+      Object.keys(value).forEach(function (key) {
+        if (EXPORT_BLOCKED_KEY.test(key)) {
+          return;
+        }
+        var next = sanitizeReportValue(value[key], depth + 1);
+        if (next !== undefined) {
+          out[key] = next;
+        }
+      });
+      return out;
+    }
+    if (typeof value === 'string') {
+      return EXPORT_BLOCKED_VALUE.test(value.trim()) ? '[内部地址已过滤]' : value;
+    }
+    return value;
+  }
+
+  /** 只统计“缺失”，不补造任何字段值 */
+  function collectMissingReportFields(report) {
+    var missing = [];
+    if (!report || typeof report !== 'object') {
+      return ['report'];
+    }
+    if (!report.scores || typeof report.scores !== 'object') {
+      missing.push('scores');
+    } else {
+      DIMENSIONS.forEach(function (dim) {
+        if (!isScoreValue(report.scores[dim[0]])) {
+          missing.push('scores.' + dim[0]);
+        }
+      });
+    }
+    var evidence = Array.isArray(report.evidence) ? report.evidence : [];
+    if (!evidence.length) {
+      missing.push('evidence');
+      return missing;
+    }
+    evidence.forEach(function (item, index) {
+      var data = item && typeof item === 'object' ? item : {};
+      if (!asText(data.question, '')) {
+        missing.push('evidence[' + index + '].question');
+      }
+      if (!asText(data.verdict, '')) {
+        missing.push('evidence[' + index + '].verdict');
+      }
+      if (!isScoreValue(data.score)) {
+        missing.push('evidence[' + index + '].score');
+      }
+    });
+    return missing;
+  }
+
+  function exportReportJson() {
+    var view = state.reportView;
+    if (!view || !view.report) {
+      showToast('当前没有可导出的报告，请先打开或生成报告。');
+      return;
+    }
+    var info = view.meta || {};
+    var report = view.report;
+    var jobId = asText(report.job, '').trim().toLowerCase();
+    if (!jobId && info.source !== 'history') {
+      jobId = asText(state.jobId, '').trim().toLowerCase();
+    }
+    var jobName = JOB_NAME_FALLBACK[jobId] || (!info.source || info.source === 'live' ? state.jobName : '') || jobId || '未记录';
+    var mode = asText(report.mode, '').trim().toLowerCase() || 'unknown';
+    var file = asText(report.reportFile, info.source === 'history' ? asText(info.file, '') : '');
+    var stamp = reportStampInfo(file);
+    var payload = {
+      schema: 'ai-mock-interview/report-export@1',
+      exportedAt: isoNow(),
+      source: info.source === 'history' ? 'history' : 'live',
+      job: jobId || '',
+      jobName: jobName,
+      mode: mode,
+      reportFile: file,
+      missingFields: collectMissingReportFields(report),
+      report: sanitizeReportValue(report, 0) || {}
+    };
+    var name = 'report-' + (jobId || 'unknown') + '-' + mode + '-' + stamp.fileName + '.json';
+    var blob = new Blob([JSON.stringify(payload, null, 2)], { type: 'application/json' });
+    var url = URL.createObjectURL(blob);
+    var link = document.createElement('a');
+    link.href = url;
+    link.download = name;
+    link.rel = 'noopener';
+    document.body.appendChild(link);
+    link.click();
+    document.body.removeChild(link);
+    window.setTimeout(function () {
+      URL.revokeObjectURL(url);
+    }, 1000);
+    showToast('已导出 JSON：' + name);
   }
 
   /** 岗位能力模型：两个岗位并列展示，按报告所属岗位高亮 */
@@ -11086,6 +11651,60 @@
 
     el('btn-home').addEventListener('click', function () {
       showView('jobs');
+    });
+
+    // 报告页：演示模式 / 复制文本摘要 / 导出 JSON（纯前端，不依赖后端账号）
+    var demoBtn = el('btn-demo');
+    if (demoBtn) {
+      demoBtn.addEventListener('click', function () {
+        setReportDemo(!reportDemoEnabled());
+      });
+    }
+    var demoExitBtn = el('btn-demo-exit');
+    if (demoExitBtn) {
+      demoExitBtn.addEventListener('click', function () {
+        setReportDemo(false);
+      });
+    }
+    var copyBtn = el('btn-copy-summary');
+    if (copyBtn) {
+      copyBtn.addEventListener('click', copyReportSummary);
+    }
+    var exportBtn = el('btn-export-json');
+    if (exportBtn) {
+      exportBtn.addEventListener('click', exportReportJson);
+    }
+    var copySelectBtn = el('btn-copy-select');
+    if (copySelectBtn) {
+      copySelectBtn.addEventListener('click', function () {
+        var area = el('copy-fallback-text');
+        if (!area) {
+          return;
+        }
+        area.focus();
+        try {
+          area.select();
+          showToast('已全选，请按 Ctrl+C / Cmd+C 复制。');
+        } catch (e) {
+          showToast('请手动点击文本框后全选复制。');
+        }
+      });
+    }
+    var copyCloseBtn = el('btn-copy-close');
+    if (copyCloseBtn) {
+      copyCloseBtn.addEventListener('click', hideCopyFallback);
+    }
+    Array.prototype.forEach.call(document.querySelectorAll('#report-toc .report-toc-link'), function (link) {
+      link.addEventListener('click', function (event) {
+        event.preventDefault();
+        jumpReportSection(link.getAttribute('data-target'));
+      });
+    });
+    // 演示模式下 Esc 退出，避免全屏演示时必须找按钮
+    document.addEventListener('keydown', function (event) {
+      if (event.key === 'Escape' && reportDemoEnabled() && !confirmOpen) {
+        setReportDemo(false);
+      }
     });
 
     // 面试准备（简历与岗位匹配）
