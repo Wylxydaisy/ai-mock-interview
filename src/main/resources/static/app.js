@@ -147,6 +147,7 @@
     busy: false,
     busyPhase: '',                  // '' | 'answer' | 'followup'：本次请求是首答还是追问，仅影响按钮文案
     followUpSkipped: Object.create(null), // 题号 -> true：本轮的追问被用户主动跳过（仅前端会话状态）
+    uncertainIndexes: Object.create(null), // 题号 -> true：提交结果不确定（超时 / 网络 / 5xx），答案尚未确认入库
     retryContext: null              // 最近一次可重试失败（仅内存，不落盘）
   };
 
@@ -701,7 +702,7 @@
     bar.hidden = false;
   }
 
-  function retryLastAction() {
+  async function retryLastAction() {
     var ctx = state.retryContext;
     if (!ctx || state.busy) {
       return;
@@ -710,10 +711,42 @@
       clearRetry(); // 已切题，不再重放旧题的请求
       return;
     }
-    clearRetry();
-    if (ctx.kind === 'chat') {
-      sendAnswer(ctx.answer, { repeat: true, replyingToFollowUp: !!ctx.replyingToFollowUp });
+    if (ctx.kind !== 'chat') {
+      return;
     }
+
+    var input = el('answer-input');
+    var currentText = input ? input.value.trim() : '';
+    // 超时 / 断网属于“结果不确定”，重新提交前必须让用户确认重复提交风险
+    var confirmed = await askResubmitConfirm();
+    if (!confirmed) {
+      showToast('已保留答案与草稿，未重新提交。');
+      if (input && !state.voiceMode) {
+        input.focus();
+      }
+      return; // 重试入口保留，可稍后再决定
+    }
+    delete state.uncertainIndexes[ctx.index];
+    clearRetry();
+
+    // 用户改过输入内容：按一次全新的提交处理
+    if (currentText && currentText !== asText(ctx.answer, '')) {
+      sendAnswer(currentText, { clearInput: true });
+      return;
+    }
+    // 失败时没有写入用户气泡与正式回答，重试一律按首次提交重放
+    sendAnswer(ctx.answer, { clearInput: true });
+  }
+
+  /** 结果不确定时重新提交前的确认：明确告知可能重复提交，默认落在“暂不提交” */
+  function askResubmitConfirm() {
+    return askConfirm({
+      title: '可能重复提交',
+      text: '请求超时或网络异常，答案可能已经提交，也可能未提交。重新提交可能产生重复记录，请确认后再继续。',
+      cancel: '暂不提交，保留答案',
+      ok: '仍然重新提交',
+      cancelPrimary: true
+    });
   }
 
   /* ===== 答题中断恢复 =====
@@ -794,6 +827,9 @@
       threads: snapshotThreadMap(state.threads),
       followUpSkipped: Object.keys(state.followUpSkipped || {}).filter(function (key) {
         return state.followUpSkipped[key] === true;
+      }),
+      uncertainIndexes: Object.keys(state.uncertainIndexes || {}).filter(function (key) {
+        return state.uncertainIndexes[key] === true;
       }),
       focusPlan: Array.isArray(state.focusPlan) ? state.focusPlan : null,
       practice: {
@@ -956,7 +992,8 @@
       return;
     }
     var followupPhase = busyPhase === 'followup';
-    var hasAnswer = !!mainAnswerText(state.index);
+    var draftText = typeof state.drafts[state.index] === 'string' ? state.drafts[state.index].trim() : '';
+    var hasAnswer = !!mainAnswerText(state.index) || !!draftText;
     text.textContent = followupPhase
       ? '上次刷新时正在等待 AI 判断追问，无法确认服务端是否已完成这次判断。请先确认本题状态，再选择下面的操作。'
       : '上次刷新时正在提交回答，无法确认服务端是否已保存。请先确认本题状态，再选择下面的操作。';
@@ -976,6 +1013,7 @@
     delete state.threads[index];
     delete state.drafts[index];
     delete state.followUpSkipped[index];
+    delete state.uncertainIndexes[index];
     clearRetry();
     if (index === state.index) {
       var input = el('answer-input');
@@ -996,18 +1034,29 @@
     }
     var index = currentResumeIndex();
     if (index !== state.index) {
-      showToast('请先在题目导航中回到这道题，再重新判断追问。');
+      showToast('请先在题目导航中回到这道题，再重新提交。');
       return;
     }
     var answer = typeof state.answers[index] === 'string' ? state.answers[index].trim() : '';
+    if (!answer && typeof state.drafts[index] === 'string') {
+      answer = state.drafts[index].trim(); // 刷新前的提交内容通常只恢复在草稿里
+    }
     if (!answer) {
       showToast('本题没有可重放的回答文本，请选择「重新作答」。');
       return;
     }
-    var phase = resumeNoticePhase;
-    hideResumeNotice();
-    // repeat：回答与气泡已恢复，不重复写入；只重新请求一次追问判断
-    sendAnswer(answer, { repeat: true, replyingToFollowUp: phase === 'followup' });
+    // 重新提交前同样要确认重复提交风险
+    askResubmitConfirm().then(function (confirmed) {
+      if (!confirmed) {
+        showToast('已保留答案与草稿，未重新提交。');
+        return;
+      }
+      hideResumeNotice();
+      // 刷新前那次请求没有写入用户气泡与正式回答，这里按首次提交重放（成功后才会落状态）
+      delete state.uncertainIndexes[index];
+      clearRetry();
+      sendAnswer(answer, { clearInput: true });
+    });
   }
 
   function resumeRetryAnswer() {
@@ -1113,6 +1162,19 @@
         }
       });
 
+      // 提交结果不确定的题目：刷新后仍保留“待确认”，绝不当成已回答
+      state.uncertainIndexes = Object.create(null);
+      (Array.isArray(snap.uncertainIndexes) ? snap.uncertainIndexes : []).forEach(function (key) {
+        var idx = Number(key);
+        if (idx >= 0 && idx < questions.length) {
+          state.uncertainIndexes[idx] = true;
+        }
+      });
+      if (snap.wasBusy) {
+        // 等待 AI 判断时被刷新：服务端是否已保存无法确认，标记为“提交结果不确定”
+        state.uncertainIndexes[state.index] = true;
+      }
+
       state.skippedIndexes = [];
       (Array.isArray(snap.skippedIndexes) ? snap.skippedIndexes : []).forEach(function (key) {
         var idx = Number(key);
@@ -1189,6 +1251,22 @@
       resumeNoticeIndex = state.index;
       resumeNoticePhase = asText(snap.busyPhase, '');
       showResumeNotice(resumeNoticePhase);
+    }
+    // “提交结果不确定”也要能刷新后恢复：草稿仍在，重试入口需要重新确认
+    if (state.uncertainIndexes[state.index] && !snap.wasBusy) {
+      var pendingAnswer = typeof state.drafts[state.index] === 'string'
+        ? state.drafts[state.index].trim()
+        : '';
+      if (pendingAnswer) {
+        showRetry({
+          kind: 'chat',
+          index: state.index,
+          answer: pendingAnswer,
+          replyingToFollowUp: false,
+          message: '上次提交超时或网络异常，答案可能已经提交，也可能未提交。请确认后再重试。你的输入已恢复。',
+          retryLabel: '重试提交（需确认）'
+        });
+      }
     }
     // 恢复完成后刷新一次 savedAt，并让 wasBusy 不再重复提示（等待状态已交还给用户确认）
     scheduleInterviewSnapshot();
@@ -1836,6 +1914,7 @@
     state.busy = false;
     state.busyPhase = '';
     state.followUpSkipped = Object.create(null);
+    state.uncertainIndexes = Object.create(null);
     state.retryContext = null;
 
     el('job-badge').textContent = state.jobName;
@@ -1998,7 +2077,8 @@
       'followup-judging': { text: '判断中', key: 'pending' },
       followup: { text: '追问中', key: 'followup' },
       done: { text: '已完成', key: 'done' },
-      skipped: { text: '已跳过', key: 'skipped' }
+      skipped: { text: '已跳过', key: 'skipped' },
+      uncertain: { text: '提交结果不确定', key: 'pending' }
     }[phase] || { text: '未作答', key: 'idle' };
     var stateNodeEl = el('ip-state');
     if (stateNodeEl) {
@@ -2241,7 +2321,15 @@
       return false;
     }
     var msgs = state.threads[idx] || [];
-    var last = msgs.length ? msgs[msgs.length - 1] : null;
+    // 错误气泡只是临时提示：跳过它继续判断，避免“追问未答”被误判成已完成
+    var last = null;
+    for (var i = msgs.length - 1; i >= 0; i -= 1) {
+      if (msgs[i] && msgs[i].role === 'error') {
+        continue;
+      }
+      last = msgs[i];
+      break;
+    }
     return !!(last && last.role === 'ai' && !last.note && asText(last.text, '').trim());
   }
 
@@ -2261,6 +2349,10 @@
     if (!mainAnswerText(state.index) && isQuestionSkipped(state.index)) {
       return 'skipped';
     }
+    // 提交结果不确定：输入仍在，但答案尚未确认入库，不能算“已回答”
+    if (state.uncertainIndexes && state.uncertainIndexes[state.index]) {
+      return 'uncertain';
+    }
     var input = el('answer-input');
     if (input && input.value.trim()) {
       return 'typing'; // 已提交后继续输入补充内容时，仍提示“未提交”，避免补充内容被静默丢弃
@@ -2279,7 +2371,8 @@
     followup: { submit: '继续回答追问', tip: '请回答面试官的追问，也可以跳过追问。' },
     'followup-judging': { submit: '正在判断', tip: '面试官正在判断是否继续追问。', disabled: true },
     done: { submit: '进入下一题', tip: '本轮回答完成，可以进入下一题。' },
-    skipped: { submit: '提交回答', tip: '本题已跳过；可补答后提交，或直接进入下一题。' }
+    skipped: { submit: '提交回答', tip: '本题已跳过；可补答后提交，或直接进入下一题。' },
+    uncertain: { submit: '重新提交', tip: '上次提交结果不确定：答案可能已提交，也可能未提交。重新提交前会再次确认。' }
   };
 
   /**
@@ -2319,6 +2412,8 @@
           : '本轮回答已完成，点击进入下一题';
       } else if (pending) {
         submitBtn.title = '提交对追问的回答';
+      } else if (phase === 'uncertain') {
+        submitBtn.title = '重新提交前会提示可能重复提交的风险';
       } else if (disabled) {
         submitBtn.title = '正在等待面试官判断，请稍候';
       } else {
@@ -2513,6 +2608,24 @@
     scheduleInterviewSnapshot(); // 追问 / 回答气泡一并保存，刷新后能显示已完成的追问轮次
   }
 
+  /** 移除某题末尾的错误气泡：重试成功或再次失败时避免同一错误刷屏 */
+  function dropTrailingErrorMessages(index) {
+    var list = state.threads[index];
+    if (!Array.isArray(list) || !list.length) {
+      return false;
+    }
+    var changed = false;
+    while (list.length && list[list.length - 1] && list[list.length - 1].role === 'error') {
+      list.pop();
+      changed = true;
+    }
+    if (changed) {
+      renderThread();
+      scheduleInterviewSnapshot();
+    }
+    return changed;
+  }
+
   var CHAT_HISTORY_ROUNDS = 3;      // 最多保留最近 3 轮
   var CHAT_HISTORY_LIMIT = 1500;    // 约 1500 字符，防 payload 过大
 
@@ -2569,6 +2682,17 @@
       input.focus();
       return;
     }
+    // 上次提交结果不确定（超时 / 断网 / 5xx）：先确认可能重复提交，再重新提交
+    if (state.uncertainIndexes[state.index]) {
+      var confirmed = await askResubmitConfirm();
+      if (!confirmed) {
+        showToast('已保留答案与草稿，未重新提交。');
+        input.focus();
+        return;
+      }
+      delete state.uncertainIndexes[state.index];
+      clearRetry();
+    }
     await sendAnswer(answer, { clearInput: true });
   }
 
@@ -2598,47 +2722,16 @@
       return false;
     }
 
-    // 重试（repeat）：上一次失败时用户回答已经在 threads 与 answers 里，不再重复写入
-    var repeat = !!opts.repeat;
-    if (!repeat) {
-      clearRetry(); // 新的正常提交会作废旧的重试入口
-    }
+    var questionIndex = state.index;
+    clearRetry(); // 新的提交会作废旧的重试入口
 
-    // 先取历史（此时 threads 还没写入本次回答），再渲染本次气泡
-    var history;
-    if (repeat) {
-      var retryMessages = (state.threads[state.index] || []).slice();
-      // 排除上次已写入的同一条回答与错误提示，避免 history 里重复出现
-      while (retryMessages.length) {
-        var tail = retryMessages[retryMessages.length - 1];
-        if (tail && (tail.role === 'user' || tail.role === 'error')) {
-          retryMessages.pop();
-        } else {
-          break;
-        }
-      }
-      history = buildChatHistory(retryMessages);
-    } else {
-      history = buildChatHistory(state.threads[state.index]);
-    }
+    // 先取历史（本次回答尚未写入 threads，错误气泡也不进 history）
+    var history = buildChatHistory(state.threads[questionIndex]);
     // 本次提交是否在回答追问：只影响等待中的按钮文案
-    var replyingToFollowUp = repeat ? !!opts.replyingToFollowUp : hasPendingFollowUp();
+    var replyingToFollowUp = hasPendingFollowUp();
 
-    if (!repeat) {
-      pushMessage('user', answer);
-      delete state.followUpSkipped[state.index]; // 已回答追问，撤销“跳过追问”标记
-      state.answers[state.index] = answer; // 记录本题最新一次回答（含追问回答）
-      clearQuestionSkipped(state.index);   // 补答后不再是“主动跳过”
-      var existingMain = state.mainAnswers[state.index];
-      if (!(typeof existingMain === 'string' && existingMain.trim())) {
-        state.mainAnswers[state.index] = answer; // 首次提交作为主回答，后续追问不覆盖
-      }
-      if (opts.clearInput) {
-        el('answer-input').value = '';
-        state.drafts[state.index] = '';    // 已提交，清掉本题草稿，避免切回来重复出现
-      }
-    }
-    updateProgress();
+    // 关键：请求返回前不写 answers / mainAnswers，也不清空输入与草稿。
+    // 只有 /api/chat 明确成功后才视为“已提交”；失败则保留输入并标记“结果不确定”。
     state.busyPhase = replyingToFollowUp ? 'followup' : 'answer';
     setBusy(true);
     state.voiceSubmitting = true;
@@ -2655,7 +2748,30 @@
       }
       var data = await postJSON(ENDPOINTS.chat, payload, 'chat-followup');
       var followUp = data && typeof data.followUp === 'string' ? data.followUp.trim() : '';
-      clearRetry(); // 追问判断成功，移除失败重试入口
+
+      // 接口明确成功：这时才写入正式回答、清空已提交的输入并切换状态
+      clearRetry();
+      delete state.uncertainIndexes[questionIndex]; // 结果已确认，撤销“待确认”标记
+      dropTrailingErrorMessages(questionIndex);
+      pushMessage('user', answer);
+      delete state.followUpSkipped[questionIndex]; // 已回答追问，撤销“跳过追问”标记
+      state.answers[questionIndex] = answer;       // 记录本题最新一次回答（含追问回答）
+      clearQuestionSkipped(questionIndex);         // 补答后不再是“主动跳过”
+      var existingMain = state.mainAnswers[questionIndex];
+      if (!(typeof existingMain === 'string' && existingMain.trim())) {
+        state.mainAnswers[questionIndex] = answer; // 首次提交作为主回答，后续追问不覆盖
+      }
+      // 只在输入框仍是刚提交的内容（或调用方要求清空）时清空，避免误删用户新输入
+      var submitInput = el('answer-input');
+      var leftText = submitInput ? submitInput.value.trim() : '';
+      if (opts.clearInput || !leftText || leftText === answer.trim()) {
+        if (submitInput) {
+          submitInput.value = '';
+        }
+        state.drafts[questionIndex] = '';
+      }
+      updateProgress();
+
       if (followUp) {
         pushMessage('ai', followUp);
       } else {
@@ -2675,11 +2791,11 @@
         var answeredIndexes = Array.isArray(state.practiceSession.answeredIndexes)
           ? state.practiceSession.answeredIndexes.slice()
           : [];
-        if (answeredIndexes.indexOf(state.index) === -1) {
-          answeredIndexes.push(state.index);
+        if (answeredIndexes.indexOf(questionIndex) === -1) {
+          answeredIndexes.push(questionIndex);
         }
         updatePracticeSession({
-          currentIndex: state.index,
+          currentIndex: questionIndex,
           answeredIndexes: answeredIndexes,
           answeredCount: answeredIndexes.length
         });
@@ -2688,26 +2804,28 @@
     } catch (err) {
       var failureCode = err && err.code ? String(err.code) : '';
       var failureDetail = (err && err.message) ? err.message : '未知错误';
-      var uncertain = failureCode === 'TIMEOUT';
-      var failureText = uncertain
-        ? '请求超时，AI 追问结果可能已提交也可能未提交。你的回答已保存在本题，请先检查当前题目状态，再决定是否重试。'
-        : '获取追问失败：' + failureDetail + '。你的回答已保存在本题，可重试获取追问，或直接进入下一题。';
+      var isTimeout = failureCode === 'TIMEOUT';
+      var isNetwork = failureCode === 'NETWORK';
+      // 区分“可能已到达服务器”和“可能没到达”，但都不承诺一定未提交
+      var causeText = isTimeout
+        ? '请求超时（' + Math.round(API_TIMEOUT_MS / 1000) + ' 秒）：请求可能已到达服务器，结果不确定。'
+        : isNetwork
+          ? '网络已断开：请求可能未到达服务器，但也不能保证一定未提交。'
+          : '提交失败（' + (failureDetail || '未知错误') + '）：服务端是否已保存无法确认。';
+      var failureText = causeText + '答案可能已经提交，也可能未提交，请确认后再重试。你的输入已保留。';
 
-      // 重试再次失败时先移除上一条错误气泡，避免同一错误刷屏
-      var threadList = state.threads[state.index] || [];
-      var lastMsg = threadList.length ? threadList[threadList.length - 1] : null;
-      if (repeat && lastMsg && lastMsg.role === 'error') {
-        threadList.pop();
-      }
+      // 结果不确定：保留输入与草稿，不写入 answers，只标记“待确认”
+      state.uncertainIndexes[questionIndex] = true;
+      dropTrailingErrorMessages(questionIndex); // 同一错误不刷屏
       pushMessage('error', failureText);
 
       showRetry({
         kind: 'chat',
-        index: state.index,
+        index: questionIndex,
         answer: answer,
         replyingToFollowUp: replyingToFollowUp,
         message: failureText,
-        retryLabel: uncertain ? '仍然重试获取追问' : '重新获取追问'
+        retryLabel: '重试提交（需确认）'
       });
       if (state.voiceMode) {
         setVoiceState('提交失败，可重试或切换到纯文字模式。', 'error');
@@ -2899,7 +3017,8 @@
     answered: { label: '已回答' },
     skipped: { label: '已跳过' },
     judging: { label: '正在等待 AI 判断' },
-    followup: { label: '有未回答追问' }
+    followup: { label: '有未回答追问' },
+    uncertain: { label: '提交结果不确定' }
   };
   var questionNavSignature = '';
 
@@ -2951,6 +3070,9 @@
       if (phase === 'skipped') {
         return 'skipped';
       }
+      if (phase === 'uncertain') {
+        return 'uncertain';
+      }
       return isQuestionAnswered(index) ? 'answered' : 'unanswered';
     }
     if (hasPendingFollowUp(index)) {
@@ -2961,6 +3083,10 @@
     }
     if (isQuestionSkipped(index)) {
       return 'skipped';
+    }
+    // 提交结果不确定：既不是已回答，也不是未作答
+    if (state.uncertainIndexes && state.uncertainIndexes[index]) {
+      return 'uncertain';
     }
     if (questionDraftText(index)) {
       return 'typing';
@@ -3028,8 +3154,11 @@
     nav.hidden = false;
     list.textContent = '';
 
-    var counts = { answered: 0, typing: 0, followup: 0, judging: 0, skipped: 0, unanswered: 0 };
+    var counts = { answered: 0, typing: 0, followup: 0, judging: 0, skipped: 0, uncertain: 0, unanswered: 0 };
     states.forEach(function (key) {
+      if (counts[key] === undefined) {
+        counts[key] = 0; // 防御：新增状态未登记时也不出现 NaN
+      }
       counts[key] += 1;
     });
 
@@ -3037,6 +3166,7 @@
     if (summary) {
       summary.textContent = '共 ' + total + ' 题 · 已回答 ' + counts.answered +
         ' · 待提交 ' + counts.typing + ' · 追问中 ' + counts.followup +
+        (counts.uncertain ? ' · 待确认 ' + counts.uncertain : '') +
         ' · 未作答 ' + counts.unanswered;
     }
 
@@ -3048,6 +3178,8 @@
       if (key === 'followup') {
         // 已回答 + 有未回答追问：无障碍名称里同时说明两件事
         stateText = (answered ? '已回答' : '未作答') + '，有未回答追问';
+      } else if (key === 'uncertain') {
+        stateText = '提交结果不确定，答案可能已提交也可能未提交';
       } else {
         stateText = meta.label;
       }
@@ -3063,7 +3195,8 @@
       btn.type = 'button';
       btn.className = 'qnav-btn qnav-btn--' + key +
         (index === state.index ? ' is-current' : '') +
-        (key === 'skipped' && hasDraft ? ' has-draft' : '');
+        (key === 'skipped' && hasDraft ? ' has-draft' : '') +
+        (key === 'uncertain' && hasDraft ? ' has-draft' : '');
       btn.textContent = String(index + 1);
       btn.title = '第 ' + (index + 1) + ' 题 · ' + stateText;
       btn.setAttribute('data-state', key);
@@ -3115,6 +3248,7 @@
     state.busy = false;
     state.busyPhase = '';
     state.followUpSkipped = Object.create(null);
+    state.uncertainIndexes = Object.create(null);
     state.retryContext = null;
 
     el('job-badge').textContent = '岗位';
