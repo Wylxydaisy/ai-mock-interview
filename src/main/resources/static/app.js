@@ -5,8 +5,6 @@
   /* ===== 主题：浅色 / 深色（只持久化主题偏好，简历等业务数据仍不落盘） ===== */
   var THEME_KEY = 'ai-interview-theme';
   var THEME_LIST = ['light', 'dark'];
-  // 首页使用指南的展开状态（仅记偏好，不涉及业务数据）
-  var GUIDE_KEY = 'ai-interview-guide-open';
 
   function storedTheme() {
     try {
@@ -595,9 +593,11 @@
   }
 
   /* ===== 视图切换 ===== */
-  var VIEWS = ['jobs', 'prep', 'interview', 'report', 'growth'];
+  // 成长报告已并入首页视图（data-page="growth"），不再作为独立 view
+  var VIEWS = ['jobs', 'prep', 'interview', 'report'];
 
-  function showView(name) {
+  function showView(name, options) {
+    var opts = options || {};
     if (name !== 'interview') {
       stopDictation(false); // 离开答题页立即停止录音并释放麦克风
     }
@@ -608,6 +608,44 @@
       el('view-' + view).hidden = view !== name;
     });
     window.scrollTo(0, 0);
+
+    // 从历史报告详情返回：切回历史报告页并恢复原滚动位置
+    if (name === 'jobs' && homeReturn) {
+      var restore = homeReturn;
+      homeReturn = null;
+      setHomePage(restore.page || 'home', { silent: true, keepScroll: true });
+      var applyScroll = function () {
+        window.scrollTo(0, restore.y || 0);
+      };
+      window.requestAnimationFrame(function () {
+        applyScroll();
+        window.requestAnimationFrame(applyScroll);
+        window.setTimeout(applyScroll, 140);
+      });
+    }
+
+    // 报告返回入口文案跟随来源：历史报告详情返回列表，其余回岗位选择
+    if (name === 'interview') {
+      reportOrigin = '';
+    }
+    var reportHomeBtn = el('btn-home');
+    if (reportHomeBtn) {
+      reportHomeBtn.textContent = reportOrigin === 'history' ? '返回历史报告' : '返回选择岗位';
+    }
+
+
+    // 地址栏同步：答题页 / 报告页 / 首页内部页面
+    // 由 hashchange 触发的切换要保留浏览器已写入的 hash，不能再改写
+    if (opts.keepHash) {
+      return;
+    }
+    if (name === 'interview') {
+      replaceHashSilently('#interview');
+    } else if (name === 'report') {
+      replaceHashSilently('#report');
+    } else if (name === 'jobs') {
+      replaceHashSilently(HOME_HASH[homePage] || '#home');
+    }
   }
 
   /* ===== 通用 UI 片段 ===== */
@@ -2358,9 +2396,15 @@
       return;
     }
     box.hidden = false;
+    var aiRound = 0;
     msgs.forEach(function (msg) {
-      box.appendChild(bubbleNode(msg));
+      var tag = threadTagFor(msg, aiRound);
+      if (msg && msg.role === 'ai' && !msg.note) {
+        aiRound += 1;
+      }
+      box.appendChild(bubbleNode(msg, tag));
     });
+    syncThinkingBubble();
     updateAnswerPrompt();
   }
 
@@ -2993,8 +3037,8 @@
     return svg;
   }
 
-  /** 气泡结构：小圆头像 + 角色标签 + 气泡（AI 在左，我在右） */
-  function bubbleNode(msg) {
+  /** 气泡结构：AI 左侧品牌头像 + 角色/类型标签，用户右侧小猫头像 */
+  function bubbleNode(msg, tagText) {
     var role = msg && msg.role ? msg.role : 'ai';
     var isUser = role === 'user';
 
@@ -3003,22 +3047,50 @@
 
     var avatar = document.createElement('span');
     avatar.className = 'msg-avatar';
-    avatar.setAttribute('aria-hidden', 'true');
     if (isUser) {
-      avatar.textContent = '我';
+      avatar.setAttribute('role', 'img');
+      avatar.setAttribute('aria-label', '用户头像');
+      // 用户头像：浅色银灰猫 / 深色黑猫，两张图由主题切换显隐；缺失时退回“我”
+      ['light', 'dark'].forEach(function (tone) {
+        var cat = document.createElement('img');
+        cat.className = 'msg-avatar-img msg-cat msg-cat--' + tone;
+        cat.alt = '';
+        cat.setAttribute('aria-hidden', 'true');
+        cat.src = tone === 'light'
+          ? 'images/avatar-cat-light.png'
+          : 'images/avatar-cat-dark.png';
+        cat.addEventListener('error', function () {
+          cat.hidden = true;
+        });
+        avatar.appendChild(cat);
+      });
+      var fallback = document.createElement('span');
+      fallback.className = 'msg-avatar-fallback';
+      fallback.setAttribute('aria-hidden', 'true');
+      fallback.textContent = '我';
+      avatar.appendChild(fallback);
     } else {
       avatar.className = 'msg-avatar msg-avatar--ai';
-      avatar.appendChild(aiMarkNode(36));
+      avatar.appendChild(aiMarkNode(40));
     }
 
     var main = document.createElement('div');
     main.className = 'msg-main';
 
-    var label = document.createElement('span');
+    var label = document.createElement('div');
     label.className = 'msg-role';
-    label.textContent = isUser
-      ? '我'
-      : (role === 'error' ? '提示' : (msg && msg.note ? '面试官' : '面试官追问'));
+
+    var nameNode = document.createElement('span');
+    nameNode.className = 'msg-role-name';
+    nameNode.textContent = isUser ? '我' : (role === 'error' ? '提示' : 'AI 面试官');
+    label.appendChild(nameNode);
+
+    if (tagText) {
+      var tagNode = document.createElement('span');
+      tagNode.className = 'msg-tag' + (role === 'error' ? ' msg-tag--error' : '');
+      tagNode.textContent = tagText;
+      label.appendChild(tagNode);
+    }
 
     var bubble = document.createElement('div');
     bubble.className = 'bubble bubble--' + role + (msg && msg.pending ? ' bubble--pending' : '');
@@ -3033,6 +3105,81 @@
     wrap.appendChild(avatar);
     wrap.appendChild(main);
     return wrap;
+  }
+
+  /** 每条 AI 消息的类型标签：提问 / 追问 n/2 / 说明；用户待确认消息标注“待确认” */
+  function threadTagFor(msg, aiRound) {
+    if (!msg) {
+      return '';
+    }
+    if (msg.role === 'error') {
+      return '错误提示';
+    }
+    if (msg.role === 'user') {
+      return msg.pending ? '待确认' : '';
+    }
+    if (msg.role === 'ai' && msg.note) {
+      return '说明';
+    }
+    if (aiRound <= 0) {
+      return '提问';
+    }
+    return '追问 ' + aiRound + '/' + MAX_FOLLOW_UPS_PER_QUESTION;
+  }
+
+  /** 等待 AI 返回时的单条“思考中”气泡（最多一条，不进入 state.threads） */
+  function syncThinkingBubble() {
+    var box = el('thread');
+    if (!box) {
+      return;
+    }
+    var existing = box.querySelector('.msg--thinking');
+    if (!state.busy) {
+      if (existing) {
+        existing.remove();
+      }
+      return;
+    }
+    if (box.hidden || existing) {
+      return;
+    }
+    var node = document.createElement('div');
+    node.className = 'msg msg--ai msg--thinking';
+
+    var avatar = document.createElement('span');
+    avatar.className = 'msg-avatar msg-avatar--ai';
+    avatar.appendChild(aiMarkNode(40));
+
+    var main = document.createElement('div');
+    main.className = 'msg-main';
+
+    var label = document.createElement('div');
+    label.className = 'msg-role';
+    var nameNode = document.createElement('span');
+    nameNode.className = 'msg-role-name';
+    nameNode.textContent = 'AI 面试官';
+    var tagNode = document.createElement('span');
+    tagNode.className = 'msg-tag';
+    tagNode.textContent = '思考中';
+    label.appendChild(nameNode);
+    label.appendChild(tagNode);
+
+    var bubble = document.createElement('div');
+    bubble.className = 'bubble bubble--ai bubble--thinking';
+    bubble.setAttribute('role', 'status');
+    bubble.setAttribute('aria-label', 'AI 面试官正在思考');
+    for (var i = 0; i < 3; i += 1) {
+      var dot = document.createElement('span');
+      dot.className = 'thinking-dot';
+      dot.setAttribute('aria-hidden', 'true');
+      bubble.appendChild(dot);
+    }
+
+    main.appendChild(label);
+    main.appendChild(bubble);
+    node.appendChild(avatar);
+    node.appendChild(main);
+    box.appendChild(node);
   }
 
   function pushMessage(role, text, meta) {
@@ -3543,6 +3690,67 @@
   };
   var questionNavSignature = '';
 
+  /* ===== 题目导航折叠：默认展开，偏好写入 localStorage ===== */
+  var QNAV_COLLAPSED_KEY = 'ai-mock-interview.qnav-collapsed';
+
+  function qnavIsCollapsed() {
+    try {
+      return window.localStorage.getItem(QNAV_COLLAPSED_KEY) === '1';
+    } catch (e) {
+      return false;
+    }
+  }
+
+  function applyQnavCollapsed(collapsed, persist) {
+    var nav = el('question-nav');
+    var btn = el('btn-qnav-toggle');
+    var label = el('qnav-toggle-label');
+    if (nav) {
+      nav.classList.toggle('is-collapsed', !!collapsed);
+    }
+    if (btn) {
+      btn.setAttribute('aria-expanded', collapsed ? 'false' : 'true');
+      btn.setAttribute('aria-label', collapsed ? '展开题目导航' : '收起题目导航');
+    }
+    if (label) {
+      label.textContent = collapsed ? '展开' : '收起';
+    }
+    if (persist) {
+      try {
+        window.localStorage.setItem(QNAV_COLLAPSED_KEY, collapsed ? '1' : '0');
+      } catch (e) {
+        // 隐私模式写入失败不影响本次折叠
+      }
+    }
+  }
+
+  function setupQuestionNavToggle() {
+    var nav = el('question-nav');
+    var btn = el('btn-qnav-toggle');
+    var head = document.querySelector('#question-nav .question-nav-head');
+    if (!nav) {
+      return;
+    }
+    var toggle = function () {
+      applyQnavCollapsed(!nav.classList.contains('is-collapsed'), true);
+    };
+    if (btn) {
+      btn.addEventListener('click', function (event) {
+        event.stopPropagation();
+        toggle();
+      });
+    }
+    if (head) {
+      head.addEventListener('click', function (event) {
+        if (event.target && event.target.closest('button')) {
+          return;
+        }
+        toggle();
+      });
+    }
+    applyQnavCollapsed(qnavIsCollapsed(), false);
+  }
+
   function questionDraftText(index) {
     if (index === state.index) {
       var input = el('answer-input');
@@ -3616,8 +3824,12 @@
   }
 
   async function jumpToQuestion(target) {
-    if (state.busy || confirmOpen) {
+    if (state.busy) {
+      showToast('正在等待 AI 返回，完成后再切换题目。');
       return;
+    }
+    if (confirmOpen) {
+      return; // 弹窗已打开时由弹窗自己处理，避免叠加确认
     }
     if (typeof target !== 'number' || target < 0 || target >= state.questions.length) {
       return;
@@ -3634,13 +3846,19 @@
       return;
     }
     moveToQuestion(target);
-    // 焦点落到新题输入区（语音模式落到语音作答按钮），不停留在题号上
+    // 跳转后滚动到题目卡片，焦点落到输入区（语音模式为语音作答按钮）
+    var card = el('question-card');
+    if (card && card.scrollIntoView) {
+      var reduceMotion = window.matchMedia
+        && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+      card.scrollIntoView({ block: 'start', behavior: reduceMotion ? 'auto' : 'smooth' });
+    }
     var input = el('answer-input');
     var voiceBtn = el('btn-voice-answer');
     if (state.voiceMode && voiceBtn && !voiceBtn.disabled) {
-      voiceBtn.focus();
+      voiceBtn.focus({ preventScroll: true });
     } else if (input) {
-      input.focus();
+      input.focus({ preventScroll: true });
       try {
         input.setSelectionRange(input.value.length, input.value.length);
       } catch (e) {
@@ -3689,6 +3907,10 @@
         ' · 待提交 ' + counts.typing + ' · 追问中 ' + counts.followup +
         (counts.uncertain ? ' · 待确认 ' + counts.uncertain : '') +
         ' · 未作答 ' + counts.unanswered;
+    }
+    var currentChip = el('question-nav-current');
+    if (currentChip) {
+      currentChip.textContent = '第 ' + (state.index + 1) + '/' + total + ' 题';
     }
 
     states.forEach(function (key, index) {
@@ -3944,6 +4166,7 @@
     // 主按钮文案、下一题与跳过追问的可用性、动态提示统一由状态机刷新
     updateAnswerPrompt();
     updateProgress();
+    syncThinkingBubble();
 
     // 等待 AI 判断时立即落盘 wasBusy，刷新后才能提示“无法确认是否已提交”
     if (value) {
@@ -5376,6 +5599,10 @@
     // 实时报告落盘后统一完成复练会话（即使 finish 流程里 state 出现异常也能写回）
     if (info.source === 'live' && state.practiceKind === 'growth') {
       completePracticeSessionWithReport(report);
+    }
+    // 新报告落盘后，首页历史报告缓存失效，下次进入会重新拉取
+    if (info.source === 'live') {
+      homeHistoryLoaded = false;
     }
     var root = el('report-root');
     root.textContent = '';
@@ -8887,6 +9114,330 @@
     }
   }
 
+  /* ===== 首页侧边目录 + 历史报告入口（仅展示，复用现有接口与报告详情渲染） ===== */
+  var homeReturn = null;
+  var homePage = 'home';
+  var homeHistoryLoaded = false;
+  var suppressHomeHash = false;
+  var reportOrigin = '';
+  var historyScrollY = 0;
+  var HOME_HASH = { home: '#home', jobs: '#jobs', history: '#history', growth: '#growth' };
+  var HASH_HOME = { '#home': 'home', '#jobs': 'jobs', '#history': 'history', '#growth': 'growth' };
+
+  function setHomeNavActive(page) {
+    var items = document.querySelectorAll('.home-nav-item');
+    Array.prototype.forEach.call(items, function (btn) {
+      var on = btn.getAttribute('data-home-page') === page;
+      btn.classList.toggle('is-active', on);
+      if (on) {
+        btn.setAttribute('aria-current', 'page');
+      } else {
+        btn.removeAttribute('aria-current');
+      }
+    });
+  }
+
+  /** 更新 hash 但不触发 hashchange 里的路由逻辑 */
+  function setHashSilently(hash) {
+    if (location.hash === hash) {
+      return;
+    }
+    suppressHomeHash = true;
+    location.hash = hash;
+    window.setTimeout(function () {
+      suppressHomeHash = false;
+    }, 0);
+  }
+
+  /** 只替换地址栏 hash，不新增历史记录（用于答题页 / 报告页 / 内部同步） */
+  function replaceHashSilently(hash) {
+    if (location.hash === hash || !window.history || !window.history.replaceState) {
+      return;
+    }
+    window.history.replaceState(null, '', hash);
+  }
+
+  /** 切换首页内部页面：home / jobs / history */
+  function setHomePage(page, options) {
+    var opts = options || {};
+    if (!HOME_HASH[page]) {
+      page = 'home';
+    }
+    homePage = page;
+    Array.prototype.forEach.call(document.querySelectorAll('.home-page'), function (sec) {
+      sec.hidden = sec.getAttribute('data-page') !== page;
+    });
+    setHomeNavActive(page);
+    if (!opts.silent) {
+      setHashSilently(HOME_HASH[page]);
+    }
+    if (!opts.keepScroll) {
+      window.scrollTo(0, 0);
+    }
+  }
+
+  function isInterviewActive() {
+    var view = el('view-interview');
+    return !!view && !view.hidden;
+  }
+
+  function setupHomeSidebar() {
+    var links = Array.prototype.slice.call(document.querySelectorAll('[data-home-page]'));
+    if (!links.length) {
+      return;
+    }
+    links.forEach(function (node) {
+      node.addEventListener('click', function (event) {
+        var page = node.getAttribute('data-home-page');
+        if (!HOME_HASH[page]) {
+          return;
+        }
+        if (node.tagName === 'A') {
+          event.preventDefault();
+        }
+        if (state.busy) {
+          showToast('正在等待 AI 返回，完成后再切换页面。');
+          return;
+        }
+        if (confirmOpen) {
+          return;
+        }
+        if (isInterviewActive()) {
+          showToast('面试进行中，请先完成或重新选择岗位。');
+          return;
+        }
+        if (page === 'growth') {
+          openGrowth(false);
+          return;
+        }
+        showView('jobs');
+        setHomePage(page);
+        if (page === 'history') {
+          loadHomeHistory();
+        }
+      });
+    });
+
+    // 浏览器前进 / 后退：按 hash 恢复页面；面试进行中则拦截，避免丢失未提交内容
+    window.addEventListener('hashchange', function () {
+      if (suppressHomeHash) {
+        return;
+      }
+      var page = HASH_HOME[location.hash];
+      if (!page) {
+        return;
+      }
+      if (isInterviewActive() && state.questions.length) {
+        showToast('面试进行中，请先完成或重新选择岗位。');
+        replaceHashSilently('#interview');
+        return;
+      }
+      if (confirmOpen || state.busy) {
+        replaceHashSilently(HOME_HASH[homePage]);
+        return;
+      }
+      // 成长报告需要重新渲染聚合数据，走统一的 openGrowth 入口
+      if (page === 'growth') {
+        if (homePage === 'growth' && el('view-jobs') && !el('view-jobs').hidden) {
+          return;
+        }
+        openGrowth(false, { keepHash: true });
+        return;
+      }
+      if (page === homePage && el('view-jobs') && !el('view-jobs').hidden) {
+        return;
+      }
+      showView('jobs', { keepHash: true });
+      setHomePage(page, { silent: true });
+      if (page === 'history') {
+        loadHomeHistory();
+      }
+    });
+
+    // 首次加载：有 #jobs / #history 时恢复到对应页面
+    window.setTimeout(function () {
+      var view = el('view-jobs');
+      if (!view || view.hidden) {
+        return;
+      }
+      var initial = HASH_HOME[location.hash];
+      if (initial === 'growth') {
+        openGrowth(false, { keepHash: true });
+      } else if (initial) {
+        setHomePage(initial, { silent: true, keepScroll: true });
+        if (initial === 'history') {
+          loadHomeHistory();
+        }
+      } else {
+        setHomePage(homePage, { silent: true, keepScroll: true });
+        // 刷新在 #interview / #report 上但已回到岗位页：清掉失效 hash，避免地址与页面不一致
+        if (location.hash && !HASH_HOME[location.hash]) {
+          replaceHashSilently(HOME_HASH[homePage]);
+        }
+      }
+    }, 0);
+  }
+
+  function homeReportTimeText(item) {
+    var d = item && item.createdAt ? new Date(item.createdAt) : parseReportTime(item && item.file);
+    if (!d || isNaN(d.getTime())) {
+      return '时间未知';
+    }
+    function pad(n) {
+      return n < 10 ? '0' + n : String(n);
+    }
+    return d.getFullYear() + '-' + pad(d.getMonth() + 1) + '-' + pad(d.getDate()) +
+      ' ' + pad(d.getHours()) + ':' + pad(d.getMinutes());
+  }
+
+  function homeReportModeText(mode) {
+    if (mode === 'real') {
+      return '真实评分';
+    }
+    if (mode === 'demo') {
+      return '演示模式';
+    }
+    if (mode === 'fallback') {
+      return '兜底数据';
+    }
+    return mode ? asText(mode, '模式未知') : '模式未知';
+  }
+
+  function homeReportCard(item) {
+    var card = document.createElement('button');
+    card.type = 'button';
+    card.className = 'home-report-card';
+    card.title = '查看该历史报告';
+
+    var head = document.createElement('span');
+    head.className = 'home-report-head';
+
+    var job = document.createElement('span');
+    job.className = 'badge badge--current';
+    job.textContent = JOB_NAME_FALLBACK[item.job] || asText(item.job, '未知岗位');
+
+    var mode = document.createElement('span');
+    mode.className = 'home-report-mode';
+    mode.textContent = homeReportModeText(item.mode);
+
+    var time = document.createElement('span');
+    time.className = 'home-report-time';
+    time.textContent = homeReportTimeText(item);
+
+    head.appendChild(job);
+    head.appendChild(mode);
+    head.appendChild(time);
+
+    var dims = document.createElement('span');
+    dims.className = 'home-report-dims';
+    var scores = item && item.scores ? item.scores : {};
+    var dimFields = [
+      ['technical', '技术正确性'],
+      ['depth', '知识深度'],
+      ['logic', '表达逻辑'],
+      ['match', '岗位匹配度']
+    ];
+    var hasScore = dimFields.some(function (pair) {
+      return typeof scores[pair[0]] === 'number' && scores[pair[0]] > 0;
+    });
+    if (hasScore) {
+      dimFields.forEach(function (pair) {
+        var cell = document.createElement('span');
+        cell.className = 'home-report-dim';
+        var value = scores[pair[0]];
+        cell.textContent = pair[1] + ' ' + (typeof value === 'number' ? value : '—');
+        dims.appendChild(cell);
+      });
+    } else {
+      var none = document.createElement('span');
+      none.className = 'home-report-dim home-report-dim--muted';
+      none.textContent = '未评分';
+      dims.appendChild(none);
+    }
+
+    var foot = document.createElement('span');
+    foot.className = 'home-report-foot';
+    var file = document.createElement('span');
+    file.className = 'home-report-file';
+    file.textContent = item.file;
+    var cta = document.createElement('span');
+    cta.className = 'home-report-cta';
+    cta.textContent = '查看报告';
+    foot.appendChild(file);
+    foot.appendChild(cta);
+
+    card.appendChild(head);
+    card.appendChild(dims);
+    card.appendChild(foot);
+
+    card.addEventListener('click', function () {
+      openHomeReport(item.file, card);
+    });
+    return card;
+  }
+
+  async function loadHomeHistory(force) {
+    var box = el('home-history-list');
+    if (!box) {
+      return;
+    }
+    if (!force && homeHistoryLoaded) {
+      return;
+    }
+    box.textContent = '';
+    box.appendChild(stateNode('正在加载历史报告…'));
+
+    try {
+      var data = await apiFetch(ENDPOINTS.reportDetails, { action: 'load-report-list' });
+      var items = data && Array.isArray(data.reports)
+        ? data.reports.filter(function (item) {
+          return item && typeof item.file === 'string' && item.file.trim();
+        })
+        : [];
+
+      box.textContent = '';
+      var sub = el('home-history-sub');
+      if (sub) {
+        sub.textContent = items.length
+          ? '共 ' + items.length + ' 份 · 数据来自服务器报告目录，点击可查看完整报告'
+          : '完成模拟面试后，可在这里回看评分、追问记录与改进建议。';
+      }
+
+      if (!items.length) {
+        var empty = document.createElement('p');
+        empty.className = 'home-history-empty';
+        empty.textContent = '还没有历史报告。完成一次模拟面试后，可在这里查看评分、追问记录和改进建议。';
+        box.appendChild(empty);
+        return;
+      }
+
+      items.forEach(function (item) {
+        box.appendChild(homeReportCard(item));
+      });
+      homeHistoryLoaded = true;
+    } catch (err) {
+      homeHistoryLoaded = false;
+      box.textContent = '';
+      box.appendChild(errorNode(err, loadHomeHistory));
+    }
+  }
+
+  function openHomeReport(file, card) {
+    reportOrigin = 'history';
+    historyScrollY = window.scrollY || window.pageYOffset || 0;
+    homeReturn = {
+      y: historyScrollY,
+      page: 'history'
+    };
+    openHistoryReport(file, card).finally(function () {
+      var report = el('view-report');
+      if (!report || report.hidden) {
+        homeReturn = null;
+        reportOrigin = '';
+      }
+    });
+  }
+
   /* ===== 视图四：成长报告（纯前端聚合历史报告） ===== */
   var GROWTH_LIMIT = 30; // 最多读取最近 30 份
   var DIMENSION_ADVICE = {
@@ -9735,8 +10286,11 @@
     );
   }
 
-  async function openGrowth(force) {
-    showView('growth');
+  async function openGrowth(force, options) {
+    var opts = options || {};
+    // 成长报告已是首页视图内的独立页面：先切回岗位视图，再切到 growth 页
+    showView('jobs', { keepHash: !!opts.keepHash });
+    setHomePage('growth', { silent: !!opts.keepHash });
     var root = el('growth-root');
     var progress = el('growth-progress');
     var refreshBtn = el('btn-growth-refresh');
@@ -10949,15 +11503,28 @@
     var visible = data.reports || [];
     var modes = data.modes || {};
     var jobOnlyEmpty = filter !== 'all' && !visible.length;
+    var hasAnyReport = !!opts.allCount;
 
-    var section = growthPanel(jobOnlyEmpty ? '暂无该岗位已记录报告' : '暂无可统计的真实模式报告');
+    var section = growthPanel(jobOnlyEmpty
+      ? '暂无该岗位已记录报告'
+      : (hasAnyReport ? '暂无可统计的真实模式报告' : '还没有历史报告'));
 
     var p = document.createElement('p');
     p.className = 'growth-empty-text';
     p.textContent = jobOnlyEmpty
       ? '暂无该岗位已记录报告；旧历史报告未记录岗位，请重新面试生成新报告。'
-      : '暂无可统计的真实模式报告，请先完成一次真实面试。';
+      : (hasAnyReport
+        ? '暂无可统计的真实模式报告，请先完成一次真实面试。'
+        : '完成一次模拟面试后，这里会展示你的历史评分和能力变化趋势。');
     section.appendChild(p);
+
+    // 有报告但没有可计入的 real 数据：明确说明不足以生成趋势，避免误读为 0 分趋势
+    if (hasAnyReport && !jobOnlyEmpty && !modes.real) {
+      var unsupported = document.createElement('p');
+      unsupported.className = 'growth-empty-hint';
+      unsupported.textContent = '当前数据暂不足以生成趋势图，完成更多真实面试后再查看能力变化。';
+      section.appendChild(unsupported);
+    }
 
     if (jobOnlyEmpty && opts.allCount) {
       var oldHint = document.createElement('p');
@@ -10993,6 +11560,7 @@
     btn.textContent = text;
     btn.addEventListener('click', function () {
       showView('jobs');
+      setHomePage('jobs');
     });
     return btn;
   }
@@ -12263,8 +12831,40 @@
     }
 
     el('btn-home').addEventListener('click', function () {
+      if (reportOrigin === 'history') {
+        reportOrigin = '';
+        homeReturn = { y: historyScrollY, page: 'history' };
+      } else {
+        reportOrigin = '';
+        homeReturn = { y: 0, page: 'jobs' };
+      }
       showView('jobs');
     });
+
+    // 报告页「更多操作」：点击菜单项后自动收起，点击外部或按 Esc 也收起
+    var reportMoreMenu = el('report-more-menu');
+    if (reportMoreMenu) {
+      reportMoreMenu.addEventListener('click', function (event) {
+        var target = event.target;
+        if (target && target.closest && target.closest('.more-menu-list')) {
+          reportMoreMenu.open = false;
+        }
+      });
+      reportMoreMenu.addEventListener('keydown', function (event) {
+        if (event.key === 'Escape') {
+          reportMoreMenu.open = false;
+          var summary = reportMoreMenu.querySelector('summary');
+          if (summary) {
+            summary.focus();
+          }
+        }
+      });
+      document.addEventListener('click', function (event) {
+        if (reportMoreMenu.open && !reportMoreMenu.contains(event.target)) {
+          reportMoreMenu.open = false;
+        }
+      });
+    }
 
     // 报告页：演示模式 / 复制文本摘要 / 导出 JSON（纯前端，不依赖后端账号）
     var demoBtn = el('btn-demo');
@@ -12367,10 +12967,17 @@
       });
     }
     el('btn-growth-back').addEventListener('click', function () {
-      showView(state.liveReport ? 'report' : 'jobs');
+      // 有已渲染的报告（实时或历史详情）就回到报告详情，否则回首页
+      if (state.reportView) {
+        showView('report');
+        return;
+      }
+      showView('jobs');
+      setHomePage('home');
     });
     el('btn-growth-home').addEventListener('click', function () {
       showView('jobs');
+      setHomePage('home');
     });
 
     setupVoice();
@@ -12378,7 +12985,15 @@
     initTtsVoices();
     setBusy(false);
     setupHomeBanner();
-    setupGuide();
+    setupQuestionNavToggle();
+    setupHomeSidebar();
+    var homeHistoryRefresh = el('btn-home-history-refresh');
+    if (homeHistoryRefresh) {
+      homeHistoryRefresh.addEventListener('click', function () {
+        loadHomeHistory(true);
+      });
+    }
+    loadHomeHistory();
     // 刷新 / 关闭页面前同步保存一次，避免防抖窗口内的输入丢失
     window.addEventListener('pagehide', saveInterviewSnapshot);
     restoreInterviewOnLoad(); // 有可恢复的答题进度时直接进入答题页并给出温和提示
@@ -12407,6 +13022,10 @@
     var startBtn = el('btn-banner-start');
     if (startBtn) {
       startBtn.addEventListener('click', function () {
+        // 从首页切到岗位选择页，再滚到岗位标题并聚焦第一个岗位卡
+        if (homePage !== 'jobs') {
+          setHomePage('jobs');
+        }
         var list = el('jobs-list');
         if (!list) {
           return;
@@ -12422,28 +13041,6 @@
         target.scrollIntoView({ block: 'start', behavior: reduceMotion ? 'auto' : 'smooth' });
       });
     }
-  }
-
-  /** 使用指南：默认收起；展开偏好写入 localStorage，存储不可用时静默保持收起 */
-  function setupGuide() {
-    var guide = document.querySelector('#view-jobs .guide');
-    if (!guide) {
-      return;
-    }
-    try {
-      if (window.localStorage.getItem(GUIDE_KEY) === '1') {
-        guide.open = true;
-      }
-    } catch (e) {
-      guide.open = false;
-    }
-    guide.addEventListener('toggle', function () {
-      try {
-        window.localStorage.setItem(GUIDE_KEY, guide.open ? '1' : '0');
-      } catch (e) {
-        // 隐私模式写入失败不影响折叠交互
-      }
-    });
   }
 
   if (document.readyState === 'loading') {

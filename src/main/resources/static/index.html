@@ -7,37 +7,43 @@
   <link rel="stylesheet" href="style.css">
 </head>
 <body>
+  <!-- 公共品牌图形：页头与侧栏共用同一份内联 SVG，避免两处各维护一份 -->
+  <svg class="svg-defs" width="0" height="0" aria-hidden="true" focusable="false"
+    xmlns="http://www.w3.org/2000/svg">
+    <defs>
+      <!-- 左斜杠：浅蓝紫渐变 -->
+      <linearGradient id="y-left-grad" x1="15%" y1="10%" x2="85%" y2="90%">
+        <stop offset="0%" stop-color="#C2D0FF"></stop>
+        <stop offset="55%" stop-color="#9AB1FF"></stop>
+        <stop offset="100%" stop-color="#7F9CFF"></stop>
+      </linearGradient>
+      <!-- 右斜杠+竖直主干：深蓝渐变 -->
+      <linearGradient id="y-right-grad" x1="70%" y1="8%" x2="25%" y2="95%">
+        <stop offset="0%" stop-color="#5F89FF"></stop>
+        <stop offset="45%" stop-color="#3F6BF5"></stop>
+        <stop offset="100%" stop-color="#1E3EC4"></stop>
+      </linearGradient>
+    </defs>
+    <symbol id="brand-logo" viewBox="0 0 160 200">
+      <!-- 左斜杠（浅色，单独一条，稍短略低） -->
+      <path d="M80 108 L36 61" fill="none" stroke="url(#y-left-grad)" stroke-width="27"
+        stroke-linecap="round"></path>
+      <!-- 右斜杠 + 竖直主干（深色，一条连续折线，压在左臂根部形成明显分界） -->
+      <path d="M126 42 L80 108 L80 172" fill="none" stroke="url(#y-right-grad)" stroke-width="29"
+        stroke-linecap="round" stroke-linejoin="round"></path>
+      <!-- 橙星：中轴线 x=80，悬空，不碰 Y -->
+      <path d="M80 14 C82.4 23.5 85.8 27 95 29.5 C85.8 32 82.4 35.5 80 45 C77.6 35.5 74.2 32 65 29.5 C74.2 27 77.6 23.5 80 14 Z"
+        fill="#F5A623"></path>
+    </symbol>
+  </svg>
+
   <header class="app-header">
     <div class="wrap header-bar">
       <div class="brand">
         <span class="brand-mark" aria-hidden="true">
           <svg viewBox="0 0 160 200" fill="none" aria-hidden="true" preserveAspectRatio="xMidYMid meet"
             xmlns="http://www.w3.org/2000/svg">
-            <defs>
-              <!-- 左斜杠：浅蓝紫渐变 -->
-              <linearGradient id="y-left-grad" x1="15%" y1="10%" x2="85%" y2="90%">
-                <stop offset="0%" stop-color="#C2D0FF"></stop>
-                <stop offset="55%" stop-color="#9AB1FF"></stop>
-                <stop offset="100%" stop-color="#7F9CFF"></stop>
-              </linearGradient>
-              <!-- 右斜杠+竖直主干：深蓝渐变 -->
-              <linearGradient id="y-right-grad" x1="70%" y1="8%" x2="25%" y2="95%">
-                <stop offset="0%" stop-color="#5F89FF"></stop>
-                <stop offset="45%" stop-color="#3F6BF5"></stop>
-                <stop offset="100%" stop-color="#1E3EC4"></stop>
-              </linearGradient>
-            </defs>
-
-            <!-- 左斜杠（浅色，单独一条，稍短略低） -->
-            <path d="M80 108 L36 61" stroke="url(#y-left-grad)" stroke-width="27" stroke-linecap="round"></path>
-
-            <!-- 右斜杠 + 竖直主干（深色，一条连续折线，压在左臂根部形成明显分界） -->
-            <path d="M126 42 L80 108 L80 172" stroke="url(#y-right-grad)" stroke-width="29"
-              stroke-linecap="round" stroke-linejoin="round"></path>
-
-            <!-- 橙星：中轴线 x=80，悬空，不碰 Y -->
-            <path d="M80 14 C82.4 23.5 85.8 27 95 29.5 C85.8 32 82.4 35.5 80 45 C77.6 35.5 74.2 32 65 29.5 C74.2 27 77.6 23.5 80 14 Z"
-              fill="#F5A623"></path>
+            <use href="#brand-logo"></use>
           </svg>
         </span>
         <div class="brand-text">
@@ -54,83 +60,203 @@
   </header>
 
   <main class="wrap">
-    <!-- 视图一：岗位选择 -->
-    <section id="view-jobs" class="view" aria-label="岗位选择">
-      <!-- 首页主视觉：图片缺失时降级为主题渐变占位，不出现裂图 -->
-      <div id="home-banner" class="home-banner">
-        <img id="home-banner-img" class="home-banner-img" src="images/interview-banner.jpg" alt=""
-          width="1761" height="1079" decoding="async">
-        <span class="home-banner-mask" aria-hidden="true"></span>
-        <div class="home-banner-content">
-          <p class="home-banner-eyebrow">AI 模拟面试 · 能力评估</p>
-          <h2 class="home-banner-title">选好岗位，逐题演练</h2>
-          <p class="home-banner-sub">选择目标岗位，逐题演练，获得可追溯的能力评估与改进建议。</p>
-          <div class="home-banner-actions">
-            <button id="btn-banner-start" class="btn home-banner-cta" type="button">开始模拟面试</button>
-            <span class="home-banner-hint">
-              <svg class="home-banner-hint-icon" viewBox="0 0 20 20" width="14" height="14" fill="none"
-                stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"
-                aria-hidden="true">
-                <rect x="2" y="5" width="16" height="10" rx="2"></rect>
-                <path d="M5.5 8.5h.1M8.5 8.5h.1M11.5 8.5h.1M14.5 8.5h.1M6.5 12h7"></path>
+    <!-- 视图一：岗位选择（左目录 + 右内容） -->
+    <section id="view-jobs" class="view view-jobs" aria-label="岗位选择">
+      <div class="home-shell">
+        <aside class="home-sidebar" aria-label="首页导航">
+          <button class="home-sidebar-brand" type="button" data-home-page="home" aria-label="回到首页">
+            <span class="home-brand-logo" aria-hidden="true">
+              <svg viewBox="0 0 160 200" fill="none" aria-hidden="true" preserveAspectRatio="xMidYMid meet"
+                xmlns="http://www.w3.org/2000/svg">
+                <use href="#brand-logo"></use>
               </svg>
-              支持纯文字 / 语音作答
             </span>
+            <span class="home-brand-name">AI 模拟面试</span>
+          </button>
+          <nav class="home-nav" aria-label="首页区块">
+            <button class="home-nav-item is-active" type="button" data-home-page="home" aria-current="page">
+              <svg viewBox="0 0 20 20" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.6"
+                stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <path d="M3 9.5 10 3l7 6.5"></path>
+                <path d="M5 9v7h10V9"></path>
+              </svg>
+              <span>首页</span>
+            </button>
+            <button class="home-nav-item" type="button" data-home-page="jobs">
+              <svg viewBox="0 0 20 20" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.6"
+                stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <rect x="3" y="3" width="6" height="6" rx="1.5"></rect>
+                <rect x="11" y="3" width="6" height="6" rx="1.5"></rect>
+                <rect x="3" y="11" width="6" height="6" rx="1.5"></rect>
+                <rect x="11" y="11" width="6" height="6" rx="1.5"></rect>
+              </svg>
+              <span>选择岗位</span>
+            </button>
+            <button class="home-nav-item" type="button" data-home-page="history">
+              <svg viewBox="0 0 20 20" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.6"
+                stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <path d="M5 3h7l3 3v11H5z"></path>
+                <path d="M8 9h4M8 12h4"></path>
+              </svg>
+              <span>历史报告</span>
+            </button>
+            <button class="home-nav-item" type="button" data-home-page="growth">
+              <svg viewBox="0 0 20 20" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.6"
+                stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <path d="M2 17h16"></path>
+                <path d="M5 17v-5"></path>
+                <path d="M10 17V8"></path>
+                <path d="M15 17V4"></path>
+              </svg>
+              <span>成长报告</span>
+            </button>
+          </nav>
+          <p class="home-sidebar-note">选择岗位后逐题作答，结束后可在这里回看报告。</p>
+        </aside>
+
+        <div class="home-content">
+          <section class="home-page" data-page="home" id="home-page-home">
+          <div class="hero" id="home-top">
+            <p class="hero-eyebrow">
+              <span class="hero-eyebrow-dot" aria-hidden="true"></span>
+              AI 模拟面试 · 能力评估
+            </p>
+            <h2 class="hero-title">
+              <span class="hero-title-line">贴合岗位的<span class="hero-title-accent">深度追问</span></span>
+              <span class="hero-title-line">有据可依的<span class="hero-title-accent">能力评估</span></span>
+            </h2>
+
+            <div class="hero-main">
+              <div class="hero-copy">
+                <p class="hero-sub">
+                  选择目标岗位，逐题作答；AI 会结合岗位进行深度追问，并生成有依据、可追溯的能力评估。
+                </p>
+
+          <div class="hero-actions">
+            <button id="btn-banner-start" class="btn btn-primary hero-cta" type="button">开始模拟面试</button>
+            <a class="btn btn-secondary hero-cta-secondary" href="#jobs" data-home-page="jobs">浏览岗位</a>
           </div>
-        </div>
-      </div>
 
-      <div class="view-head" id="jobs-heading">
-        <h2 class="view-title view-title--flush">选择面试岗位</h2>
-        <button id="btn-growth-jobs" class="btn btn-secondary" type="button">成长报告（历史趋势）</button>
-      </div>
-
-      <!-- 默认收起，展开偏好由 localStorage 记录（脚本不可用时保持收起） -->
-      <details class="guide card">
-        <summary class="guide-summary">
-          <span class="guide-icon" aria-hidden="true">
-            <svg viewBox="0 0 20 20" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round">
-              <circle cx="10" cy="10" r="8"></circle>
-              <path d="M10 9v5"></path>
-              <path d="M10 6.2v.1"></path>
+          <p class="hero-hint">
+            <svg viewBox="0 0 20 20" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.6"
+              stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <rect x="2" y="5" width="16" height="10" rx="2"></rect>
+              <path d="M5.5 8.5h.1M8.5 8.5h.1M11.5 8.5h.1M14.5 8.5h.1M6.5 12h7"></path>
             </svg>
-          </span>
-          <span class="guide-title">使用指南 · 三步完成一次模拟面试</span>
-          <span class="guide-toggle" aria-hidden="true"></span>
-        </summary>
+            支持纯文字 / 语音作答 · 草稿保存在本地浏览器
+          </p>
 
-        <div class="guide-body">
-          <ol class="guide-steps">
-            <li>
-              <strong>选择岗位</strong>
-              <p class="guide-step-main">选定「Java 后端」或「Web 前端」，题目按岗位匹配。</p>
-              <p class="guide-step-extra">岗位卡上标注了该岗位的核心考点方向。</p>
-            </li>
-            <li>
-              <strong>逐题作答</strong>
-              <p class="guide-step-main">纯文字输入或切换「语音模式」作答，AI 会继续追问。</p>
-              <p class="guide-step-extra">可用「上一题 / 下一题」切题；语音模式需在顶部切换并允许麦克风权限。</p>
-            </li>
-            <li>
-              <strong>查看报告</strong>
-              <p class="guide-step-main">结束即生成四维评分与改进建议，逐题给出评分依据。</p>
-              <p class="guide-step-extra">报告可保存、回看，并支持导出与打印。</p>
-            </li>
-          </ol>
-
-          <ul class="guide-tags">
+          <ul class="hero-tags">
             <li>多轮追问</li>
             <li>四维评分</li>
             <li>评分依据可追溯</li>
             <li>专项复练</li>
           </ul>
-
-          <p class="guide-tip">建议先完整走一遍：选岗位 → 答两题 → 结束看报告，约两分钟。</p>
         </div>
-      </details>
 
-      <div id="jobs-list" class="job-list">
-        <p class="state">正在加载岗位…</p>
+        <aside class="hero-panel" aria-label="AI 面试能力评估预览">
+          <div id="home-banner" class="hero-media" aria-hidden="true">
+            <img id="home-banner-img" class="hero-media-img" src="images/interview-banner.jpg" alt=""
+              width="1761" height="1079" decoding="async">
+            <span class="hero-media-scrim"></span>
+          </div>
+
+          <div class="hero-panel-head">
+            <span class="hero-panel-title">AI 面试能力评估</span>
+            <span class="hero-panel-badge">预览</span>
+          </div>
+
+          <div class="hero-chat">
+            <span class="hero-avatar" aria-hidden="true">AI</span>
+            <p class="hero-bubble">请选择目标岗位，逐题作答；我会根据回答继续追问，并在结束后给出可追溯的能力评估。</p>
+          </div>
+
+          <div class="hero-question">
+            <span class="hero-q-tag">示例题目</span>
+            <p class="hero-q-text">请介绍一个你最近负责的项目，并说明你承担的部分。</p>
+          </div>
+
+          <div class="hero-score">
+            <div class="hero-ring" aria-hidden="true"><span class="hero-ring-inner"></span></div>
+            <div class="hero-score-body">
+              <p class="hero-score-title">能力评估</p>
+              <p class="hero-score-note">完成本轮面试后生成四维评分</p>
+              <span class="hero-score-state">待生成</span>
+            </div>
+          </div>
+
+          <ul class="hero-dims" aria-label="四维能力">
+            <li><span class="hero-dim-name">技术正确性</span><span class="hero-dim-state">待评估</span></li>
+            <li><span class="hero-dim-name">知识深度</span><span class="hero-dim-state">待评估</span></li>
+            <li><span class="hero-dim-name">表达逻辑</span><span class="hero-dim-state">待评估</span></li>
+            <li><span class="hero-dim-name">岗位匹配度</span><span class="hero-dim-state">待评估</span></li>
+          </ul>
+
+          <div class="hero-evidence">
+            <p class="hero-evidence-title">报告中的评分依据</p>
+            <div class="hero-evidence-tags">
+              <span>原文依据</span>
+              <span>评价理由</span>
+              <span>缺失内容</span>
+              <span>改进建议</span>
+            </div>
+          </div>
+
+          <ol class="hero-flow" aria-label="面试流程">
+            <li>选择岗位</li>
+            <li>逐题作答</li>
+            <li>AI 追问</li>
+            <li>生成报告</li>
+          </ol>
+        </aside>
+            </div>
+          </div>
+          </section>
+
+          <section class="home-page" data-page="jobs" id="home-page-jobs" hidden>
+          <div class="view-head" id="jobs-heading">
+        <h2 class="view-title view-title--flush">选择面试岗位</h2>
+        <button id="btn-growth-jobs" class="btn btn-secondary" type="button">成长报告（历史趋势）</button>
+      </div>
+
+          <div id="jobs-list" class="job-list">
+            <p class="state">正在加载岗位…</p>
+          </div>
+          </section>
+
+          <section class="home-page" data-page="history" id="home-page-history" hidden>
+          <!-- 首页历史报告：复用现有报告列表接口与报告详情渲染，仅做入口聚合 -->
+          <section id="home-history" class="home-history" aria-label="历史报告">
+            <div class="home-section-head">
+              <div>
+                <h2 class="view-title view-title--flush">历史报告</h2>
+                <p class="home-section-sub" id="home-history-sub">完成模拟面试后，可在这里回看评分、追问记录与改进建议。</p>
+              </div>
+              <button id="btn-home-history-refresh" class="btn btn-secondary btn-sm" type="button">刷新</button>
+            </div>
+            <div id="home-history-list" class="home-history-list" aria-live="polite">
+              <p class="state">正在加载历史报告…</p>
+            </div>
+          </section>
+          </section>
+
+          <!-- 成长报告：复用现有趋势视图与聚合逻辑，作为左侧目录的独立页面 -->
+          <section class="home-page" data-page="growth" id="home-page-growth" hidden>
+            <div class="bar">
+              <div class="bar-left">
+                <h2 class="view-title view-title--inbar">成长报告（历史趋势）</h2>
+                <span id="growth-progress" class="progress"></span>
+              </div>
+              <div class="bar-right">
+                <button id="btn-growth-refresh" class="btn btn-ghost" type="button">刷新数据</button>
+                <button id="btn-growth-print" class="btn btn-ghost" type="button">打印 / 保存成长报告</button>
+                <button id="btn-growth-back" class="btn btn-ghost" type="button">返回报告</button>
+                <button id="btn-growth-home" class="btn btn-secondary" type="button">返回选择岗位</button>
+              </div>
+            </div>
+            <div id="growth-root"></div>
+          </section>
+        </div>
       </div>
     </section>
 
@@ -250,9 +376,17 @@
       <nav id="question-nav" class="question-nav" aria-label="题目导航" hidden>
         <div class="question-nav-head">
           <span class="question-nav-title">题目导航</span>
+          <span id="question-nav-current" class="qnav-current"></span>
           <span id="question-nav-summary" class="question-nav-summary"></span>
+          <button id="btn-qnav-toggle" class="qnav-toggle" type="button" aria-expanded="true"
+            aria-controls="question-nav-list">
+            <span id="qnav-toggle-label" class="qnav-toggle-label">收起</span>
+            <span class="qnav-toggle-arrow" aria-hidden="true"></span>
+          </button>
         </div>
-        <ol id="question-nav-list" class="question-nav-list"></ol>
+        <div class="question-nav-body">
+          <ol id="question-nav-list" class="question-nav-list"></ol>
+        </div>
       </nav>
 
       <div id="question-card" class="card question-card">
@@ -327,17 +461,28 @@
     <section id="view-report" class="view" aria-label="评估报告" hidden>
       <div class="bar">
         <h2 class="view-title view-title--inbar">能力评估报告</h2>
-        <div class="bar-right">
-          <button id="btn-demo" class="btn btn-ghost" type="button" aria-pressed="false"
-            title="投影演示视图：隐藏调试与次要信息，放大核心内容">演示模式</button>
-          <button id="btn-copy-summary" class="btn btn-ghost" type="button"
-            title="复制纯文本摘要：岗位、四维评分、逐题依据与追问">复制文本摘要</button>
-          <button id="btn-export-json" class="btn btn-ghost" type="button"
-            title="导出已过滤敏感信息的结构化 JSON">导出 JSON</button>
-          <button id="btn-growth" class="btn btn-ghost" type="button">成长报告（历史趋势）</button>
-          <button id="btn-print" class="btn btn-ghost" type="button">打印 / 导出报告</button>
-          <button id="btn-restart-interview" class="btn btn-ghost" type="button">重新面试</button>
-          <button id="btn-home" class="btn btn-primary" type="button">返回岗位选择</button>
+        <div class="bar-right report-actions">
+          <div class="report-actions-group report-actions-main">
+            <button id="btn-copy-summary" class="btn btn-primary" type="button"
+              title="复制纯文本摘要：岗位、四维评分、逐题依据与追问">复制文本摘要</button>
+            <button id="btn-export-json" class="btn btn-ghost" type="button"
+              title="导出已过滤敏感信息的结构化 JSON">导出 JSON</button>
+            <button id="btn-print" class="btn btn-ghost" type="button">打印 / 导出报告</button>
+            <button id="btn-restart-interview" class="btn btn-ghost" type="button">重新面试</button>
+          </div>
+          <details class="more-menu" id="report-more-menu">
+            <summary class="btn btn-ghost btn-sm more-summary" aria-label="更多演示与查看工具">
+              更多操作<span class="more-caret" aria-hidden="true">▾</span>
+            </summary>
+            <div class="more-menu-list" role="group" aria-label="更多操作">
+              <button id="btn-growth" class="more-menu-link" type="button">成长报告（历史趋势）</button>
+              <button id="btn-demo" class="btn btn-ghost btn-sm more-menu-item" type="button" aria-pressed="false"
+                title="投影演示视图：隐藏调试与次要信息，放大核心内容">演示模式</button>
+            </div>
+          </details>
+          <div class="report-actions-group report-actions-nav">
+            <button id="btn-home" class="btn btn-secondary" type="button">返回选择岗位</button>
+          </div>
         </div>
       </div>
 
@@ -388,24 +533,6 @@
           <p class="state">正在加载历史报告…</p>
         </div>
       </section>
-    </section>
-
-    <!-- 视图四：成长报告（历史趋势） -->
-    <section id="view-growth" class="view" aria-label="成长报告" hidden>
-      <div class="bar">
-        <div class="bar-left">
-          <h2 class="view-title view-title--inbar">成长报告（历史趋势）</h2>
-          <span id="growth-progress" class="progress"></span>
-        </div>
-        <div class="bar-right">
-          <button id="btn-growth-refresh" class="btn btn-ghost" type="button">刷新数据</button>
-          <button id="btn-growth-print" class="btn btn-ghost" type="button">打印 / 保存成长报告</button>
-          <button id="btn-growth-back" class="btn btn-ghost" type="button">返回报告</button>
-          <button id="btn-growth-home" class="btn btn-primary" type="button">返回岗位选择</button>
-        </div>
-      </div>
-
-      <div id="growth-root"></div>
     </section>
   </main>
 
