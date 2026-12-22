@@ -2404,8 +2404,10 @@
     var submitBtn = el('btn-submit');
     if (submitBtn) {
       var submitText = config.submit;
-      if (phase === 'done' && isLast) {
-        submitText = '提交补充说明'; // 最后一题没有“下一题”，主按钮回到提交
+      var typedText = input.value.trim();
+      if (phase === 'done') {
+        // 本轮已完成：普通题主按钮 = 进入下一题；最后一题 = 查看报告（有补充文本时才回到提交）
+        submitText = isLast ? (typedText ? '提交补充说明' : '查看报告') : '进入下一题';
       }
       var disabled = !!config.disabled || state.busy;
       submitBtn.textContent = submitText;
@@ -2413,7 +2415,7 @@
       submitBtn.setAttribute('aria-disabled', disabled ? 'true' : 'false');
       if (phase === 'done') {
         submitBtn.title = isLast
-          ? '这是最后一题，可提交补充说明，或点右上角「结束并生成报告」'
+          ? '本轮回答完成，点击查看能力评估报告'
           : '本轮回答已完成，点击进入下一题';
       } else if (pending) {
         submitBtn.title = '提交对追问的回答';
@@ -2429,6 +2431,8 @@
     var nextBtn = el('btn-next');
     if (nextBtn) {
       var nextDisabled = state.busy || isLast;
+      // 本轮已完成时主按钮已经是“进入下一题 / 查看报告”，底部不再重复显示“下一题”
+      nextBtn.hidden = phase === 'done';
       nextBtn.disabled = nextDisabled;
       nextBtn.textContent = isLast ? '已到最后一题' : '下一题';
       nextBtn.setAttribute('aria-disabled', nextDisabled ? 'true' : 'false');
@@ -2451,7 +2455,10 @@
 
     var tip = el('answer-tip');
     if (tip) {
-      tip.textContent = config.tip;
+      // 完成态下最后一题没有“下一题”，文案同步改为可查看报告，避免自相矛盾
+      tip.textContent = (phase === 'done' && isLast)
+        ? '本轮回答完成，可查看报告；如需补充可直接输入后提交。'
+        : config.tip;
     }
 
     renderQuestionNav(); // 题号状态跟随当前答题状态实时刷新
@@ -2762,8 +2769,19 @@
     if (state.busy || confirmOpen) {
       return;
     }
-    if (currentAnswerPhase() === 'done' && state.index < state.questions.length - 1) {
-      goNext();
+    var phase = currentAnswerPhase();
+    if (phase === 'done') {
+      if (state.index < state.questions.length - 1) {
+        goNext();
+        return;
+      }
+      // 最后一题：输入框有补充内容时仍按提交处理，否则直接查看报告
+      var input = el('answer-input');
+      if (input && input.value.trim()) {
+        submitAnswer();
+        return;
+      }
+      finishInterview();
       return;
     }
     submitAnswer();
@@ -2983,10 +3001,18 @@
     if (state.busy || !hasPendingFollowUp()) {
       return;
     }
-    state.followUpSkipped[state.index] = true;
-    showToast('已跳过本轮追问，可进入下一题。');
+    var index = state.index;
+    state.followUpSkipped[index] = true; // 只跳过本轮追问，不提交、不自动跳题
+    // 没有有效主回答时按整题“已跳过”处理，不伪造完整回答
+    if (!mainAnswerText(index)) {
+      markQuestionSkipped(index);
+    }
+    var isLast = index >= state.questions.length - 1;
+    showToast(isLast
+      ? '已跳过本轮追问，本题结束，可查看报告。'
+      : '已跳过本轮追问，本轮回答完成，可进入下一题。');
     updateAnswerPrompt();
-    updateProgress();
+    updateProgress(); // 进度卡、题号导航与统计一起刷新
     scheduleInterviewSnapshot(0); // “跳过追问”标记要能刷新后恢复，避免再次追问
   }
 
