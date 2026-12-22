@@ -2002,8 +2002,15 @@
     }[phase] || { text: '未作答', key: 'idle' };
     var stateNodeEl = el('ip-state');
     if (stateNodeEl) {
-      stateNodeEl.textContent = '当前题：' + phaseText.text;
-      stateNodeEl.className = 'ip-state ip-state--' + phaseText.key;
+      // 只在状态真正变化时写 DOM：连续输入不会重复触发 aria-live 播报
+      var nextStateText = '当前题：' + phaseText.text;
+      if (stateNodeEl.textContent !== nextStateText) {
+        stateNodeEl.textContent = nextStateText;
+      }
+      var nextStateClass = 'ip-state ip-state--' + phaseText.key;
+      if (stateNodeEl.className !== nextStateClass) {
+        stateNodeEl.className = nextStateClass;
+      }
     }
 
     var track = el('ip-track');
@@ -2250,15 +2257,16 @@
     if (hasPendingFollowUp()) {
       return 'followup';
     }
+    // 整题已跳过时优先显示“已跳过”：输入框残留草稿不覆盖该结论（补答提交后会清除跳过标记）
+    if (!mainAnswerText(state.index) && isQuestionSkipped(state.index)) {
+      return 'skipped';
+    }
     var input = el('answer-input');
     if (input && input.value.trim()) {
-      return 'typing';
+      return 'typing'; // 已提交后继续输入补充内容时，仍提示“未提交”，避免补充内容被静默丢弃
     }
     if (mainAnswerText(state.index)) {
       return 'done';
-    }
-    if (Array.isArray(state.skippedIndexes) && state.skippedIndexes.indexOf(state.index) >= 0) {
-      return 'skipped';
     }
     return 'idle';
   }
@@ -2347,6 +2355,29 @@
     }
 
     renderQuestionNav(); // 题号状态跟随当前答题状态实时刷新
+  }
+
+  /**
+   * 输入内容变化后的统一刷新：只同步答题状态 UI，不发起任何网络请求。
+   * 用 requestAnimationFrame 合并连续输入，保证状态反馈几乎无延迟。
+   */
+  var answerRefreshQueued = false;
+
+  function refreshAnswerState() {
+    if (answerRefreshQueued) {
+      return;
+    }
+    answerRefreshQueued = true;
+    var run = function () {
+      answerRefreshQueued = false;
+      updateAnswerPrompt(); // answer-tip / 主按钮 / 题号导航
+      updateProgress();     // 进度卡“当前题”状态与统计
+    };
+    if (typeof window.requestAnimationFrame === 'function') {
+      window.requestAnimationFrame(run);
+    } else {
+      window.setTimeout(run, 16);
+    }
   }
 
   /* AI 标志：与页头共用同一套「Y + 橙星」SVG（160x200，左臂浅色 / 右臂+主干深色两条渐变） */
@@ -3438,6 +3469,7 @@
       state.drafts[state.index] = input.value;
     }
     if (commit && spoken) {
+      refreshAnswerState(); // 程序写入的语音文本也要同步进度卡与题号状态
       scheduleInterviewSnapshot(); // 语音输入的文字也要能刷新后恢复为草稿
     }
     updateDictationUI();
@@ -3537,6 +3569,7 @@
       if (spoken && input) {
         input.value = appendDictationText(input.value, spoken);
         state.drafts[state.index] = input.value;
+        refreshAnswerState();
         scheduleInterviewSnapshot();
       }
       if (failed) {
@@ -4360,6 +4393,7 @@
         finalText += finalChunk;
       }
       input.value = baseText + finalText + interim;
+      refreshAnswerState();
       scheduleInterviewSnapshot(); // 连续语音识别中随时刷新也不丢已识别内容
     };
 
@@ -4390,6 +4424,7 @@
 
       if (finalText) {
         input.value = baseText + finalText;
+        refreshAnswerState();
         scheduleInterviewSnapshot();
         setVoiceStatus('识别完成，可继续编辑后提交。', '');
       } else if (!hasError) {
@@ -10786,9 +10821,9 @@
     if (retryDismissBtn) {
       retryDismissBtn.addEventListener('click', clearRetry);
     }
-    // 输入变化时同步“未提交 / 已输入”等提示与主按钮状态
+    // 输入变化时同步“未提交 / 已输入”等提示、主按钮、进度卡与题号导航状态
     el('answer-input').addEventListener('input', function () {
-      updateAnswerPrompt();
+      refreshAnswerState();
       scheduleInterviewSnapshot(); // 未提交草稿实时落盘（防抖）
     });
 
