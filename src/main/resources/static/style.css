@@ -77,6 +77,15 @@
   /* 焦点环 */
   --focus-ring: rgba(79, 70, 229, 0.35);
   --focus-soft: rgba(79, 70, 229, 0.14);
+
+  /* 原生下拉（倒计时选择框）：浅色为白底深字 + 深色箭头 */
+  --select-bg: #ffffff;
+  --select-border: #d7ddec;
+  --select-hover-border: #b8c4e6;
+  --select-option-bg: #ffffff;
+  --select-option-checked-bg: #4f46e5;
+  --select-option-checked-text: #ffffff;
+  --select-arrow: url("data:image/svg+xml;charset=utf-8,%3Csvg xmlns='http://www.w3.org/2000/svg' width='10' height='6' viewBox='0 0 10 6'%3E%3Cpath d='M1 1l4 4 4-4' fill='none' stroke='%2364748b' stroke-width='1.6' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E");
 }
 
 /* 深色 AI 教练 */
@@ -153,6 +162,15 @@
 
   --focus-ring: rgba(129, 140, 248, 0.6);
   --focus-soft: rgba(129, 140, 248, 0.22);
+
+  /* 深色下的原生下拉：深底浅字 + 浅色箭头，option 同步（配合 color-scheme: dark） */
+  --select-bg: #1e293b;
+  --select-border: #334155;
+  --select-hover-border: #475569;
+  --select-option-bg: #1e293b;
+  --select-option-checked-bg: #2563eb;
+  --select-option-checked-text: #ffffff;
+  --select-arrow: url("data:image/svg+xml;charset=utf-8,%3Csvg xmlns='http://www.w3.org/2000/svg' width='10' height='6' viewBox='0 0 10 6'%3E%3Cpath d='M1 1l4 4 4-4' fill='none' stroke='%23cbd5e1' stroke-width='1.6' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E");
 }
 
 /* 旧变量名作为别名，保持既有选择器可用 */
@@ -4980,17 +4998,63 @@ body {
 .timer-select {
   font: inherit;
   font-size: 13px;
-  padding: 4px 8px;
+  padding: 4px 26px 4px 10px;
   color: var(--text);
-  background: var(--surface);
-  border: 1px solid var(--border);
+  background-color: var(--select-bg);
+  background-image: var(--select-arrow);
+  background-repeat: no-repeat;
+  background-position: right 9px center;
+  background-size: 10px 6px;
+  border: 1px solid var(--select-border);
   border-radius: 8px;
   cursor: pointer;
+  /* 关键：告诉浏览器绘制原生下拉面板时使用对应主题（Chromium/Edge 的 option 底色与文字由它决定） */
+  color-scheme: light;
+  appearance: none;
+  -webkit-appearance: none;
+  -moz-appearance: none;
+  transition: border-color 0.15s ease, box-shadow 0.15s ease;
+}
+
+/* 展开后的原生 option：能定制的浏览器（Firefox / 部分 Edge 版本）走这套深色配色 */
+.timer-select option {
+  color: var(--text);
+  background-color: var(--select-option-bg);
+}
+
+.timer-select option:checked {
+  color: var(--select-option-checked-text);
+  background-color: var(--select-option-checked-bg);
+}
+
+.timer-select option:hover {
+  color: var(--select-option-checked-text);
+  background-color: var(--select-hover-border);
+}
+
+.timer-select:hover {
+  border-color: var(--select-hover-border);
 }
 
 .timer-select:focus-visible {
   outline: 3px solid var(--focus-ring);
   outline-offset: 2px;
+  border-color: var(--primary);
+  box-shadow: 0 0 0 2px var(--focus-soft);
+}
+
+/* 深色主题：原生下拉面板整体切到深色（option 文字/底色、选中高亮由浏览器按此渲染） */
+[data-theme="dark"] .timer-select {
+  color-scheme: dark;
+}
+
+[data-theme="dark"] .timer-select:hover {
+  border-color: var(--select-hover-border);
+}
+
+/* 浅色主题显式声明，避免系统深色偏好把浅色页面的下拉面板变成深色 */
+[data-theme="light"] .timer-select {
+  color-scheme: light;
 }
 
 .timer-display {
