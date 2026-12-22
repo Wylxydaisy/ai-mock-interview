@@ -131,9 +131,7 @@
     focusPlan: null,                // 面试准备：本轮重点考察方向
     prepJob: null,                  // 面试准备中的岗位
     liveReport: null,               // 本次面试生成的报告
-    endReason: '',                  // 本次面试的结束原因（仅前端记录，报告优先用接口字段）
-    endReasonSource: '',            // 'frontend' | ''
-    answerMeta: Object.create(null), // 题号 -> 接口返回的有效性 / 追问预算 / requestId 等（缺失就不展示）
+    endReason: '',                  // 本次面试的结束原因（仅前端记录，用于页面展示/摘要）
     reportView: null,               // 当前报告页展示的数据 { report, meta }：演示/复制/导出共用
     growth: null,                   // 成长报告聚合结果缓存（前端缓存，刷新才重拉）
     historyFiles: [],               // 历史报告文件名缓存（判断原报告是否可打开）
@@ -1944,8 +1942,6 @@
     state.uncertainIndexes = Object.create(null);
     state.retryContext = null;
     state.endReason = '';
-    state.endReasonSource = '';
-    state.answerMeta = Object.create(null);
     // 计时偏好只属于单场面试：新面试默认关闭，且不伪造任何剩余时间
     state.timerLimitSec = 0;
     timerResetState(-1);
@@ -2128,23 +2124,17 @@
       }
     }
 
-    // 追问轮次 / 预算：轮次来自前端会话；上限只认接口字段，缺失就明确写“接口未返回”
+    // 追问轮次 / 预算：每道题最多 2 轮追问，剩余次数由前端本地计算
     var budgetNode = el('followup-budget');
     if (budgetNode) {
       var roundStats = followUpRoundStats(state.index);
-      var answerMeta = state.answerMeta[state.index] || {};
       if (!roundStats.asked && !roundStats.answered) {
         budgetNode.hidden = true;
         budgetNode.textContent = '';
       } else {
-        var budgetText = '追问：已答 ' + roundStats.answered + ' / 已问 ' + roundStats.asked + ' 轮';
-        budgetText += isScoreValue(answerMeta.maxFollowUps)
-          ? ' · 上限 ' + answerMeta.maxFollowUps + ' 轮'
-          : ' · 上限接口未返回';
-        if (isScoreValue(answerMeta.remainingFollowUps)) {
-          budgetText += ' · 剩余 ' + answerMeta.remainingFollowUps + ' 轮';
-        }
-        budgetNode.textContent = budgetText;
+        var remainingRounds = Math.max(0, MAX_FOLLOW_UPS_PER_QUESTION - roundStats.asked);
+        budgetNode.textContent = '追问：已答 ' + roundStats.answered + ' / 已问 ' + roundStats.asked +
+          ' 轮 · 剩余 ' + remainingRounds + ' 轮';
         budgetNode.hidden = false;
       }
     }
@@ -2374,6 +2364,9 @@
     updateAnswerPrompt();
   }
 
+  // 每道题最多 2 轮追问（前端本地常量，用于展示剩余次数）
+  var MAX_FOLLOW_UPS_PER_QUESTION = 2;
+
   /** 本题追问轮次：已问 = AI 追问条数（排除“没有额外追问”提示），已答 = 已确认提交的追问回答 */
   function followUpRoundStats(index) {
     var msgs = state.threads[typeof index === 'number' ? index : state.index] || [];
@@ -2540,21 +2533,6 @@
       tip.textContent = (phase === 'done' && isLast)
         ? '本轮回答完成，可查看报告；如需补充可直接输入后提交。'
         : config.tip;
-    }
-
-    // 回答有效性：只有接口返回 validity / answerValidity 时才展示，前端不自行判定无效
-    var validityBox = el('answer-validity');
-    if (validityBox) {
-      var answerMeta = state.answerMeta[state.index] || {};
-      var validity = answerValidityInfo(answerMeta.validity);
-      if (validity) {
-        var actionHint = validityActionHint(answerMeta.validity);
-        validityBox.textContent = '接口返回：' + validity.text + (actionHint ? '。' + actionHint : '');
-        validityBox.className = 'answer-validity answer-validity--' + validity.tone;
-        validityBox.hidden = false;
-      } else {
-        validityBox.hidden = true;
-      }
     }
 
     renderQuestionNav(); // 题号状态跟随当前答题状态实时刷新
@@ -2928,6 +2906,7 @@
       answerRefreshQueued = false;
       updateAnswerPrompt(); // answer-tip / 主按钮 / 题号导航
       updateProgress();     // 进度卡“当前题”状态与统计
+      scheduleInterviewSnapshot(0); // 每次输入/修改都立即写入本地草稿快照
     };
     if (typeof window.requestAnimationFrame === 'function') {
       window.requestAnimationFrame(run);
@@ -3280,29 +3259,6 @@
       }
       var data = await postJSON(ENDPOINTS.chat, payload, 'chat-followup');
       var followUp = data && typeof data.followUp === 'string' ? data.followUp.trim() : '';
-
-      // 记录接口返回的有效性 / 追问预算 / 标识：没有的字段不写入，避免伪造
-      var respMeta = state.answerMeta[questionIndex] || {};
-      var respValidity = asText(data && data.validity, '') || asText(data && data.answerValidity, '');
-      if (respValidity) {
-        respMeta.validity = respValidity;
-      }
-      if (isScoreValue(data && data.maxFollowUps)) {
-        respMeta.maxFollowUps = Number(data.maxFollowUps);
-      }
-      if (isScoreValue(data && data.followUpBudget)) {
-        respMeta.maxFollowUps = Number(data.followUpBudget);
-      }
-      if (isScoreValue(data && data.remainingFollowUps)) {
-        respMeta.remainingFollowUps = Number(data.remainingFollowUps);
-      }
-      ['requestId', 'answerId', 'sessionId'].forEach(function (key) {
-        var value = asText(data && data[key], '');
-        if (value) {
-          respMeta[key] = value;
-        }
-      });
-      state.answerMeta[questionIndex] = respMeta;
 
       // 接口明确成功：这时才写入正式回答、清空已提交的输入并切换状态
       clearRetry();
@@ -3816,8 +3772,6 @@
     state.uncertainIndexes = Object.create(null);
     state.retryContext = null;
     state.endReason = '';
-    state.endReasonSource = '';
-    state.answerMeta = Object.create(null);
     state.timerLimitSec = 0;
     timerResetState(-1);
     stopTimerTick();
@@ -5295,11 +5249,10 @@
       return;
     }
 
-    // 结束原因：前端只能确定“全部答完 / 主动结束”，其余状态交给后端 endReason 字段
+    // 结束原因：前端只能确定“全部答完 / 主动结束”
     var answeredTotal = countAnswered();
     var allAnswered = state.questions.length > 0 && answeredTotal >= state.questions.length;
     state.endReason = allAnswered ? 'completed_all' : 'user_finished';
-    state.endReasonSource = 'frontend';
 
     // job 只发送 java / web，避免后端 400
     var jobId = asText(state.jobId, '').toLowerCase();
@@ -5506,8 +5459,13 @@
     if (reportJobName) {
       metaParts.push('岗位：' + reportJobName);
     }
-    // 结束原因：优先接口字段，其次本次面试的前端记录，都没有就如实标注未记录
-    metaParts.push('结束原因：' + endReasonLabel(report, info));
+    // 结束原因只有本次面试才能确定（历史报告不展示）
+    if (info.source !== 'history') {
+      var endReasonText = endReasonLabel();
+      if (endReasonText) {
+        metaParts.push('结束原因：' + endReasonText);
+      }
+    }
     if (!isHistory) {
       var answeredCount = countAnswered();
       if (answeredCount) {
@@ -5617,8 +5575,10 @@
 
     // 逐题证据
     var evidenceNode = evidenceSection(report.evidence, generalSuggestions, reportJobId, isHistory);
-    evidenceNode.id = 'rp-evidence';
-    root.appendChild(evidenceNode);
+    if (evidenceNode) {
+      evidenceNode.id = 'rp-evidence';
+      root.appendChild(evidenceNode);
+    }
 
     // 复练来源与前后对比：live 用内存会话；history 按新报告文件名构造只读上下文，不改写全局 state
     var practiceCtx = null;
@@ -5862,7 +5822,7 @@
     var totalText = '未提供';
     if (values.length) {
       var avg = Math.round(values.reduce(function (sum, v) { return sum + v; }, 0) / values.length);
-      totalText = avg + ' / 100（四维平均，报告未单独返回总分字段）';
+      totalText = avg + ' / 100（四维平均）';
     }
     return { totalText: totalText, dimsText: lines.join('\n') };
   }
@@ -5933,7 +5893,9 @@
       lines.push('面试时间：' + stamp.dateTime);
     }
     lines.push('数据来源：' + (info.source === 'history' ? '历史报告' : '本次面试'));
-    lines.push('结束原因：' + endReasonLabel(report, info));
+    if (info.source !== 'history' && endReasonLabel()) {
+      lines.push('结束原因：' + endReasonLabel());
+    }
 
     var scores = reportScoreSummary(report);
     lines.push('');
@@ -5984,10 +5946,6 @@
           metaParts.push('得分：未提供');
         }
         lines.push('   ' + metaParts.join('；'));
-        var criterion = criterionNameText(data);
-        if (criterion) {
-          lines.push('   考察点：' + plainSummaryText(criterion, 60));
-        }
         var answerText = plainSummaryText(asText(data.mainAnswer, '') || data.quote, 90);
         if (answerText) {
           lines.push('   回答摘要：' + answerText);
@@ -5996,14 +5954,17 @@
         if (reasonText) {
           lines.push('   主要依据：' + reasonText);
         }
-        // 原文引用 / 缺失内容：仅在后端确实返回时输出，缺失就整段省略，不编造
-        var quoteText = plainSummaryText(evidenceQuoteText(data), 90);
-        if (quoteText) {
-          lines.push('   原文引用：' + quoteText);
-        }
-        var missingText = plainSummaryText(missingIssueText(data), 90);
+        // 原文依据 / 缺失内容 / 知识条目：真实报告有值才输出，缺失整段省略
+        var quoteText = plainSummaryText(meaningfulReportText(data.quote), 90);
+        if (quoteText && normalizeKey(data.quote) !== normalizeKey(asText(data.mainAnswer, ''))) {
+          lines.push('   原文依据：' + quoteText);
+        }        var missingText = plainSummaryText(meaningfulReportText(data.weakPoint), 90);
         if (missingText) {
           lines.push('   缺失内容：' + missingText);
+        }
+        var knowledgeText = plainSummaryText(meaningfulReportText(data.knowledge), 80);
+        if (knowledgeText) {
+          lines.push('   知识条目：' + knowledgeText);
         }
         var rounds = Array.isArray(data.followUps) ? data.followUps : [];
         if (rounds.length) {
@@ -6154,9 +6115,6 @@
       });
     }
     var evidence = Array.isArray(report.evidence) ? report.evidence : [];
-    if (!asText(report.endReason, '')) {
-      missing.push('endReason'); // 后端未返回结束原因时如实记录（前端记录不写入此字段）
-    }
     if (!evidence.length) {
       missing.push('evidence');
       return missing;
@@ -6172,17 +6130,8 @@
       if (!isScoreValue(data.score)) {
         missing.push('evidence[' + index + '].score');
       }
-      if (!criterionNameText(data)) {
-        missing.push('evidence[' + index + '].criterionId');
-      }
-      if (!evidenceQuoteText(data)) {
+      if (!meaningfulReportText(data.quote)) {
         missing.push('evidence[' + index + '].quote');
-      }
-      if (!missingIssueText(data)) {
-        missing.push('evidence[' + index + '].missing_or_issue');
-      }
-      if (!asText(data.validity, '') && !asText(data.answerValidity, '')) {
-        missing.push('evidence[' + index + '].validity');
       }
     });
     return missing;
@@ -6211,13 +6160,9 @@
       job: jobId || '',
       jobName: jobName,
       mode: mode,
-      endReason: {
-        // 前端只记录“全部答完 / 主动结束”，接口字段优先，来源明确标注
-        value: asText(report.endReason, '') || (info.source === 'history' ? '' : state.endReason),
-        source: asText(report.endReason, '')
-          ? 'backend'
-          : ((info.source !== 'history' && state.endReason) ? 'frontend' : 'unknown')
-      },
+      endReason: (info.source === 'history' || !endReasonLabel())
+        ? undefined
+        : { value: state.endReason, label: endReasonLabel(), source: 'frontend' },
       reportFile: file,
       missingFields: collectMissingReportFields(report),
       report: sanitizeReportValue(report, 0) || {}
@@ -7135,19 +7080,6 @@
     return { text: text, ok: false, point: text };
   }
 
-  /** 命中知识归一化：无命中或待回填时给中性文案 */
-  function knowledgeInfo(value) {
-    var text = asText(value, '').trim();
-    var noneValues = ['', '（无命中）', '无命中', '无', 'null', 'undefined', '—', '-'];
-    if (noneValues.indexOf(text) >= 0) {
-      return { text: '未命中知识库条目', ok: true };
-    }
-    if (text === '（待回填）') {
-      return { text: '知识条目待回填', ok: true };
-    }
-    return { text: text, ok: false };
-  }
-
   /** 单题结论徽标：pass 答对 / partial 部分正确 / fail 答错 / unanswered 未作答；无结论（旧报告、本地补齐）不显示 */
   function verdictInfo(value) {
     var v = asText(value, '').trim().toLowerCase();
@@ -7156,21 +7088,6 @@
     if (v === 'fail') return { key: 'fail', text: '答错 / 未答', pass: false };
     if (v === 'unanswered') return { key: 'unanswered', text: '未作答', pass: false };
     return null;
-  }
-
-  /** 单题建议只使用本题字段；不再拿总体建议的第一条填充所有卡片 */
-  function evidenceAdvice(item) {
-    var direct = asText(item.suggestion, '') || asText(item.advice, '') || asText(item.improvement, '');
-    if (direct) return direct;
-    var weak = asText(item.weakPoint, '');
-    var knowledge = asText(item.knowledge, '');
-    if (weak && weak !== '无' && weak !== '未评估') {
-      return '针对“' + weak + '”补充复习，并重新组织本题回答，结合一个实际例子说明。';
-    }
-    if (knowledge && knowledge !== '（待回填）' && knowledge !== '（无命中）') {
-      return '围绕“' + knowledge + '”补充关键概念和应用场景，再用自己的话回答本题。';
-    }
-    return '本题暂缺独立建议：请结合题目要求补充关键概念，并用实际例子重新作答。';
   }
 
   /**
@@ -7296,34 +7213,42 @@
       var qRow = document.createElement('div');
       qRow.className = 'followup-line followup-line--q';
       qRow.appendChild(strongLabel('面试官：'));
-      appendMarkdown(qRow, asText(round.q, '（无追问问题）'));
-      item.appendChild(qRow);
-
-      var aRow = document.createElement('div');
-      aRow.className = 'followup-line followup-line--a';
-      aRow.appendChild(strongLabel('你的回答：'));
-      appendMarkdown(aRow, asText(round.a, '（未作答）'));
-      item.appendChild(aRow);
-
-      var cRow = document.createElement('div');
-      cRow.className = 'followup-line followup-line--c';
-      cRow.appendChild(strongLabel('回答分析 / 复盘提示：'));
-      appendMarkdown(cRow, asText(round.comment, '').trim() || '未生成复盘提示');
-      if (v !== 'unanswered') {
-        // 未作答的点评是程序写死的"本题未作答"，不是 AI 生成，无需标注
-        var cHint = document.createElement('span');
-        cHint.className = 'followup-ref-hint';
-        cHint.textContent = '（AI 生成，仅供复盘，可能有误）';
-        cRow.appendChild(cHint);
+      appendMarkdown(qRow, asText(round.q, ''));
+      if (asText(round.q, '')) {
+        item.appendChild(qRow);
       }
-      item.appendChild(cRow);
+
+      var answerText = asText(round.a, '');
+      if (answerText) {
+        var aRow = document.createElement('div');
+        aRow.className = 'followup-line followup-line--a';
+        aRow.appendChild(strongLabel('你的回答：'));
+        appendMarkdown(aRow, answerText);
+        item.appendChild(aRow);
+      }
+
+      var commentText = asText(round.comment, '');
+      if (commentText) {
+        var cRow = document.createElement('div');
+        cRow.className = 'followup-line followup-line--c';
+        cRow.appendChild(strongLabel('评价说明：'));
+        appendMarkdown(cRow, commentText);
+        if (v !== 'unanswered') {
+          // 未作答的点评是程序写死的"本题未作答"，不是 AI 生成，无需标注
+          var cHint = document.createElement('span');
+          cHint.className = 'followup-ref-hint';
+          cHint.textContent = '（AI 生成，仅供复盘，可能有误）';
+          cRow.appendChild(cHint);
+        }
+        item.appendChild(cRow);
+      }
 
       // 参考回答要点：所有轮次都显示（含未作答），标注 AI 生成、非标准答案；为空则不渲染
       var correct = asText(round.correct, '').trim();
       if (correct) {
         var rRow = document.createElement('div');
         rRow.className = 'followup-line followup-line--r';
-        rRow.appendChild(strongLabel('参考回答要点 / 正确答案：'));
+        rRow.appendChild(strongLabel('正确性说明 / 参考答案：'));
         appendMarkdown(rRow, correct);
         var rHint = document.createElement('span');
         rHint.className = 'followup-ref-hint';
@@ -8565,239 +8490,66 @@
   }
 
 
-  /* ===== 报告可追溯性：评分点证据链 / 回答有效性 / 结束原因（只用已有字段，缺失即标注） ===== */
-  var END_REASON_MAP = {
-    completed_all: '已完成全部题目',
-    budget_exhausted: '题量或追问预算耗尽',
-    user_finished: '用户主动结束',
-    objectives_met: '全部考察目标完成'
+  /* ===== 报告可追溯性：回答状态 / 原文依据 / 结束原因（按真实报告字段展示，缺失即隐藏） ===== */
+  var ANSWER_STATUS_MAP = {
+    answered: '已回答',
+    skipped: '已跳过',
+    unanswered: '未回答'
   };
 
-  function endReasonLabel(report, info) {
-    var raw = asText(report && report.endReason, '').trim();
-    if (raw) {
-      var key = raw.toLowerCase();
-      return (END_REASON_MAP[key] || raw) + '（接口返回）';
-    }
-    if (!(info && info.source === 'history') && state.endReason) {
-      return (END_REASON_MAP[state.endReason] || state.endReason) + '（前端记录）';
-    }
-    return '结束原因未记录';
-  }
-
-  /** 后端的覆盖状态枚举只做已知值映射，未知值原样展示并注明 */
-  function criterionStatusInfo(value) {
+  function answerStatusInfo(value) {
     var raw = asText(value, '').trim();
     if (!raw) {
       return null;
     }
-    var map = {
-      sufficient: '充分覆盖',
-      covered: '充分覆盖',
-      full: '充分覆盖',
-      partial: '部分覆盖',
-      partially_covered: '部分覆盖',
-      partial_covered: '部分覆盖',
-      missing: '未覆盖',
-      uncovered: '未覆盖',
-      none: '未覆盖',
-      insufficient: '证据不足',
-      insufficient_evidence: '证据不足',
-      conflict: '冲突或无法判断',
-      conflicting: '冲突或无法判断',
-      unknown: '无法判断',
-      unable_to_judge: '无法判断'
-    };
     var key = raw.toLowerCase();
-    return { text: map[key] || raw, mapped: !!map[key] };
+    return { key: key, text: ANSWER_STATUS_MAP[key] || raw };
   }
 
-  function answerValidityInfo(value) {
-    var raw = asText(value, '').trim();
-    if (!raw) {
-      return null;
+  /** 报告里用“无”“暂无”表示没有内容，一律视为缺失，不渲染空标签 */
+  function meaningfulReportText(value) {
+    var text = asText(value, '').trim();
+    if (!text) {
+      return '';
     }
-    var map = {
-      valid: { text: '回答有效', tone: 'ok' },
-      invalid: { text: '回答无效', tone: 'warn' },
-      clarify: { text: '需要澄清', tone: 'warn' },
-      insufficient_evidence: { text: '证据不足', tone: 'warn' },
-      conflict: { text: '存在冲突', tone: 'warn' }
-    };
-    return map[raw.toLowerCase()] || { text: raw, tone: 'muted' };
+    if (text === '无' || text === '无。' || text === '暂无' || text === 'null' || text === 'undefined') {
+      return '';
+    }
+    return text;
   }
 
-  /** 有效性对应的后续动作提示：只描述可做什么，不判断回答对错 */
-  function validityActionHint(value) {
-    var key = asText(value, '').trim().toLowerCase();
-    if (key === 'invalid') {
-      return '可补充要点后重新提交，或直接进入下一题。';
+  /** 结束原因：只用前端本地记录；历史报告或无法判断时不展示 */
+  function endReasonLabel() {
+    if (state.endReason === 'completed_all') {
+      return '答完最后一题';
     }
-    if (key === 'clarify') {
-      return '可继续澄清问题或补充说明后再提交。';
-    }
-    if (key === 'insufficient_evidence') {
-      return '建议补充具体例子或数据后再提交。';
-    }
-    if (key === 'conflict') {
-      return '可说明前后不一致之处后再提交。';
+    if (state.endReason === 'user_finished') {
+      return '用户主动结束';
     }
     return '';
   }
 
-  /** 原文引用：quote / evidenceQuote / evidence 内的引用文本；找不到时由调用方显示“未提供原文证据” */
+  /** 原文依据：真实报告使用 evidence[].quote；历史报告没有 mainAnswer 时也能回退 */
   function evidenceQuoteText(item) {
-    var direct = asText(item && item.quote, '').trim() || asText(item && item.evidenceQuote, '').trim();
-    if (direct) {
-      return direct;
+    if (!item || typeof item !== 'object') {
+      return '';
     }
-    var evidence = item && item.evidence;
-    if (typeof evidence === 'string' && evidence.trim()) {
-      return evidence.trim();
-    }
-    if (Array.isArray(evidence)) {
-      var texts = evidence.map(function (node) {
-        if (typeof node === 'string') {
-          return node.trim();
-        }
-        if (node && typeof node === 'object') {
-          return asText(node.quote, '').trim() || asText(node.text, '').trim() || asText(node.excerpt, '').trim();
-        }
-        return '';
-      }).filter(function (text) {
-        return !!text;
-      });
-      if (texts.length) {
-        return texts.join('；');
-      }
-    }
-    return '';
-  }
-
-  function missingIssueText(item) {
-    var candidates = [item && item.missing, item && item.missing_or_issue, item && item.missingIssue, item && item.gap];
-    for (var i = 0; i < candidates.length; i += 1) {
-      var value = candidates[i];
-      if (Array.isArray(value)) {
-        var list = value.map(function (node) { return asText(node, '').trim(); }).filter(function (node) { return !!node; });
-        if (list.length) {
-          return list.join('；');
-        }
-      } else {
-        var text = asText(value, '').trim();
-        if (text) {
-          return text;
-        }
-      }
-    }
-    return '';
-  }
-
-  function criterionNameText(item) {
-    return asText(item && item.criterion, '').trim() ||
-      asText(item && item.criterionText, '').trim() ||
-      asText(item && item.criterionId, '').trim();
-  }
-
-  /** 评分点证据链：考察点—评价状态—原文证据—缺失内容—改进建议；缺失就写“接口未返回”，不生成确定性结论 */
-  function criterionChainBlock(item) {
-    var box = document.createElement('div');
-    box.className = 'criterion-chain';
-
-    var title = document.createElement('p');
-    title.className = 'criterion-chain-title';
-    title.textContent = '评分点证据链';
-    box.appendChild(title);
-
-    var rows = [];
-    var criterion = criterionNameText(item);
-    var weak = weakPointInfo(item.weakPoint);
-    if (criterion) {
-      rows.push(['考察点', criterion, 'criterion']);
-    } else {
-      rows.push(['考察点', weak.point
-        ? '接口未返回考察点；本题薄弱方向：' + weak.point
-        : '接口未返回考察点', 'missing']);
-    }
-
-    var status = criterionStatusInfo(
-      asText(item.coverage, '') || asText(item.criterionStatus, '') || asText(item.answerCoverage, '')
-    );
-    if (status) {
-      rows.push(['评价状态', status.mapped ? status.text : status.text + '（接口原值）', 'status']);
-    } else {
-      var verdict = verdictInfo(item.verdict);
-      rows.push(['评价状态', verdict
-        ? '接口未返回评价状态（本题结论：' + verdict.text + '）'
-        : '接口未返回评价状态', 'missing']);
-    }
-
-    if (isScoreValue(item.score)) {
-      var scoreText = Math.round(Number(item.score));
-      if (isScoreValue(item.maxScore)) {
-        scoreText += ' / ' + Math.round(Number(item.maxScore));
-      }
-      var scoreMeta = [];
-      if (asText(item.scoreSource, '')) {
-        scoreMeta.push('来源：' + asText(item.scoreSource, ''));
-      }
-      // scoreStatus 是评分来源状态（如 real），不是覆盖状态，原样标注避免被误读
-      if (asText(item.scoreStatus, '')) {
-        scoreMeta.push('scoreStatus：' + asText(item.scoreStatus, ''));
-      }
-      rows.push(['本题得分', scoreText + (scoreMeta.length ? '（' + scoreMeta.join('；') + '）' : ''), 'score']);
-    } else {
-      rows.push(['本题得分', '接口未返回本题得分', 'missing']);
-    }
-
-    var quote = evidenceQuoteText(item);
-    rows.push(['原文证据', quote || '未提供原文证据', quote ? 'quote' : 'missing']);
-
-    var missing = missingIssueText(item);
-    rows.push(['缺失内容', missing || '接口未返回缺失内容', missing ? 'weak' : 'missing']);
-
-    var suggestion = asText(item.suggestion, '').trim();
-    if (suggestion && suggestion !== '无' && suggestion !== '无。') {
-      rows.push(['改进建议', suggestion, 'advice']);
-    } else {
-      rows.push(['改进建议', '接口未返回本题改进建议', 'missing']);
-    }
-
-    // 置信度只在接口确实返回时展示，且不做 0~1 到百分比的猜测换算
-    var confidence = isScoreValue(item.confidence) ? item.confidence : item.criterionConfidence;
-    if (isScoreValue(confidence)) {
-      rows.push(['置信度', String(confidence) + '（接口原值）', 'muted']);
-    }
-
-    rows.forEach(function (row) {
-      var node = document.createElement('div');
-      node.className = 'evidence-row evidence-row--' + row[2];
-      var labelNode = document.createElement('span');
-      labelNode.className = 'evidence-label';
-      labelNode.textContent = row[0];
-      node.appendChild(labelNode);
-      node.appendChild(renderMarkdown(row[1], 'evidence-value'));
-      box.appendChild(node);
-    });
-    return box;
+    return meaningfulReportText(item.quote) || meaningfulReportText(item.mainAnswer);
   }
 
   function evidenceSection(evidence, generalSuggestions, reportJobId, isHistory) {
     var items = Array.isArray(evidence)
       ? evidence.filter(function (item) { return item && typeof item === 'object'; })
       : [];
-    var general = Array.isArray(generalSuggestions) ? generalSuggestions : [];
+    if (!items.length) {
+      return null; // evidence 缺失或为空：整块不渲染，不留空标题
+    }
     var effectiveJobId = asText(reportJobId, '').trim().toLowerCase() ||
       (isHistory ? '' : asText(state.jobId, '').trim().toLowerCase());
 
     var section = document.createElement('section');
     section.className = 'panel';
-    section.appendChild(panelTitle('逐题证据链（可追溯）'));
-
-    if (!items.length) {
-      section.appendChild(stateNode('本次报告没有返回逐题证据。'));
-      return section;
-    }
+    section.appendChild(panelTitle('逐题分析'));
 
     var list = document.createElement('div');
     list.className = 'evidence-list';
@@ -8817,9 +8569,8 @@
       headRow.appendChild(title);
 
       var weak = weakPointInfo(item.weakPoint);
-      var knowledge = knowledgeInfo(item.knowledge);
 
-      // 结论徽标：让“答对”和“答错”一眼可分，答对的题不再显示扣分理由/薄弱点/建议
+      // 结论徽标：让“答对”和“答错”一眼可分
       if (verdict) {
         var verdictNode = document.createElement('span');
         verdictNode.className = 'evidence-verdict evidence-verdict--' + verdict.key;
@@ -8827,14 +8578,13 @@
         headRow.appendChild(verdictNode);
       }
 
-      // 回答有效性：只有接口确实返回时才展示，不在前端自行判定
-      var validity = answerValidityInfo(asText(item.validity, '') || asText(item.answerValidity, ''));
-      if (validity) {
-        var validityNode = document.createElement('span');
-        validityNode.className = 'validity-badge validity-badge--' + validity.tone;
-        validityNode.textContent = validity.text;
-        validityNode.title = '由接口返回的回答有效性状态';
-        headRow.appendChild(validityNode);
+      // 回答状态：answerStatus = answered / skipped / unanswered；没有就完全不显示
+      var answerStatus = answerStatusInfo(item.answerStatus);
+      if (answerStatus) {
+        var statusNode = document.createElement('span');
+        statusNode.className = 'answer-status answer-status--' + answerStatus.key;
+        statusNode.textContent = answerStatus.text;
+        headRow.appendChild(statusNode);
       }
 
       // 专项复练：优先按薄弱点（即 point）筛同类题；薄弱点为“无”时退回到本题考点
@@ -8862,29 +8612,43 @@
       headRow.appendChild(practiceBtn);
       card.appendChild(headRow);
 
-      // 证据链：答对时是 原话 → 得分依据 →（确有薄弱点才展示）→ 命中知识，不再出现“扣分理由”和“补充复习建议”；
-      // 部分正确 / 答错时保持原来的 原话 → 扣分理由 → 薄弱点 → 命中知识 → 建议
+      // 按真实报告字段逐条渲染：有值才显示，缺失或“无”直接隐藏，不出现占位文案
       var rows = [];
       var rowNo = 1;
-      // 你的回答：新报告用落盘的纯主回答（mainAnswer），历史报告无该字段时回退到 quote。
-      // 绝不展示拼接后的 a，避免主回答与追问混成一坨。
-      var mainAnswer = asText(item.mainAnswer, '').trim();
-      rows.push([(rowNo++) + ' 你的回答', mainAnswer || asText(item.quote, '（未记录回答）'), 'quote']);
-      rows.push([(rowNo++) + (isPass ? ' 得分依据' : ' 扣分理由'), asText(item.reason, '（未提供理由）'), 'reason']);
-      if (isPass) {
-        // 答对但模型仍指出具体薄弱点时如实展示，不隐藏
-        if (weak.point) rows.push([(rowNo++) + ' 薄弱点', weak.text, 'weak']);
-      } else {
-        rows.push([(rowNo++) + ' 薄弱点', weak.text, weak.ok ? 'ok' : 'weak']);
+      var mainAnswer = meaningfulReportText(item.mainAnswer);
+      var quote = meaningfulReportText(item.quote);
+      if (mainAnswer && (!quote || normalizeKey(mainAnswer) !== normalizeKey(quote))) {
+        rows.push([(rowNo++) + ' 你的回答', mainAnswer, 'quote']);
       }
-      rows.push([(rowNo++) + ' 命中知识', knowledge.text, knowledge.ok ? 'muted' : 'knowledge']);
-      if (isPass) {
-        var passAdvice = asText(item.suggestion, '').trim();
-        if (passAdvice && passAdvice !== '无' && passAdvice !== '无。' && passAdvice !== '暂无') {
-          rows.push([(rowNo++) + ' 建议', passAdvice, 'advice']);
+      if (quote) {
+        rows.push([(rowNo++) + ' 原文依据', quote, 'quote']);
+      }
+      var reasonText = meaningfulReportText(item.reason);
+      if (reasonText) {
+        rows.push([(rowNo++) + ' 评价理由', reasonText, 'reason']);
+      }
+      var weakText = meaningfulReportText(item.weakPoint);
+      if (weakText) {
+        rows.push([(rowNo++) + ' 缺失内容', weakText, 'weak']);
+      }
+      var knowledgeText = meaningfulReportText(item.knowledge);
+      if (knowledgeText) {
+        rows.push([(rowNo++) + ' 知识条目', knowledgeText, 'knowledge']);
+      }
+      var sourceText = meaningfulReportText(item.source);
+      if (sourceText) {
+        rows.push([(rowNo++) + ' 来源', sourceText, 'muted']);
+      }
+      var suggestionText = meaningfulReportText(item.suggestion);
+      if (suggestionText) {
+        rows.push([(rowNo++) + ' 改进建议', suggestionText, 'advice']);
+      }
+      if (isScoreValue(item.score)) {
+        var scoreText = Math.round(Number(item.score));
+        if (isScoreValue(item.maxScore)) {
+          scoreText += ' / ' + Math.round(Number(item.maxScore));
         }
-      } else {
-        rows.push([(rowNo++) + ' 建议', evidenceAdvice(item), 'advice']);
+        rows.push([(rowNo++) + ' 本题得分', scoreText, 'score']);
       }
 
       rows.forEach(function (row) {
@@ -8901,9 +8665,6 @@
         rowNode.appendChild(valueNode);
         card.appendChild(rowNode);
       });
-
-      // 评分点证据链：考察点 / 评价状态 / 原文证据 / 缺失内容 / 改进建议（缺失字段明确标注）
-      card.appendChild(criterionChainBlock(item));
 
       // 优秀回答范例：仅在报告页、且后端返回了纯字符串 referenceAnswer 时才渲染
       var referenceBlock = referenceAnswerBlock(item.referenceAnswer);
@@ -9020,10 +8781,9 @@
         suggestion: asText(source.suggestion, ''),
         mainAnswer: asText(source.mainAnswer, ''),
         quote: evidenceQuoteText(source),
-        criterion: criterionNameText(source),
-        missing: missingIssueText(source),
+        dimension: asText(source.dimension, ''),
+        weakPoint: meaningfulReportText(source.weakPoint),
         scoreStatus: asText(source.scoreStatus, ''),
-        validity: asText(source.validity, '') || asText(source.answerValidity, ''),
         followUps: Array.isArray(source.followUps) ? source.followUps.slice(0, 6) : []
       } : null;
 
